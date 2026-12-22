@@ -88,9 +88,10 @@ replaced card leaves calls in flight alone.
   30 s. An owner who does not want it passes `--rescan-every 0`.
 - A change shows on the box up to one interval late; a call in that window
   for a model just unloaded gets the engine's own error.
-- A model that returns after start goes through the engine's OpenAI
-  passthrough. Ollama's native chat with thinking off, which start-up sets
-  up, applies only to models start-up read.
+- A model that returns after start, or starts serving after it, gets the
+  thinking setting start-up reads, and on Ollama the native chat with
+  thinking off when it thinks (#338). The agent asks Ollama about that chat
+  once per run.
 - The agent repeats the gateway's 10 s spacing as a constant. A change to
   `CardEvery` needs the same change in the agent.
 - A box can enrol before its engine has a model loaded. A name `--model`
