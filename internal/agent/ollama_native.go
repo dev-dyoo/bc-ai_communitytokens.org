@@ -922,6 +922,9 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 			msg = fmt.Sprintf("engine answered %d", resp.StatusCode)
 		}
 		jsonHead.Status = resp.StatusCode
+		if ra := proto.RetryAfter(resp.StatusCode, resp.Header.Get("Retry-After")); ra != "" {
+			jsonHead.Header["Retry-After"] = ra // the gateway rests the box this long (#298)
+		}
 		if frames(jsonHead, proto.Frame{T: "body", ID: req.ID, Body: openAIError(resp.StatusCode, msg)}, proto.Frame{T: "end", ID: req.ID}) {
 			done(resp.StatusCode, nil)
 		}

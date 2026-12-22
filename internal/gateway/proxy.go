@@ -537,6 +537,17 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string,
 	return p.relayStream(w, r, box, model, s, req, rm, start)
 }
 
+// retryAfterOf is the Retry-After in a head frame's header when status is 503 or 429 and the
+// value is whole seconds, and "" otherwise (proto.RetryAfter, #298).
+func retryAfterOf(status int, header map[string]string) string {
+	for k, v := range header {
+		if http.CanonicalHeaderKey(k) == "Retry-After" {
+			return proto.RetryAfter(status, v)
+		}
+	}
+	return ""
+}
+
 func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model string, s *Stream, req proto.Frame, rm requestMedia, _ time.Time) (int, *meter, bool) {
 	ctx := r.Context()
 	defer s.Close()
@@ -560,6 +571,9 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 		}
 	}
 	w.Header().Set("Content-Type", ct)
+	if ra := retryAfterOf(status, s.Head.Header); ra != "" {
+		w.Header().Set("Retry-After", ra)
+	}
 	w.Header().Set("X-CT-Box", box)
 	if model != "" {
 		w.Header().Set("X-CT-Model", model)
