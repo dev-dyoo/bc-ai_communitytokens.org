@@ -2529,9 +2529,15 @@ func (rl *relay) forwardMethod(ctx context.Context, send func(proto.Frame) error
 		return
 	}
 	defer func() { _ = resp.Body.Close() }() // before EOF this closes the engine connection, which ends the generation
-	head := proto.Frame{T: "head", ID: id, Status: resp.StatusCode}
+	head := proto.Frame{T: "head", ID: id, Status: resp.StatusCode, Header: map[string]string{}}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		head.Header = map[string]string{"Content-Type": ct}
+		head.Header["Content-Type"] = ct
+	}
+	if ra := proto.RetryAfter(resp.StatusCode, resp.Header.Get("Retry-After")); ra != "" {
+		head.Header["Retry-After"] = ra // the gateway rests the box this long (#298)
+	}
+	if len(head.Header) == 0 {
+		head.Header = nil
 	}
 	if send(head) != nil {
 		rl.say("request %d cancelled", n)

@@ -283,7 +283,7 @@ These live inside the process and start empty after a restart.
 | Co-Create rooms | up to 32 open rooms, 3 per key: each room's members and its last 80 messages, dropped once idle for 45 minutes | every room is gone; a room's messages are in no table | `internal/gateway/rooms.go:20-40` |
 | Banter line | the mascot's latest line, kept 5 minutes | the line is gone | `internal/gateway/banter.go:10-16` |
 | Browser nodes | each live browser tab's session and model | a tab connects again; the `browser_tabs` rows stay as a record | `internal/gateway/browser_node.go:299`, `internal/gateway/browser_node.go:380` |
-| Replica cooldowns | per box and model, the rest a failing replica takes after a pool call's failure | every replica is tried again | `internal/gateway/unified.go:53-99` |
+| Replica cooldowns | per box and model, the rest a failing replica takes after a pool call's failure: 30 s, or the box's `Retry-After` in whole seconds on a 503 or 429, held between 30 s and 30 minutes | every replica is tried again | `internal/gateway/unified.go:53-147` |
 | Enrollment limits | per owner key, the uninvited starts in 24 hours; per client address, the failed uninvited starts in a minute | every count starts at zero | `internal/gateway/api.go:102-103`, `internal/gateway/api.go:121-124` |
 | Hub box state | per box: the open line, the latest card and when it was set, the running count, the queue, and the models the open line reports loaded | filled as each agent connects and sends its card and its `loaded` frames; connection rows left open are closed at start | `internal/gateway/hub.go:86`, `internal/gateway/hub.go:89-100`, `internal/gateway/hub.go:122-125`, `internal/gateway/hub.go:330-368` |
 
