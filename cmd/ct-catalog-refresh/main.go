@@ -4,11 +4,12 @@
 //	go run ./cmd/ct-catalog-refresh --catalog PATH [--base-url URL] [--report-out PATH] [--dry-run]
 //
 // The key comes from ARTIFICIAL_ANALYSIS_API_KEY. The command writes the catalog only when some
-// entry's score, tier, aa_name or score_metric changed, and leaves it byte for byte as it was
-// otherwise. It prints one line, "ct-catalog-refresh: N scores updated, M cleared, catalog
-// written" (or "unchanged"), and writes the Markdown report to --report-out on success and on
-// failure. Exit status: 0 when every board was read; 1 when a board failed or the input was bad,
-// with the catalog untouched; 2 on a usage error.
+// entry's score, aa_name or score_metric changed, and leaves it byte for byte as it was
+// otherwise; quality_tier, the maintainer's tier, stays as it is in either case. It prints one
+// line, "ct-catalog-refresh: N scores updated, M cleared, catalog written" (or "unchanged"),
+// and writes the Markdown report to --report-out on success and on failure. Exit status: 0
+// when every board was read; 1 when a board failed or the input was bad, with the catalog
+// untouched; 2 on a usage error.
 package main
 
 import (

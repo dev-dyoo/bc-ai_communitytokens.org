@@ -64,7 +64,7 @@ type ModelEntry struct {
 	MinMemoryGB         int               `json:"min_memory_gb"`
 	RecommendedMemoryGB int               `json:"recommended_memory_gb"`
 	SupportedVendors    []string          `json:"supported_vendors"`
-	QualityTier         int               `json:"quality_tier"`
+	QualityTier         int               `json:"quality_tier"`               // the maintainer's tier; the refresh never writes it, and Recommend ranks on RankedTiers
 	Score               *float64          `json:"score,omitempty"`            // the pinned row's score, as the last refresh read it
 	ScoreMetric         string            `json:"score_metric,omitempty"`     // the board and scale Score is on
 	ScoreFetchedAt      string            `json:"score_fetched_at,omitempty"` // YYYY-MM-DD the refresh read Score

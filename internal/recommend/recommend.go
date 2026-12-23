@@ -105,10 +105,11 @@ func Recommend(h proto.Hardware, opts Options) (Report, error) {
 		targetModalities = []string{modFilter}
 	}
 
+	tiers := RankedTiers(cat)
 	var modRecs []ModalityRecommendation
 	var bestMultimodal *ModelPick
 	for _, mod := range targetModalities {
-		rec := recommendForModality(class, cat, mod, opts.FleetSupply)
+		rec := recommendForModality(class, cat, tiers, mod, opts.FleetSupply)
 		if mod == "multimodal" && rec.Top != nil {
 			cp := *rec.Top
 			bestMultimodal = &cp
@@ -163,7 +164,8 @@ func capabilityForModality(mod string) string {
 	}
 }
 
-func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map[string]int) ModalityRecommendation {
+// recommendForModality ranks the fitting entries for mod on tiers, the RankedTiers of cat.
+func recommendForModality(class MachineClass, cat Catalog, tiers map[string]int, mod string, fleet map[string]int) ModalityRecommendation {
 	rec := ModalityRecommendation{Modality: mod}
 	capName := capabilityForModality(mod)
 	if fleet != nil {
@@ -186,7 +188,7 @@ func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map
 			continue
 		}
 		headroom := "tight"
-		score := m.QualityTier * 10
+		score := tiers[m.ID] * 10
 		if m.RecommendedMemoryGB <= class.UsableGPUMemoryGB {
 			headroom = "comfortable"
 			score += 35
@@ -251,8 +253,9 @@ func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map
 	return rec
 }
 
-// tierReason says where an entry's quality tier came from: the Artificial Analysis score it was
-// ranked on, or the catalog maintainer.
+// tierReason says where the tier an entry ranks on came from: the order of its Artificial
+// Analysis score on its board (RankedTiers), or, without a score, its quality_tier as the
+// catalog maintainer set it.
 func tierReason(m ModelEntry) string {
 	if m.Score == nil {
 		return "curated tier, declared by the catalog maintainer"

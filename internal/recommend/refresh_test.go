@@ -38,8 +38,9 @@ var pinnedAAIDs = map[string]string{
 	"aa-whisper-large-v3-turbo": "087013a3-3e75-4c4f-b31d-170628834d54",
 }
 
-// curatedTiers are the tiers the catalog maintainer set, before any refresh handed them back in
-// score order.
+// curatedTiers are the quality_tier values the catalog maintainer set when these tests were
+// written. The refresh never writes quality_tier; unscoredCatalog sets these values so the tier
+// expectations below hold when a maintainer later retiers an entry.
 var curatedTiers = map[string]int{
 	"aa-qwen35-4b-vlm": 62, "aa-gemma4-e4b-it": 66, "aa-qwen35-9b-vlm": 74, "aa-gemma4-26b-vlm": 84,
 	"aa-muse-glimmer-15-30b": 90, "aa-qwen4-35b-a3b": 89, "aa-qwen25-coder-7b": 72, "aa-qwen25-coder-32b": 87,
@@ -47,9 +48,9 @@ var curatedTiers = map[string]int{
 	"aa-whisper-large-v3-turbo": 88, "aa-wan21-t2v-13b": 78, "aa-wan22-14b-video": 92,
 }
 
-// unscoredCatalog is the embedded catalog with its score fields cleared and its curated tiers
-// back. Tests that merge start from it, so they hold after the weekly refresh writes scores
-// into catalog.json or reorders its tiers.
+// unscoredCatalog is the embedded catalog with its score fields cleared and the tiers above.
+// Tests that merge start from it, so they hold after the weekly refresh writes scores into
+// catalog.json.
 func unscoredCatalog(t *testing.T) Catalog {
 	t.Helper()
 	cat, err := DefaultCatalog()
@@ -163,6 +164,18 @@ func TestRefreshRejectsMissingKeyAndInsecureURL(t *testing.T) {
 		APIKey:  "k",
 	}); err == nil {
 		t.Fatal("accepted non-https remote base URL")
+	}
+}
+
+// TestRefreshTrimsTheKey fails when a key with surrounding white space, as a secret read from a
+// file can hold, reaches the x-api-key header as it came, where Go refuses the newline.
+func TestRefreshTrimsTheKey(t *testing.T) {
+	base := unscoredCatalog(t)
+	f := newAAFixture(t, nil)
+	if _, err := RefreshFromArtificialAnalysis(t.Context(), base, RefreshOptions{
+		BaseURL: f.srv.URL, APIKey: " test-key\n", Now: func() time.Time { return refreshDay }, Timeout: 2 * time.Second,
+	}); err != nil {
+		t.Errorf("a key with a trailing newline: %v", err)
 	}
 }
 
@@ -319,16 +332,29 @@ func TestRefreshReadsEveryFreeBoardAndPage(t *testing.T) {
 	}
 }
 
-// TestRefreshTiersStayOnTheCuratedScale fails when a scored entry takes a tier outside the
-// multiset its board's scored entries held, the best score misses the highest tier, a lower
-// AA-WER loses to a higher one, a tie falls to something other than the entry id, or an
-// unscored entry's tier moves.
-func TestRefreshTiersStayOnTheCuratedScale(t *testing.T) {
+// sameTiers fails the test when a merge wrote a quality_tier: the file keeps the maintainer's.
+func sameTiers(t *testing.T, label string, base, got Catalog) {
+	t.Helper()
+	for i, m := range got.Models {
+		if m.QualityTier != base.Models[i].QualityTier {
+			t.Errorf("%s: the merge wrote quality_tier %d for %s, whose maintainer set %d", label, m.QualityTier, m.ID, base.Models[i].QualityTier)
+		}
+	}
+}
+
+// TestRankedTiersStayOnTheCuratedScale fails when a merge writes a tier into the catalog, a
+// scored entry ranks on a tier outside the multiset its board's scored entries hold, the best
+// score misses the highest tier, a lower AA-WER loses to a higher one, a tie falls to something
+// other than the entry id, scores on two metrics rank against each other, or an unscored entry
+// ranks on anything but its own tier.
+func TestRankedTiersStayOnTheCuratedScale(t *testing.T) {
 	base := unscoredCatalog(t)
 	res, err := MergeArtificialAnalysis(base, fixtureBoards(t), "2026-12-23")
 	if err != nil {
 		t.Fatal(err)
 	}
+	sameTiers(t, "fixture boards", base, res.Catalog)
+	tiers := RankedTiers(res.Catalog)
 	for id, tier := range map[string]int{
 		// language: 41.5, 36, 33, 27.5, 22 and 19 take back 90, 89, 87, 84, 74 and 66.
 		"aa-muse-glimmer-15-30b": 90, "aa-qwen4-35b-a3b": 89, "aa-gemma4-26b-vlm": 87,
@@ -339,9 +365,26 @@ func TestRefreshTiersStayOnTheCuratedScale(t *testing.T) {
 		"aa-whisper-large-v3-turbo": 88,
 		"aa-wan21-t2v-13b":          78, "aa-wan22-14b-video": 92, // unpinned
 	} {
-		if got := entryByID(t, res.Catalog, id).QualityTier; got != tier {
-			t.Errorf("%s: tier %d, want %d", id, got, tier)
+		if got := tiers[id]; got != tier {
+			t.Errorf("%s: ranks at tier %d, want %d", id, got, tier)
 		}
+	}
+	if len(tiers) != len(res.Catalog.Models) {
+		t.Errorf("RankedTiers gives %d tiers for %d entries", len(tiers), len(res.Catalog.Models))
+	}
+
+	// Scores on two Intelligence Index versions rank apart: coder-32b's 99 on v5.0 keeps its own
+	// tier, and the v5.1 entries share the rest.
+	mixed := res.Catalog
+	mixed.Models = slices.Clone(res.Catalog.Models)
+	for i := range mixed.Models {
+		if mixed.Models[i].ID == "aa-qwen25-coder-32b" {
+			mixed.Models[i].Score, mixed.Models[i].ScoreMetric = ptr(99), "Artificial Analysis Intelligence Index v5.0"
+		}
+	}
+	tiers = RankedTiers(mixed)
+	if c, m, g := tiers["aa-qwen25-coder-32b"], tiers["aa-muse-glimmer-15-30b"], tiers["aa-gemma4-26b-vlm"]; c != 87 || m != 90 || g != 84 {
+		t.Errorf("two metrics: coder-32b %d, muse %d, gemma4-26b %d; want 87, 90, 84", c, m, g)
 	}
 
 	// A second transcriptions entry pinned to the board's lower AA-WER row takes the higher tier.
@@ -354,8 +397,10 @@ func TestRefreshTiersStayOnTheCuratedScale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, w := entryByID(t, res.Catalog, "aa-earshot-large").QualityTier, entryByID(t, res.Catalog, "aa-whisper-large-v3-turbo").QualityTier; a != 88 || w != 70 {
-		t.Errorf("AA-WER 0.041 took tier %d and 0.061 took %d; want 88 and 70", a, w)
+	sameTiers(t, "two transcriptions entries", cat, res.Catalog)
+	tiers = RankedTiers(res.Catalog)
+	if a, w := tiers["aa-earshot-large"], tiers["aa-whisper-large-v3-turbo"]; a != 88 || w != 70 {
+		t.Errorf("AA-WER 0.041 ranks at tier %d and 0.061 at %d; want 88 and 70", a, w)
 	}
 
 	// Two entries on equal scores leave the higher tier to the lower id.
@@ -377,8 +422,78 @@ func TestRefreshTiersStayOnTheCuratedScale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f, k := entryByID(t, res.Catalog, "aa-fish-audio-s2").QualityTier, entryByID(t, res.Catalog, "aa-kokoro-82m").QualityTier; f != 90 || k != 82 {
-		t.Errorf("tie: aa-fish-audio-s2 took %d and aa-kokoro-82m took %d; want 90 and 82", f, k)
+	tiers = RankedTiers(res.Catalog)
+	if f, k := tiers["aa-fish-audio-s2"], tiers["aa-kokoro-82m"]; f != 90 || k != 82 {
+		t.Errorf("tie: aa-fish-audio-s2 ranks at %d and aa-kokoro-82m at %d; want 90 and 82", f, k)
+	}
+}
+
+// TestATierComesBackWhenItsScoreClears fails when a score that appears one week and clears the
+// next leaves its entry ranked on the tier the score won, under a reason that calls the tier
+// curated, or leaves another entry on the lower tier it was handed.
+func TestATierComesBackWhenItsScoreClears(t *testing.T) {
+	base := unscoredCatalog(t)
+	speech := func(pebble *float64) []AABoard {
+		return []AABoard{{Board: "text-to-speech", Metric: "Artificial Analysis Speech Arena Elo", Rows: []AAModel{
+			{ID: pinnedAAIDs["aa-kokoro-82m"], Name: "Pebble 80M v1", Score: pebble},
+			{ID: pinnedAAIDs["aa-fish-audio-s2"], Name: "Gillspeak Two", Score: ptr(1100)},
+		}}}
+	}
+	week1, err := MergeArtificialAnalysis(base, speech(ptr(1200)), "2026-12-28")
+	if err != nil {
+		t.Fatal(err)
+	}
+	week2, err := MergeArtificialAnalysis(week1.Catalog, speech(nil), "2027-01-04")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameTiers(t, "week 1", base, week1.Catalog)
+	sameTiers(t, "week 2", base, week2.Catalog)
+
+	h := proto.Hardware{OS: "macOS 15.7", Arch: "arm64", Chip: "Apple M4 Pro", GPU: "Apple M4 Pro",
+		MemoryGB: 48, GPUVendor: "apple", MemoryArchitecture: "unified"}
+	picks := func(cat Catalog) map[string]ModelPick {
+		rep, err := Recommend(h, Options{Catalog: &cat, Modality: "speech"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]ModelPick{"top": *rep.Modalities[0].Top}
+		for _, p := range append([]ModelPick{*rep.Modalities[0].Top}, rep.Modalities[0].Alternates...) {
+			out[p.ID] = p
+		}
+		return out
+	}
+	for _, c := range []struct {
+		week           string
+		cat            Catalog
+		top            string
+		pebble, gills  int
+		pebbleReason   string
+		pebbleOutcomes [2]int // the report's tier, then its was
+	}{
+		{"week 1", week1.Catalog, "aa-kokoro-82m", 90, 82, "tier from Artificial Analysis Speech Arena Elo: 1200 for Pebble 80M v1, read 2026-12-28", [2]int{90, 82}},
+		{"week 2", week2.Catalog, "aa-fish-audio-s2", 82, 90, "curated tier, declared by the catalog maintainer", [2]int{82, 90}},
+	} {
+		tiers := RankedTiers(c.cat)
+		if tiers["aa-kokoro-82m"] != c.pebble || tiers["aa-fish-audio-s2"] != c.gills {
+			t.Errorf("%s: aa-kokoro-82m ranks at %d and aa-fish-audio-s2 at %d; want %d and %d",
+				c.week, tiers["aa-kokoro-82m"], tiers["aa-fish-audio-s2"], c.pebble, c.gills)
+		}
+		p := picks(c.cat)
+		if p["top"].ID != c.top {
+			t.Errorf("%s: top speech pick %s, want %s", c.week, p["top"].ID, c.top)
+		}
+		if r := p["aa-kokoro-82m"].Reason; !strings.Contains(r, c.pebbleReason) {
+			t.Errorf("%s: aa-kokoro-82m reads %q, want %q", c.week, r, c.pebbleReason)
+		}
+	}
+	for _, e := range week2.Entries {
+		if e.ID == "aa-kokoro-82m" && (e.Status != StatusCleared || e.Tier != 82 || e.OldTier != 90 || e.CuratedTier != 82) {
+			t.Errorf("week 2 outcome %+v, want cleared, tier 82, was 90, curated 82", e)
+		}
+	}
+	if md := FormatRefreshMarkdown(week2); !strings.Contains(md, "tier 82, was 90") {
+		t.Errorf("week 2 report lacks the tier coming back:\n%s", md)
 	}
 }
 
@@ -507,8 +622,13 @@ func TestUnmappedLeadersListBestUnpinnedRows(t *testing.T) {
 		video = append(video, AAModel{ID: fmt.Sprintf("6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4e%02d", i), Name: fmt.Sprintf("Reel %02d", i), Score: ptr(float64(1000 + i))})
 	}
 	for i := range boards {
-		if boards[i].Board == "text-to-video" {
+		switch boards[i].Board {
+		case "text-to-video":
 			boards[i].Rows = video
+		case "speech-to-text":
+			// A lower AA-WER is better, so Earshot Ultra at 0.030 leads Earshot Large at 0.041.
+			boards[i].Rows = append(slices.Clone(boards[i].Rows),
+				AAModel{ID: "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d43", Name: "Earshot Ultra", Score: ptr(0.030)})
 		}
 	}
 	res, err := MergeArtificialAnalysis(base, boards, "2026-12-23")
@@ -527,7 +647,7 @@ func TestUnmappedLeadersListBestUnpinnedRows(t *testing.T) {
 		"text-to-image":  {"Pixelmoth 3 (Quality)", "Sketchfast One Pro"},
 		"text-to-speech": {"Larkvoice Studio"},
 		"text-to-video":  {"Reel 11", "Reel 10", "Reel 09", "Reel 08", "Reel 07", "Reel 06", "Reel 05", "Reel 04"},
-		"speech-to-text": {"Earshot Large"},
+		"speech-to-text": {"Earshot Ultra", "Earshot Large"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("unmapped leaders\n got %q\nwant %q", got, want)

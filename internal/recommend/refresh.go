@@ -79,19 +79,22 @@ const (
 	StatusNotRead   = "not read"  // the entry's board was not part of the merge
 )
 
-// EntryOutcome is what a merge did to one catalog entry.
+// EntryOutcome is what a merge did to one catalog entry. OldTier and Tier are the tiers the
+// entry ranks on (RankedTiers) before and after the merge; CuratedTier is its quality_tier,
+// which the merge leaves as the maintainer set it.
 type EntryOutcome struct {
-	ID       string   `json:"id"`
-	Board    string   `json:"board,omitempty"`
-	AAID     string   `json:"aa_id,omitempty"`
-	AAName   string   `json:"aa_name,omitempty"`
-	Status   string   `json:"status"`
-	Note     string   `json:"note,omitempty"`
-	OldScore *float64 `json:"old_score,omitempty"`
-	Score    *float64 `json:"score,omitempty"`
-	Metric   string   `json:"metric,omitempty"`
-	OldTier  int      `json:"old_tier"`
-	Tier     int      `json:"tier"`
+	ID          string   `json:"id"`
+	Board       string   `json:"board,omitempty"`
+	AAID        string   `json:"aa_id,omitempty"`
+	AAName      string   `json:"aa_name,omitempty"`
+	Status      string   `json:"status"`
+	Note        string   `json:"note,omitempty"`
+	OldScore    *float64 `json:"old_score,omitempty"`
+	Score       *float64 `json:"score,omitempty"`
+	Metric      string   `json:"metric,omitempty"`
+	OldTier     int      `json:"old_tier"`
+	Tier        int      `json:"tier"`
+	CuratedTier int      `json:"curated_tier"`
 }
 
 // SuggestedPin is a row whose normalized name or slug equals an unpinned entry's alias. The
@@ -283,7 +286,10 @@ func RefreshFromArtificialAnalysis(ctx context.Context, base Catalog, opts Refre
 	if err := ValidateCatalog(base); err != nil {
 		return fail(err)
 	}
-	if strings.TrimSpace(opts.APIKey) == "" {
+	// A secret read from a file can end in a newline, which Go refuses in a header, so the key
+	// is sent trimmed.
+	key := strings.TrimSpace(opts.APIKey)
+	if key == "" {
 		return fail(errors.New("ARTIFICIAL_ANALYSIS_API_KEY is required"))
 	}
 	cleanBase, err := validateAABaseURL(cmp.Or(strings.TrimSpace(opts.BaseURL), DefaultAABaseURL))
@@ -295,7 +301,7 @@ func RefreshFromArtificialAnalysis(ctx context.Context, base Catalog, opts Refre
 		now = time.Now
 	}
 
-	f := aaFetcher{client: aaHTTPClient(cmp.Or(opts.Timeout, aaHTTPTimeout)), base: cleanBase, key: opts.APIKey}
+	f := aaFetcher{client: aaHTTPClient(cmp.Or(opts.Timeout, aaHTTPTimeout)), base: cleanBase, key: key}
 	var boards []AABoard
 	var failures []string
 	for _, spec := range aaBoardSpecs {
@@ -479,9 +485,11 @@ func normKey(s string) string {
 // MergeArtificialAnalysis applies boards onto base. An entry takes a score only from the row
 // its aa_id pins, on the board its modalities belong to. On each board given, a pinned row that
 // is missing, or that has no score, clears the entry's score, score_metric and score_fetched_at.
-// Entries without a pin, and entries whose board is not given, keep what they have. Tiers move
-// by assignOrdinalTiers alone. The result's catalog is base itself, fetched_at included, unless
-// some entry's score, tier, aa_name or score_metric changed; then fetched_at becomes today.
+// Entries without a pin, and entries whose board is not given, keep what they have. The merge
+// never writes quality_tier, the maintainer's tier: Recommend ranks on RankedTiers, which
+// derives each tier from the scores the catalog holds, so a score that clears gives the
+// maintainer's tier back. The result's catalog is base itself, fetched_at included, unless some
+// entry's score, aa_name or score_metric changed; then fetched_at becomes today.
 func MergeArtificialAnalysis(base Catalog, boards []AABoard, today string) (RefreshResult, error) {
 	res := RefreshResult{Catalog: base, Boards: boards}
 	if err := ValidateCatalog(base); err != nil {
@@ -514,13 +522,13 @@ func MergeArtificialAnalysis(base Catalog, boards []AABoard, today string) (Refr
 		m := &merged.Models[i]
 		old := base.Models[i]
 		board, _ := entryBoard(m.Modalities)
-		out := EntryOutcome{ID: m.ID, Board: board, AAID: m.AAID, OldScore: old.Score, OldTier: old.QualityTier}
+		out := EntryOutcome{ID: m.ID, Board: board, AAID: m.AAID, OldScore: old.Score, CuratedTier: old.QualityTier}
 		boardRows, isRead := rows[board]
 		switch {
 		case m.AAID == "":
 			out.Status = StatusUnpinned
 		case !isRead:
-			out.Status = StatusNotRead
+			out.Status, out.Note = StatusNotRead, "its board was not part of the merge"
 		default:
 			row, onBoard := boardRows[strings.ToLower(m.AAID)]
 			m.Score, m.ScoreMetric, m.ScoreFetchedAt, m.AAName = nil, "", "", ""
@@ -535,11 +543,11 @@ func MergeArtificialAnalysis(base Catalog, boards []AABoard, today string) (Refr
 		}
 		res.Entries = append(res.Entries, out)
 	}
-	assignOrdinalTiers(merged.Models, read)
-
+	oldTiers, newTiers := RankedTiers(base), RankedTiers(merged)
 	for i := range res.Entries {
 		e, m := &res.Entries[i], merged.Models[i]
-		e.AAName, e.Score, e.Metric, e.Tier = m.AAName, m.Score, m.ScoreMetric, m.QualityTier
+		e.AAName, e.Score, e.Metric = m.AAName, m.Score, m.ScoreMetric
+		e.OldTier, e.Tier = oldTiers[m.ID], newTiers[m.ID]
 		switch e.Status {
 		case StatusUpdated:
 			res.UpdatedCount++
@@ -547,7 +555,7 @@ func MergeArtificialAnalysis(base Catalog, boards []AABoard, today string) (Refr
 			res.ClearedCount++
 		}
 		old := base.Models[i]
-		if !sameFloat(old.Score, m.Score) || old.QualityTier != m.QualityTier || old.AAName != m.AAName || old.ScoreMetric != m.ScoreMetric {
+		if !sameFloat(old.Score, m.Score) || old.AAName != m.AAName || old.ScoreMetric != m.ScoreMetric {
 			res.Changed = true
 		}
 	}
@@ -596,38 +604,54 @@ func betterScore(spec aaBoardSpec, a, b float64) int {
 	return cmp.Compare(b, a)
 }
 
-// assignOrdinalTiers keeps quality_tier on the curated scale. The rule is this design's own;
-// Artificial Analysis publishes no tiers. On each board read, the entries that took a score in
-// this run are sorted best score first (lowest first for AA-WER, ties by entry id), and the
-// tiers those same entries already held are handed back in that order, the highest tier to the
-// best score. A tier never takes a value from an Artificial Analysis scale, and an entry
-// without a score keeps its tier.
-func assignOrdinalTiers(models []ModelEntry, read map[string]AABoard) {
-	for _, spec := range aaBoardSpecs {
-		if _, ok := read[spec.key]; !ok {
+// RankedTiers gives each entry of c, by id, the tier Recommend ranks it on. It keeps tiers on
+// the curated scale; the rule is this design's own, and Artificial Analysis publishes no tiers.
+// The entries on one board that hold a score on the same metric are sorted best score first
+// (lowest first for AA-WER, ties by entry id), and the quality_tier values those same entries
+// hold are handed back in that order, the highest tier to the best score. Every other entry
+// ranks on its own quality_tier. The catalog keeps the maintainer's quality_tier, so an entry
+// whose score clears ranks on that tier again, and a tier never takes a value from an
+// Artificial Analysis scale.
+func RankedTiers(c Catalog) map[string]int {
+	out := make(map[string]int, len(c.Models))
+	type group struct {
+		spec aaBoardSpec
+		idx  []int
+	}
+	groups := map[[2]string]*group{}
+	for i, m := range c.Models {
+		out[m.ID] = m.QualityTier
+		if m.Score == nil {
 			continue
 		}
-		var idx []int
-		for i, m := range models {
-			if b, _ := entryBoard(m.Modalities); b == spec.key && m.AAID != "" && m.Score != nil {
-				idx = append(idx, i)
-			}
+		board, err := entryBoard(m.Modalities)
+		if err != nil {
+			continue
 		}
-		tiers := make([]int, 0, len(idx))
-		for _, i := range idx {
-			tiers = append(tiers, models[i].QualityTier)
+		k := [2]string{board, m.ScoreMetric}
+		if groups[k] == nil {
+			spec, _ := boardSpec(board)
+			groups[k] = &group{spec: spec}
+		}
+		groups[k].idx = append(groups[k].idx, i)
+	}
+	for _, g := range groups {
+		tiers := make([]int, 0, len(g.idx))
+		for _, i := range g.idx {
+			tiers = append(tiers, c.Models[i].QualityTier)
 		}
 		slices.SortFunc(tiers, func(a, b int) int { return cmp.Compare(b, a) })
-		slices.SortFunc(idx, func(a, b int) int {
-			if c := betterScore(spec, *models[a].Score, *models[b].Score); c != 0 {
-				return c
+		slices.SortFunc(g.idx, func(a, b int) int {
+			if d := betterScore(g.spec, *c.Models[a].Score, *c.Models[b].Score); d != 0 {
+				return d
 			}
-			return cmp.Compare(models[a].ID, models[b].ID)
+			return cmp.Compare(c.Models[a].ID, c.Models[b].ID)
 		})
-		for j, i := range idx {
-			models[i].QualityTier = tiers[j]
+		for j, i := range g.idx {
+			out[c.Models[i].ID] = tiers[j]
 		}
 	}
+	return out
 }
 
 // suggestPins lists, for each unpinned entry, the unpinned rows on its board whose normalized
@@ -718,7 +742,7 @@ func FormatRefreshMarkdown(r RefreshResult) string {
 	case r.Error != "":
 		fmt.Fprintf(&b, "The refresh failed and left the catalog untouched: %s\n", mdCode(r.Error))
 	case !r.Changed:
-		fmt.Fprintf(&b, "Every pinned score, tier, name and metric matches, so the catalog is unchanged (fetched_at %s).\n", r.Catalog.FetchedAt)
+		fmt.Fprintf(&b, "Every pinned score, name and metric matches, so the catalog is unchanged (fetched_at %s).\n", r.Catalog.FetchedAt)
 	case r.DryRun:
 		b.WriteString("Dry run: the catalog would change, and the file was left as it was.\n")
 	default:
@@ -748,6 +772,9 @@ func FormatRefreshMarkdown(r RefreshResult) string {
 		tier := fmt.Sprintf("tier %d", e.Tier)
 		if e.Tier != e.OldTier {
 			tier = fmt.Sprintf("tier %d, was %d", e.Tier, e.OldTier)
+		}
+		if e.Tier != e.CuratedTier {
+			tier += fmt.Sprintf(" (curated %d)", e.CuratedTier)
 		}
 		switch e.Status {
 		case StatusUnpinned:

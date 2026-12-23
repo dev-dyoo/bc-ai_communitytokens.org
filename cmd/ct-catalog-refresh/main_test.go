@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -107,9 +108,16 @@ func TestRefreshWritesOnlyWhenAScoreChanges(t *testing.T) {
 	if today := time.Now().UTC().Format(time.DateOnly); cat.FetchedAt != today {
 		t.Errorf("fetched_at %q, want %q", cat.FetchedAt, today)
 	}
-	for _, m := range cat.Models {
+	var before recommend.Catalog
+	if err := json.Unmarshal(original, &before); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range cat.Models {
 		if m.ID == "aa-muse-glimmer-15-30b" && (m.Score == nil || *m.Score != 41.5 || m.AAName != "Lumen Spark 1.5 (Xhigh)") {
 			t.Errorf("%s: %+v", m.ID, m)
+		}
+		if m.QualityTier != before.Models[i].QualityTier {
+			t.Errorf("%s: the refresh wrote quality_tier %d over the maintainer's %d", m.ID, m.QualityTier, before.Models[i].QualityTier)
 		}
 	}
 	rep := string(readFile(t, repPath))
