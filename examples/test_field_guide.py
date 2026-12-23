@@ -167,6 +167,71 @@ class TestNormalizationAndGuards(unittest.TestCase):
         self.assertIn("ungrounded year", fg.guard_translation("fr", bad_year_fr, VALID_ENTRY, rec))
 
 
+class TestThinkingAndLimits(unittest.TestCase):
+    """How the script asks for thinking off, and which answers it counts as cut."""
+
+    def pool(self, reply: dict[str, object]) -> tuple[fg.Pool, list[tuple[str, dict[str, object]]]]:
+        """A pool of two boxes behind a loopback gateway that answers every chat with reply, and
+        the (box, request body) of each chat it gets."""
+        asked: list[tuple[str, dict[str, object]]] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                box = str(self.headers.get("X-CT-Box") or "")
+                asked.append((box, json.loads(body)))
+                raw = json.dumps({**reply, "communitytokens": {"node": box, "model": "m"}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        pool = fg.Pool(f"http://127.0.0.1:{srv.server_port}/v1", "", "ctk_test", timeout=10, retries=0)
+        pool.chat_boxes = {"box-a": ["m"], "box-b": ["m"]}
+        return pool, asked
+
+    @staticmethod
+    def reply(content: str, finish: str | None, completion: int) -> dict[str, object]:
+        return {
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": finish}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": completion},
+        }
+
+    MESSAGES = [{"role": "user", "content": "hi"}]
+
+    def test_first_request_turns_thinking_off_and_leaves_room(self) -> None:
+        pool, asked = self.pool(self.reply("hello", "stop", 3))
+        self.assertTrue(pool.chat("author", self.MESSAGES, 700)["ok"])
+        self.assertTrue(pool.chat("author", self.MESSAGES, 6000)["ok"])
+        self.assertEqual([b["max_tokens"] for _, b in asked], [4096, 6000])
+        self.assertEqual([b["chat_template_kwargs"] for _, b in asked], [{"enable_thinking": False}] * 2)
+
+    def test_finish_reason_says_whether_an_answer_was_cut(self) -> None:
+        for finish, completion, error in (
+            ("stop", 5000, ""),
+            ("length", 100, fg.CUT),
+            (None, 4096, fg.CUT),
+            (None, 4095, ""),
+        ):
+            with self.subTest(finish=finish, completion=completion):
+                pool, _ = self.pool(self.reply("hello", finish, completion))
+                res = pool.chat("author", self.MESSAGES, 700)
+                self.assertEqual((res["error"], res["text"]), (error, "hello"))
+
+    def test_spent_reply_moves_on_to_another_box(self) -> None:
+        pool, asked = self.pool(self.reply("", "length", 4096))
+        self.assertEqual(pool.chat("author", self.MESSAGES, 700)["error"], fg.SPENT)
+        self.assertEqual(sorted(box for box, _ in asked), ["box-a", "box-b"])
+
+
 class TestLoopbackEndToEndPipeline(unittest.TestCase):
     def test_cross_box_verification_multilingual_images_publish_and_no_key_leak(self) -> None:
         secret_key = "ctk_test_loopback_secret_value"

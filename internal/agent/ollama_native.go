@@ -34,6 +34,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,15 +105,15 @@ var knownMessageFields = map[string]bool{
 // stop and stream; tools that are named functions, which go as sent; tool_choice "auto", Ollama's
 // only behaviour, and "none", which sends no tools; and three fields only in the form the native
 // chat gives anyway: stream_options asking for usage alone (the native answer always reports it),
-// n of 1, and "think": false (the gateway adds it from the card when the caller sets neither think
-// nor reasoning_effort). A message carries a role and content: text, text parts, or base64
+// n of 1, and "think": false (the gateway adds it from the card unless the caller asks for
+// thinking). A message carries a role and content: text, text parts, or base64
 // data-URI image_url parts (which Ollama's /api/chat takes in messages[].images so vision models
 // keep thinking off). An assistant's message also carries function tool_calls, and a tool's
 // message its tool_call_id and name. A null counts as left out. Any other field, response_format,
 // a tool_choice that asks for a call, the legacy functions and function_call, the caller's think
 // or reasoning_effort and logprobs among them, or a remote image URL or non-auto detail, is one the
-// translation would drop, so relay.chat sends such a request through the /v1 passthrough
-// unchanged. A body toNative refuses as malformed counts as carried, so the caller gets toNative's
+// translation would drop, so relay.chat sends such a request through the /v1 passthrough,
+// with "think": false written as /v1 reads it (effortOff). A body toNative refuses as malformed counts as carried, so the caller gets toNative's
 // 400. The answer names a field the two APIs define, quoted, and calls any other unknown.
 func uncarried(body map[string]json.RawMessage) string {
 	for _, k := range slices.Sorted(maps.Keys(body)) {
@@ -779,7 +780,7 @@ func (o *openAIStream) usage(u map[string]int) []byte {
 func nativeModels(info proto.EngineInfo, shared []proto.Model, numCtx map[string]int) map[string]int {
 	out := map[string]int{}
 	for _, m := range shared {
-		if info.Name == "Ollama" && len(m.ThinkOff) > 0 {
+		if info.Name == proto.EngineOllama && len(m.ThinkOff) > 0 {
 			out[m.Name] = numCtx[m.Name]
 		}
 	}
@@ -792,7 +793,7 @@ func nativeModels(info proto.EngineInfo, shared []proto.Model, numCtx map[string
 // Another engine's OpenAI-compatible API takes no keep-alive, so its own setting decides.
 func loadedFor(engineName string, keepAlive time.Duration) string {
 	switch {
-	case engineName != "Ollama":
+	case engineName != proto.EngineOllama:
 		return "keep-alive cannot be set on " + engineName + "'s OpenAI-compatible API, so " + engineName +
 			"'s own setting decides how long it stays loaded"
 	case keepAlive > 0:
@@ -1048,4 +1049,41 @@ func readLine(rd *bufio.Reader, limit int) ([]byte, error) {
 		}
 		return bytes.TrimRight(line, "\r\n"), err
 	}
+}
+
+// effortOff is raw with "think": false written as reasoning_effort "none", or raw itself when the
+// caller left think out, asked for thinking, or named an effort. body is raw decoded.
+func effortOff(raw []byte, body map[string]json.RawMessage) []byte {
+	on := true
+	effort := body["reasoning_effort"]
+	if json.Unmarshal(body["think"], &on) != nil || on || effort != nil && !isNull(effort) {
+		return raw
+	}
+	out := maps.Clone(body)
+	delete(out, "think")
+	out["reasoning_effort"] = json.RawMessage(`"none"`)
+	b, err := json.Marshal(out)
+	if err != nil {
+		return raw
+	}
+	return b
+}
+
+// atLeast reports whether version, as an engine names its release, is major.minor.patch or later.
+// It is false for a version it cannot read.
+func atLeast(version string, major, minor, patch int) bool {
+	version, _, _ = strings.Cut(version, "-") // a release candidate counts as its release
+	var got [3]int
+	parts := strings.Split(version, ".")
+	if len(parts) != len(got) {
+		return false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		got[i] = n
+	}
+	return slices.Compare(got[:], []int{major, minor, patch}) >= 0
 }

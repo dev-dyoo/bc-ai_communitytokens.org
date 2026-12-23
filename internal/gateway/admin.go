@@ -24,6 +24,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-keys on|off        pause or resume consumer key issuance
   key-rate N               allow N consumer keys an hour from one address (default 5)
   max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
+  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default 4 times max-tokens); off raises no limit
   rate-limit PER_MIN PER_DAY  allow PER_MIN calls/min (1 to 10000) and PER_DAY calls/day (PER_MIN to 1000000) per key (default 120/2000)
   rate-limit --clear       return to the default per-key rate limits (120/min and 2000/day)
   donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...
@@ -63,8 +64,16 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS UTC days, today included (default 7)
   tool-refusals            count refusals by key label and step, with every box that vouched for each key`
 
+// tokens is n with its unit.
+func tokens(n int) string {
+	if n == 1 {
+		return "1 token"
+	}
+	return strconv.Itoa(n) + " tokens"
+}
+
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
-// the database, which the serving process reads per request (the answer cap at most once in 2
+// the database, which the serving process reads per request (the token limits at most once in 2
 // seconds), so it applies without a restart. It prints an invite or rotated owner key to out and
 // nothing else secret.
 func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
@@ -141,11 +150,34 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		if err := st.SetSetting(ctx, settingMaxTokens, strconv.Itoa(n)); err != nil {
 			return err
 		}
-		unit := "tokens"
-		if n == 1 {
-			unit = "token"
+		return done("%s per answer\n", tokens(n))
+	case "thinking-tokens":
+		a, err := arg()
+		if err != nil {
+			return err
 		}
-		return done("%d %s per answer\n", n, unit)
+		n, err := strconv.Atoi(a)
+		switch {
+		case a == "off":
+			if err := st.SetSetting(ctx, settingThinkingTokens, a); err != nil {
+				return err
+			}
+			return done("calls that think keep the answer cap\n")
+		case err != nil || n < 1 || n > maxTokensCeiling:
+			return fmt.Errorf("thinking-tokens takes a whole number of tokens from 1 to %d, or off\n%s", maxTokensCeiling, AdminUsage)
+		}
+		answer, err := st.Setting(ctx, settingMaxTokens)
+		if err != nil {
+			return err
+		}
+		if err := st.SetSetting(ctx, settingThinkingTokens, strconv.Itoa(n)); err != nil {
+			return err
+		}
+		note := ""
+		if limit := maxTokensOf(answer); n <= limit {
+			note = fmt.Sprintf("the answer cap is %s, so only a call that asks for fewer than this limit gets more room\n", tokens(limit))
+		}
+		return done("%s for a call that thinks\n%s", tokens(n), note)
 	case "rate-limit":
 		if len(rest) == 1 && strings.TrimSpace(rest[0]) == "--clear" {
 			if err := st.SetSetting(ctx, settingPerMinute, ""); err != nil {

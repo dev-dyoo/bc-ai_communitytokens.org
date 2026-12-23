@@ -541,7 +541,7 @@ func apiError(status int, body []byte) error {
 }
 
 // thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, which the
-// gateway merges into calls that set neither think nor reasoning_effort. Otherwise nil. Ollama
+// gateway puts into calls that do not ask for thinking. Otherwise nil. Ollama
 // 0.40.21's /v1/chat/completions ignores think (probed 2026-12-11: Qwen4 still reasons), so the
 // relay serves a model with ThinkOff through Ollama's native /api/chat with "think": false
 // (ollama_native.go). numCtx is the model's own num_ctx parameter from the same reply, 0 when it
@@ -549,7 +549,7 @@ func apiError(status int, body []byte) error {
 // knows whether the model thinks, its calls keep the /v1 passthrough, and the caller says so.
 func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string,
 	wait time.Duration) (off json.RawMessage, numCtx int, read bool) {
-	if info.Name != "Ollama" {
+	if info.Name != proto.EngineOllama {
 		return nil, 0, true
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -944,6 +944,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		if chosen[i].ThinkOff, _, read = thinkOff(ctx, client, info, chosen[i].Name, env.ShowWait); !read {
 			env.printf("Could not read %s's details; thinking stays on.\n", chosen[i].Name)
 		}
+		chosen[i].ThinkSwitch = thinkSwitch(ctx, client, info, chosen[i].Name, env.ShowWait)
 		// The card keeps the context detection read, as run's first hello does: what the engine serves
 		// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
 		// chat asks for no other context, so the two agree whenever the model's load state is the same.
@@ -1417,6 +1418,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		if m.ThinkOff, numCtx[m.Name], read = thinkOff(ctx, client, info, m.Name, env.ShowWait); !read {
 			r.say("could not read %s's details; thinking stays on", m.Name) // so a slow or failing engine shows
 		}
+		m.ThinkSwitch = thinkSwitch(ctx, client, info, m.Name, env.ShowWait)
 		shared = append(shared, m)
 	}
 	if cfg.ShareAll && len(shared) == 0 {
@@ -1447,11 +1449,11 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	old := r.relay
 	keep := "" // the model to preload: the first shared one, on Ollama with a keep-alive (warm.go)
-	if env.Preload && info.Name == "Ollama" && env.KeepAlive > 0 {
+	if env.Preload && info.Name == proto.EngineOllama && env.KeepAlive > 0 {
 		keep = shared[0].Name
 	}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", warm: keep, now: env.Now, allowTools: allowTools,
+		keepAlive: env.KeepAlive, ollama: info.Name == proto.EngineOllama, v1Off: info.Name == proto.EngineOllama && atLeast(info.Version, 0, 12, 4), warm: keep, now: env.Now, allowTools: allowTools,
 		endpoints: epSet, say: r.say, keptAt: map[string]time.Time{}}
 	r.preload = keep
 	if old != nil {
@@ -1491,6 +1493,9 @@ func (r *runner) prepare(ctx context.Context) error {
 		default:
 			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
 			delete(r.relay.native, m.Name)
+		}
+		if m.ThinkSwitch != "" && m.ThinkSwitch != proto.SwitchNone {
+			r.say("%s: thinking off unless a caller asks for it", m.Name)
 		}
 		r.say("%s: %s", m.Name, loadedFor(info.Name, env.KeepAlive))
 	}
@@ -2166,6 +2171,7 @@ type relay struct {
 	native     map[string]int   // model: the num_ctx its calls ask for
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
+	v1Off      bool             // Ollama's /v1 reads reasoning_effort "none", as it does from 0.12.4
 	warm       string           // the preloaded model, refreshed while idle and loaded (warm.go); "" for none
 	now        func() time.Time // the agent's clock, which times the refreshes
 	allowTools bool             // producer opt-in for client-side OpenAI tool-calling fields
@@ -2448,8 +2454,11 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 			rl.serveNative(ctx, send, req, body, model)
 			return
 		}
-		// A field the native chat would drop: the body goes to /v1 as it came, with the model's
-		// thinking left on, so the field works as it does for every other model. The line names it.
+		// A field the native chat would drop: the body goes to /v1, so the field works as it does for
+		// every other model. The line names it. /v1 ignores think, so "off" goes as an effort.
+		if rl.v1Off {
+			req.Body = effortOff(req.Body, body)
+		}
 		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry " + gap
 	}
 	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via, model)

@@ -18,7 +18,7 @@
 #   fmt          gofmt and goimports report nothing
 #   hygiene      go.mod tidy and verified in both modules; core.hooksPath is
 #                .githooks (off CI); every //nolint and shellcheck directive
-#                gives a reason
+#                gives a reason; no text file holds merge conflict markers
 #   lint         golangci-lint (.golangci.yml) on both modules for GOOS=darwin
 #                and GOOS=linux, and shellcheck on every shell script; any
 #                finding fails; actionlint and action pins on workflows
@@ -265,7 +265,7 @@ stage_fmt() {
 }
 
 stage_hygiene() {
-  local mod out hooks
+  local mod out hooks re rc=0 cr=$'\r'
   for mod in . tools; do
     if ! out=$(go -C "${mod}" mod tidy -diff 2>&1); then
       problem "go mod tidy would change ${mod}/go.mod or go.sum:"
@@ -305,6 +305,19 @@ stage_hygiene() {
     { prev = $0 }' /dev/null ${files[@]+"${files[@]}"})
   if [[ -n "${out}" ]]; then
     problem "shellcheck directives without a reason:"
+    indent "${out}"
+  fi
+
+  # A text file keeps none of a merge conflict's markers: a line that starts with seven <, |,
+  # = or >, as git writes them, with LF or CRLF line endings. A grep error fails the stage.
+  load_files
+  re="^(<{7}( |${cr}?\$)|[|]{7}( |${cr}?\$)|={7}${cr}?\$|>{7}( |${cr}?\$))"
+  out=$(grep -n -I -E -e "${re}" -- /dev/null ${files[@]+"${files[@]}"} 2>&1) || rc=$?
+  if [[ "${rc}" -eq 0 ]]; then
+    problem "merge conflict markers left in the tree:"
+    indent "${out}"
+  elif [[ "${rc}" -ne 1 ]]; then
+    problem "conflict-marker scan failed (grep exit ${rc}):"
     indent "${out}"
   fi
 }

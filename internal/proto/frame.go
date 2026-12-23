@@ -161,8 +161,19 @@ type Hardware struct {
 	GPUAllocatableGB   int    `json:"gpu_allocatable_gb,omitempty"`  // usable GPU memory budget in GB
 }
 
+// The values of EngineInfo.Name that detection gives. A server that names itself in its Server
+// header keeps that name.
+const (
+	EngineOllama   = "Ollama"
+	EngineLMStudio = "LM Studio"
+	EngineVLLM     = "vLLM"
+	EngineLlama    = "llama.cpp llama-server"
+	EngineStrata   = "Strata"
+	EngineGeneric  = "OpenAI-compatible server"
+)
+
 type EngineInfo struct {
-	Name    string
+	Name    string // one of the Engine constants, or a server's own name
 	Version string
 	BaseURL string
 }
@@ -177,10 +188,22 @@ type Model struct {
 	ContextLength int
 	ContextLabel  string `json:"context_label,omitempty"`
 	// ThinkOff holds JSON fields the gateway merges into a chat request for this model when the
-	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama. On
+	// caller does not ask for thinking, e.g. {"think":false} for Qwen4 on Ollama. On
 	// Ollama the agent serves such a model through its native chat with thinking off.
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
+	// ThinkSwitch is what turns this model's thinking off on an engine other than Ollama, as the
+	// agent found it by asking the engine: one of the Switch constants. Empty, or a value the
+	// gateway does not know, means nobody knows; the gateway then goes by the engine and the name.
+	ThinkSwitch string `json:"think_switch,omitempty"`
 }
+
+// The values of Model.ThinkSwitch.
+const (
+	SwitchEnableThinking = "enable_thinking" // the chat template reads the variable enable_thinking
+	SwitchThinking       = "thinking"        // the chat template reads the variable thinking
+	SwitchEffort         = "effort"          // the engine reads reasoning_effort "none"
+	SwitchNone           = "none"            // the model has no switch
+)
 
 // ModelKeyOnce reports whether a chat request body is a JSON object with at most one top-level key
 // that matches "model" without regard to case, spelled exactly "model". Ollama decodes keys

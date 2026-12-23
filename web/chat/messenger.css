@@ -1446,6 +1446,141 @@ label,
   white-space: nowrap;
 }
 
+.chat-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex: 0 0 auto;
+}
+
+.compose-advanced {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: 0 0 auto;
+}
+
+.compose-advanced[hidden] {
+  display: none;
+}
+
+#advanced-toggle[aria-pressed="true"] {
+  background: var(--navy);
+  color: var(--paper);
+  border-color: var(--dark) var(--paper) var(--paper) var(--dark);
+  font-weight: 700;
+}
+
+.options-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.options-voice select {
+  font: inherit;
+  padding: 0.12rem 0.3rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid;
+  border-color: var(--mid) var(--light) var(--light) var(--mid);
+}
+
+.voice-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.75rem 0.75rem;
+  text-align: center;
+  background: var(--paper);
+}
+
+.voice-stage[hidden] {
+  display: none;
+}
+
+.voice-stage-status {
+  margin: 0;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.voice-stage[data-phase="listening"] .voice-stage-status {
+  color: var(--them);
+}
+
+.voice-stage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+.voice-talk-btn {
+  min-width: 11.5rem;
+  padding: 0.45rem 1.15rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.voice-stage[data-phase="listening"] .voice-talk-btn {
+  background: var(--them);
+  color: var(--paper);
+}
+
+.voice-stage[data-phase="speaking"] .voice-talk-btn {
+  background: var(--navy);
+  color: var(--paper);
+}
+
+.voice-stage-sub {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+
+.voice-stage-engine {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+
+.identity-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+  padding: 0.55rem 0.65rem;
+  background: var(--paper);
+  border: 2px solid;
+  border-color: var(--mid) var(--light) var(--light) var(--mid);
+}
+
+.identity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+}
+
+.identity-hint {
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+
+.identity-template-row,
+.identity-checks,
+.identity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+
 .compose-actions {
   display: flex;
   flex: 0 0 auto;

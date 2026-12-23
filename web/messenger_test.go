@@ -34,6 +34,7 @@ func TestChatHandler(t *testing.T) {
 		"/_/img/bunny-128.png":          "image/png",
 		"/_/img/bear-128.png":           "image/png",
 		"/_/img/critter-128.png":        "image/png",
+		"/_/img/wizard-128.png":         "image/png",
 		"/_/img/logo-128.png":           "image/png",
 		"/_/img/logo-32.png":            "image/png",
 		"/_/fonts/PixelifySans.ttf":     "font/ttf",
@@ -162,16 +163,17 @@ func TestChatKeepsToCSP(t *testing.T) {
 			t.Errorf("messenger.js uses %q", bad)
 		}
 	}
-	// ADR 0041: localStorage is allowed only in messenger.js inside the isolated 24-hour session
-	// key helper (readStoredSession, saveStoredSession, clearStoredSession), keyed by
-	// SESSION_STORAGE_KEY. Every other chat file keeps zero localStorage access.
+	// ADR 0041 & ADR 0051: localStorage is allowed only in messenger.js inside two isolated
+	// helpers: the 24-hour session key helper (SESSION_STORAGE_KEY) and the opt-in assistant
+	// personalization helper (IDENTITY_STORAGE_KEY). Every other chat file keeps zero localStorage
+	// access.
 	for name, content := range map[string]string{
 		"messenger.html":    html,
 		"messenger.css":     css,
 		"window-buttons.js": read(t, "window-buttons.js"),
 	} {
 		if strings.Contains(content, "localStorage") {
-			t.Errorf("%s uses localStorage; only messenger.js's scoped session helper may access it", name)
+			t.Errorf("%s uses localStorage; only messenger.js's scoped helpers may access it", name)
 		}
 	}
 	messengerJS := readChat(t, "messenger.js")
@@ -186,6 +188,9 @@ func TestChatKeepsToCSP(t *testing.T) {
 		`window.localStorage.getItem(SESSION_STORAGE_KEY)`,
 		`window.localStorage.setItem(SESSION_STORAGE_KEY,`,
 		`window.localStorage.removeItem(SESSION_STORAGE_KEY)`,
+		`window.localStorage.getItem(IDENTITY_STORAGE_KEY)`,
+		`window.localStorage.setItem(IDENTITY_STORAGE_KEY,`,
+		`window.localStorage.removeItem(IDENTITY_STORAGE_KEY)`,
 	}
 	if len(lsLines) != len(wantLS) {
 		t.Errorf("messenger.js has %d localStorage lines (%q), want %d scoped helper calls", len(lsLines), lsLines, len(wantLS))
@@ -330,7 +335,7 @@ func TestChatCopy(t *testing.T) {
 			"You are an engineering assistant: help with systems, infrastructure and scale. Be precise and brief."},
 		{"Coding Assistant", "critter-128.png",
 			"You are a coding assistant: help write, debug and explain code. Prefer short, working examples."},
-		{"Research Assistant", "logo-128.png",
+		{"Research Assistant", "wizard-128.png",
 			"You are a research assistant: help explore questions and summarize what is known, and say when you are unsure."},
 	} {
 		if !strings.Contains(js, `"`+c.system+`"`) {
@@ -368,7 +373,7 @@ func TestChatCopy(t *testing.T) {
 			t.Errorf("messenger.js lacks %s", want)
 		}
 	}
-	leftOut := regexp.MustCompile(`(?i)\b(harrison|churchill|icq|msn|windows|microsoft|wallet|coins?|earn|earned|immutable|` +
+	leftOut := regexp.MustCompile(`(?i)\b(churchill|icq|msn|windows|microsoft|wallet|coins?|earn|earned|immutable|` +
 		`recycle bin|start menu|xp|invaders?)\b`)
 	if m := leftOut.FindAllString(html+js+css+read(t, "window-buttons.js"), -1); m != nil { // the window script runs here too
 		t.Errorf("the messenger has %q", m)
@@ -959,6 +964,86 @@ func TestChatRememberSessionKey(t *testing.T) {
 		t.Error("forgetSessionEnded does not wire the remember choice on 401 recovery")
 	}
 	for _, want := range []string{`.quick-start-remember`, `.quick-start-warning`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
+
+// TestChatVoiceAndSimpleMode verifies the messenger defaults to George (bm_george) for Kokoro TTS,
+// hides extra media buttons behind Advanced mode, and provides Text and hands-free Voice modes.
+func TestChatVoiceAndSimpleMode(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="tts-voice"`, `value="bm_george" selected`, `George (British male)`,
+		`id="chat-mode-text"`, `id="chat-mode-voice"`,
+		`id="advanced-toggle"`, `id="advanced-mode-check"`,
+		`id="compose-advanced" class="compose-advanced" hidden`,
+		`id="voice-stage" class="voice-stage" role="region" aria-label="Hands-free voice chat" hidden`,
+		`id="voice-talk-btn"`, `id="voice-pause-btn"`, `id="voice-to-text-btn"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`const DEFAULT_TTS_VOICE = "bm_george";`,
+		`function selectedVoice(`,
+		`function speechPlainText(`,
+		`function setAdvancedMode(`,
+		`function setInteractionMode(`,
+		`function startHandsFreeListening(`,
+		`function stopHandsFree(`,
+		`voice: selectedVoice(p)`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	if strings.Contains(js, `voice: "alloy"`) {
+		t.Error(`messenger.js should not hardcode voice: "alloy"`)
+	}
+	for _, want := range []string{
+		`.chat-mode-switch`, `.compose-advanced`, `.voice-stage`, `.voice-talk-btn`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
+
+// TestChatPersonalizationAndIdentityAnchors verifies decoupled assistant display name, Kokoro
+// voice separation, opt-in local preference persistence, and built-in Identity Anchor examples.
+func TestChatPersonalizationAndIdentityAnchors(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="identity-panel"`, `id="assistant-name"`, `id="user-name"`,
+		`id="identity-template"`, `value="harrison"`, `value="welcome"`,
+		`id="identity-anchor"`, `id="identity-use-prompt"`, `id="identity-remember"`,
+		`id="identity-apply"`, `id="identity-reset"`, `id="identity-status"`,
+		`id="voice-stage-engine"`, `src="/_/img/wizard-128.png"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`const IDENTITY_STORAGE_KEY = "ct.messenger.identity.v1";`,
+		`const IDENTITY_TEMPLATES =`,
+		`function assistantDisplayName(`,
+		`function buildIdentityBlock(`,
+		`function readStoredIdentity(`,
+		`function saveStoredIdentity(`,
+		`function clearStoredIdentity(`,
+		`function applyIdentitySettings(`,
+		`"Underlying voice: "`,
+		`avatar: "/_/img/wizard-128.png"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.identity-panel`, `.voice-stage-engine`} {
 		if !strings.Contains(css, want) {
 			t.Errorf("messenger.css lacks %q", want)
 		}

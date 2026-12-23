@@ -109,6 +109,7 @@ SPENT = "spent token budget thinking"
 CUT = "stopped at token limit"
 NO_BOX = "no healthy chat box left in pool"
 THINKING_OFF = {"chat_template_kwargs": {"enable_thinking": False}}
+MIN_ANSWER_TOKENS = 4096  # a model that thinks anyway still has room to answer
 
 NON_CHAT_RE = re.compile(
     r"(?:whisper|kokoro|piper|bark|tts|z-image|flux|sdxl|stable-diffusion|dall|wan2|wan-|video|embed)",
@@ -845,7 +846,7 @@ class Pool:
         avoid: frozenset[str] = frozenset(),
         temperature: float = 0.15,
     ) -> dict[str, Any]:
-        """Execute a chat completion with box pinning, thinking-off retry, and stateful leak detection."""
+        """Execute a chat completion with box pinning, a move to another box when one fails, and stateful leak detection."""
         tried: set[str] = set(avoid)
         res: dict[str, Any] = {}
         for _ in range(2):
@@ -854,17 +855,11 @@ class Pool:
                 return self._failed(stage, NO_BOX)
             res = self._chat_once(stage, messages, max_tokens, box=target, temperature=temperature)
             node = res.get("node", "")
-            if res.get("error") == SPENT and node not in ("", "unknown") and self.box_route(node) is not None:
-                log(f"[{stage}] box {node}: {SPENT}; retrying once with enable_thinking=false")
-                res = self._chat_once(stage, messages, max_tokens, box=node, thinking_off=True, temperature=temperature)
-                if res.get("error") == SPENT:
-                    with self.lock:
-                        self.thinking_stuck[node] += 1
-                        if self.thinking_stuck[node] == 2:
-                            warn(f"[pool] box {node} repeatedly exhausted token budget thinking; demoting behind healthy boxes")
-                elif res.get("ok"):
-                    with self.lock:
-                        self.thinking_stuck[node] = 0
+            if res.get("error") == SPENT:
+                with self.lock:
+                    self.thinking_stuck[node] += 1
+                    if self.thinking_stuck[node] == 2:
+                        warn(f"[pool] box {node} repeatedly exhausted token budget thinking; demoting behind healthy boxes")
             elif res.get("ok") and node:
                 with self.lock:
                     self.thinking_stuck[node] = 0
@@ -890,7 +885,6 @@ class Pool:
             "prompt_tokens": None,
             "completion_tokens": None,
             "error": error[:300],
-            "thinking_retry": False,
             "cutoff": False,
         }
         self._record(rec)
@@ -902,16 +896,17 @@ class Pool:
         messages: list[dict[str, str]],
         max_tokens: int,
         box: str | None = None,
-        thinking_off: bool = False,
         temperature: float = 0.15,
     ) -> dict[str, Any]:
         url, extra, model = self.base_url, {}, self.chat_model
+        max_tokens = max(max_tokens, MIN_ANSWER_TOKENS)
         body_fields: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
             "stream": False,
+            **THINKING_OFF,
         }
         if box:
             route = self.box_route(box)
@@ -920,8 +915,6 @@ class Pool:
             url, extra = route
             if self.chat_model == "auto":
                 body_fields["model"] = model = (self.chat_boxes.get(box) or ["auto"])[0]
-            if thinking_off:
-                body_fields.update(THINKING_OFF)
         payload = json.dumps(body_fields).encode("utf-8")
         headers = self._headers({"Content-Type": "application/json", **extra})
         with self.lock:
@@ -948,7 +941,8 @@ class Pool:
         node = str(attr.get("node") or hdrs.get("x-ct-box") or box or "unknown")
         prompt = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
         completion = usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None
-        capped = choice.get("finish_reason") == "length" or (completion is not None and completion >= max_tokens)
+        finish = choice.get("finish_reason")
+        capped = finish == "length" if finish else completion is not None and completion >= max_tokens
         estimate = request_tokens(messages)
         error = ""
         if node.lower() in self.exclude:
@@ -973,7 +967,6 @@ class Pool:
             "prompt_estimate": estimate,
             "completion_tokens": completion,
             "error": error,
-            "thinking_retry": thinking_off,
             "cutoff": capped,
         }
         self._record(rec)
@@ -1821,7 +1814,6 @@ def compute_box_accuracy(modules: list[dict[str, Any]], calls: list[dict[str, An
                 "peer_reviews_valid": 0,
                 "verifier_agree_num": 0,
                 "verifier_agree_den": 0,
-                "thinking_retries": 0,
                 "cutoff_retries": 0,
                 "stateful_flagged": box in stateful_boxes,
             },
@@ -1846,8 +1838,6 @@ def compute_box_accuracy(modules: list[dict[str, Any]], calls: list[dict[str, An
                 s["media_units"] += c["media_qty"]
         else:
             s["calls_failed"] += 1
-        if c.get("thinking_retry"):
-            s["thinking_retries"] += 1
         if c.get("cutoff"):
             s["cutoff_retries"] += 1
 
@@ -1942,7 +1932,6 @@ def compute_box_accuracy(modules: list[dict[str, Any]], calls: list[dict[str, An
                 "peer_reviews_valid": s["peer_reviews_valid"],
                 "verifier_valid_pct": round(100.0 * s["peer_reviews_valid"] / s["peer_reviews_total"], 1) if s["peer_reviews_total"] else None,
                 "verifier_agreement_pct": round(100.0 * s["verifier_agree_num"] / s["verifier_agree_den"], 1) if s["verifier_agree_den"] else None,
-                "thinking_retries": s["thinking_retries"],
                 "cutoff_retries": s["cutoff_retries"],
                 "stateful_flagged": s["stateful_flagged"],
             }
@@ -2491,8 +2480,6 @@ def render_html(state: dict[str, Any]) -> str:
             flags = []
             if row.get("stateful_flagged"):
                 flags.append('<span class="badge b-held">STATEFUL LEAK</span>')
-            if row.get("thinking_retries"):
-                flags.append(f'<span class="badge b-warn">think-retry:{row["thinking_retries"]}</span>')
             if row.get("cutoff_retries"):
                 flags.append(f'<span class="badge b-warn">cutoff:{row["cutoff_retries"]}</span>')
             cg = f'{row["code_gate_passed"]}/{row["authored_attempts"]} ({row["code_gate_rate_pct"]}%)' if row["authored_attempts"] else "—"

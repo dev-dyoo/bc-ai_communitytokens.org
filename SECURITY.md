@@ -23,7 +23,7 @@ Include as much of the following as you can:
 
 - We aim to acknowledge reports within 48 hours.
 - We will coordinate a fix and disclosure timeline with you before publishing details.
-- Please avoid testing exploits against other community providers' computers or disrupting the live service at `communitytokens.org`; test against a local gateway (`go run ./cmd/ct-gateway serve ...`) whenever possible.
+- Unauthorized security testing, exploit frameworks, automated scanners, fuzzing, or stress testing against live `communitytokens.org` endpoints or volunteers' computers is prohibited without prior written authorization from the Economy of Wisdom Foundation. Test against a local gateway instance (`go run ./cmd/ct-gateway serve ...`) instead.
 
 ## In-scope security boundaries
 
