@@ -1,0 +1,28 @@
+{
+  "tier": "free",
+  "intelligence_index_version": 5.1,
+  "pagination": {"page": 3, "page_size": 4, "total_pages": 3, "has_more": false},
+  "data": [
+    {
+      "id": "04586102-6a28-48f8-a82e-85775d7ed779",
+      "name": "Corvid Coder 32B",
+      "slug": "corvid-coder-32b",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000002", "name": "Corvid Works"},
+      "evaluations": {"artificial_analysis_intelligence_index": 19}
+    },
+    {
+      "id": "30c9ba61-d0a1-4794-938e-35865f379d15",
+      "name": "Corvid 4B (Non-reasoning)",
+      "slug": "corvid-4b-non-reasoning",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000002", "name": "Corvid Works"},
+      "evaluations": {"artificial_analysis_intelligence_index": null}
+    },
+    {
+      "id": "e410e854-104d-4b35-a171-899ff9d974bb",
+      "name": "Corvid Coder 7B",
+      "slug": "corvid-coder-7b",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000002", "name": "Corvid Works"},
+      "evaluations": {"artificial_analysis_intelligence_index": null}
+    }
+  ]
+}

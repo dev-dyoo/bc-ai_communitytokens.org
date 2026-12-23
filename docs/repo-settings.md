@@ -23,6 +23,18 @@ Settings for `economyofwisdom/communitytokens.org` in the Economy of Wisdom Foun
 
 The API offered every one of these on the Free plan. None was refused. The three GitHub-owned actions in the workflows (`actions/checkout`, `actions/cache` and `actions/upload-artifact`) are pinned by SHA, which the policy now requires.
 
+## The catalog refresh's secrets and pull requests
+
+The secrets, read on 2026-12-23 with `gh secret list`:
+
+| Secret | State | What it holds |
+|---|---|---|
+| `ARTIFICIAL_ANALYSIS_API_KEY` | set on 2026-12-23 | the free-tier Artificial Analysis key the `refresh` job reads |
+| `CT_REFRESH_APP_ID` | optional, not set | the refresh GitHub App's Client ID (its App ID works too) |
+| `CT_REFRESH_APP_PRIVATE_KEY` | optional, not set | that App's private key |
+
+"Actions approve pull requests" (`can_approve_pull_request_reviews`, the API's name for "Allow GitHub Actions to create and approve pull requests") stays off, and `scripts/repo-settings.sh` checks it. The workflow's `GITHUB_TOKEN` opens no pull request: the refresh's pull requests come from the refresh App's token when both App secrets are set, and from a maintainer by hand otherwise (ADR 0053; `docs/operations.md`, "Catalog refresh").
+
 ## Refused on the Free plan
 
 Read on 2026-12-11. Each answered HTTP 403 with the message `Upgrade to GitHub Pro or make this repository public to enable this feature.`

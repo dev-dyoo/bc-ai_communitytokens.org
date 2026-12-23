@@ -2,7 +2,9 @@ package recommend
 
 import (
 	"math"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -247,28 +249,40 @@ func TestCatalogMatchesModelCards(t *testing.T) {
 	}
 }
 
-// TestFluxSchnellEntryTakesNoDevScore fails when an Artificial Analysis record for FLUX.1 [dev],
-// which is under a non-commercial licence, would update the Apache-2.0 FLUX.1 [schnell] entry.
-func TestFluxSchnellEntryTakesNoDevScore(t *testing.T) {
-	cat, err := DefaultCatalog()
+// assertOnlyThePinnedRowScores merges a board holding others (rows under other ids, which
+// share words or a name with the entry) and fails when they change the entry; it merges them
+// again with pinned, the entry's own row, and fails unless that row's score and name arrive.
+func assertOnlyThePinnedRowScores(t *testing.T, entryID, board string, others []AAModel, pinned AAModel) {
+	t.Helper()
+	cat := unscoredCatalog(t)
+	before := entryByID(t, cat, entryID)
+	if pinned.ID != before.AAID {
+		t.Fatalf("%s pins %q, the test's row is %q", entryID, before.AAID, pinned.ID)
+	}
+	res, err := MergeArtificialAnalysis(cat, []AABoard{{Board: board, Metric: "Example Arena Elo", Rows: others}}, "2026-12-23")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dev := AAModel{Name: "FLUX.1 [dev]", Slug: "flux-1-dev", Modality: "images", OpenWeights: true, Score: 1100}
-	schnell := AAModel{Name: "FLUX.1 [schnell]", Slug: "flux-1-schnell", Modality: "images", OpenWeights: true, Score: 1000}
-	for _, m := range cat.Models {
-		if m.ID != "aa-flux-schnell-dev" {
-			continue
-		}
-		if entryMatchesAA(m, dev) {
-			t.Errorf("%s matches the AA record %q", m.ID, dev.Name)
-		}
-		if !entryMatchesAA(m, schnell) {
-			t.Errorf("%s no longer matches the AA record %q", m.ID, schnell.Name)
-		}
-		return
+	if after := entryByID(t, res.Catalog, entryID); !reflect.DeepEqual(after, before) {
+		t.Errorf("%s changed from rows it does not pin:\n%+v\n%+v", entryID, before, after)
 	}
-	t.Fatal("catalog has no aa-flux-schnell-dev entry")
+	res, err = MergeArtificialAnalysis(cat, []AABoard{{Board: board, Metric: "Example Arena Elo", Rows: append(slices.Clone(others), pinned)}}, "2026-12-23")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := entryByID(t, res.Catalog, entryID); after.Score == nil || *after.Score != *pinned.Score || after.AAName != pinned.Name {
+		t.Errorf("%s did not take its pinned row's score %v (%q): %+v", entryID, *pinned.Score, pinned.Name, after)
+	}
+}
+
+// TestFluxSchnellEntryTakesNoDevScore fails when an Artificial Analysis row for FLUX.1 [dev],
+// which is under a non-commercial licence, or any row other than the pinned one, would update
+// the Apache-2.0 FLUX.1 [schnell] entry.
+func TestFluxSchnellEntryTakesNoDevScore(t *testing.T) {
+	assertOnlyThePinnedRowScores(t, "aa-flux-schnell-dev", "text-to-image", []AAModel{
+		{ID: "5c0d7e3a-1d2b-4c5d-8e6f-00000000d001", Name: "FLUX.1 [dev]", Slug: "flux-1-dev", Score: ptr(1100)},
+		{ID: "5c0d7e3a-1d2b-4c5d-8e6f-00000000d002", Name: "FLUX.1 [schnell]", Slug: "flux-1-schnell", Score: ptr(1150)},
+	}, AAModel{ID: "d77cfc0a-2fa1-4f8e-9f7f-a666b348b1e9", Name: "FLUX.1 [schnell]", Slug: "flux-1-schnell", Score: ptr(1000)})
 }
 
 // TestFormatTextPrintsThePrimaryBackendsCommand fails when the text report prints a runner
@@ -351,26 +365,12 @@ func TestCatalogMinimumsCoverFootprints(t *testing.T) {
 	}
 }
 
-// TestFishS2EntryTakesNoDramaScore fails when an Artificial Analysis record for Fish Audio Drama 3,
-// a different 35.9B model under another licence, would update the Fish Audio S2 Pro entry.
+// TestFishS2EntryTakesNoDramaScore fails when an Artificial Analysis row for Fish Audio Drama 3,
+// a different 35.9B model under another licence, or any row other than the pinned one, would
+// update the Fish Audio S2 Pro entry.
 func TestFishS2EntryTakesNoDramaScore(t *testing.T) {
-	cat, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	drama := AAModel{Name: "Fish Audio Drama 3", Modality: "speech", OpenWeights: true, Score: 1281}
-	s2 := AAModel{Name: "Fish Audio S2 Pro", Modality: "speech", OpenWeights: true, Score: 1100}
-	for _, m := range cat.Models {
-		if m.ID != "aa-fish-audio-s2" {
-			continue
-		}
-		if entryMatchesAA(m, drama) {
-			t.Errorf("%s matches the AA record %q", m.ID, drama.Name)
-		}
-		if !entryMatchesAA(m, s2) {
-			t.Errorf("%s no longer matches the AA record %q", m.ID, s2.Name)
-		}
-		return
-	}
-	t.Fatal("catalog has no aa-fish-audio-s2 entry")
+	assertOnlyThePinnedRowScores(t, "aa-fish-audio-s2", "text-to-speech", []AAModel{
+		{ID: "5c0d7e3a-1d2b-4c5d-8e6f-00000000f001", Name: "Fish Audio Drama 3", Slug: "fish-audio-drama-3", Score: ptr(1300)},
+		{ID: "5c0d7e3a-1d2b-4c5d-8e6f-00000000f002", Name: "Fish Audio S2 Pro", Slug: "fish-audio-s2-pro", Score: ptr(1250)},
+	}, AAModel{ID: "794ee34e-8276-4119-9aae-eff196fee678", Name: "Fish Audio S2 Pro", Slug: "fish-audio-s2-pro", Score: ptr(1050)})
 }
