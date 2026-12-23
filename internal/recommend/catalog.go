@@ -3,11 +3,13 @@
 package recommend
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +17,13 @@ import (
 
 //go:embed catalog.json
 var embeddedCatalogJSON []byte
+
+// AttributionLine and NonEndorsementNotice go with every output that shows catalog figures read
+// from Artificial Analysis: the refresh report, and the profiler's text and JSON reports.
+const (
+	AttributionLine      = "Source: Artificial Analysis (https://artificialanalysis.ai)"
+	NonEndorsementNotice = "Model tiers and picks are derived by Community Tokens from Artificial Analysis data and do not represent the views or endorsement of Artificial Analysis."
+)
 
 // ValidModalities lists every modality the recommender scores in canonical order.
 var ValidModalities = []string{
@@ -40,7 +49,8 @@ type Catalog struct {
 // ModelEntry describes one open-weights candidate model and its local hardware requirements.
 type ModelEntry struct {
 	ID                  string            `json:"id"`
-	AAID                string            `json:"aa_id,omitempty"`
+	AAID                string            `json:"aa_id,omitempty"`   // the pinned Artificial Analysis row id, a UUID
+	AAName              string            `json:"aa_name,omitempty"` // the pinned row's name, as the last refresh read it
 	AAMatchNames        []string          `json:"aa_match_names,omitempty"`
 	Name                string            `json:"name"`
 	Creator             string            `json:"creator"`
@@ -54,8 +64,10 @@ type ModelEntry struct {
 	MinMemoryGB         int               `json:"min_memory_gb"`
 	RecommendedMemoryGB int               `json:"recommended_memory_gb"`
 	SupportedVendors    []string          `json:"supported_vendors"`
-	QualityTier         int               `json:"quality_tier"`
-	Score               *float64          `json:"score,omitempty"` // verified Artificial Analysis score when fetched from API v2
+	QualityTier         int               `json:"quality_tier"`               // the maintainer's tier; the refresh never writes it, and Recommend ranks on RankedTiers
+	Score               *float64          `json:"score,omitempty"`            // the pinned row's score, as the last refresh read it
+	ScoreMetric         string            `json:"score_metric,omitempty"`     // the board and scale Score is on
+	ScoreFetchedAt      string            `json:"score_fetched_at,omitempty"` // YYYY-MM-DD the refresh read Score
 	ScoreboardMetric    string            `json:"scoreboard_metric"`
 	ScoreboardURL       string            `json:"scoreboard_url"`
 	RunnerCommands      map[string]string `json:"runner_commands"`
@@ -90,6 +102,19 @@ func LoadCatalogFile(path string) (Catalog, error) {
 	return c, nil
 }
 
+// MarshalCatalog encodes c as the refresh writes catalog.json: two-space indents, HTML
+// characters left as they are, and a closing newline.
+func MarshalCatalog(c Catalog) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(c); err != nil {
+		return nil, fmt.Errorf("encoding catalog: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
 // CatalogStaleDays is the age threshold after which a snapshot carries a refresh reminder.
 const CatalogStaleDays = 30
 
@@ -107,9 +132,16 @@ func (c Catalog) StaleWarning(now time.Time) string {
 	return ""
 }
 
+// aaIDPattern matches the UUIDs Artificial Analysis gives its rows.
+var aaIDPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 // ValidateCatalog enforces strict provenance, open-weights status, valid modalities and positive
-// memory bounds so broken or unattributed entries cannot reach compute providers.
+// memory bounds so broken or unattributed entries cannot reach compute providers. A pin is a
+// UUID on one board, and a score carries its pin, metric and read date.
 func ValidateCatalog(c Catalog) error {
+	if c.SchemaVersion != 1 && c.SchemaVersion != 2 {
+		return fmt.Errorf("catalog schema_version %d is neither 1 nor 2", c.SchemaVersion)
+	}
 	if strings.TrimSpace(c.FetchedAt) == "" {
 		return errors.New("catalog missing fetched_at date")
 	}
@@ -148,6 +180,36 @@ func ValidateCatalog(c Catalog) error {
 		if len(m.SupportedVendors) == 0 {
 			return fmt.Errorf("catalog model %q lists zero supported_vendors", m.ID)
 		}
+		if err := validateScore(m); err != nil {
+			return fmt.Errorf("catalog model %q %w", m.ID, err)
+		}
+	}
+	return nil
+}
+
+func validateScore(m ModelEntry) error {
+	if m.AAID != "" {
+		if !aaIDPattern.MatchString(m.AAID) {
+			return fmt.Errorf("has aa_id %q, which is not a UUID", m.AAID)
+		}
+		if _, err := entryBoard(m.Modalities); err != nil {
+			return fmt.Errorf("pins aa_id %s, but %w", m.AAID, err)
+		}
+	}
+	if m.Score == nil {
+		if m.ScoreMetric != "" || m.ScoreFetchedAt != "" {
+			return errors.New("has score_metric or score_fetched_at without a score")
+		}
+		return nil
+	}
+	if m.AAID == "" {
+		return errors.New("has a score without an aa_id")
+	}
+	if strings.TrimSpace(m.ScoreMetric) == "" {
+		return errors.New("has a score without a score_metric")
+	}
+	if _, err := time.Parse("2006-01-02", m.ScoreFetchedAt); err != nil {
+		return fmt.Errorf("has score_fetched_at %q, which is not a YYYY-MM-DD date", m.ScoreFetchedAt)
 	}
 	return nil
 }

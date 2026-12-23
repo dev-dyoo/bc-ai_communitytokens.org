@@ -1,0 +1,35 @@
+{
+  "tier": "free",
+  "intelligence_index_version": 5.1,
+  "pagination": {"page": 2, "page_size": 4, "total_pages": 3, "has_more": true},
+  "data": [
+    {
+      "id": "70882ec6-914c-41f0-9754-5e8f75005f77",
+      "name": "Tern 26B A4B (Non-reasoning)",
+      "slug": "tern-26b-a4b-non-reasoning",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000005", "name": "Ternary"},
+      "evaluations": {"artificial_analysis_intelligence_index": 33}
+    },
+    {
+      "id": "20da3b31-fc0a-4359-abec-d59367bf1d9f",
+      "name": "Corvid 9B (Non-reasoning)",
+      "slug": "corvid-9b-non-reasoning",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000002", "name": "Corvid Works"},
+      "evaluations": {"artificial_analysis_intelligence_index": 27.5}
+    },
+    {
+      "id": "5303601c-8133-4f52-bc4e-5241ee6b3c10",
+      "name": "Tern E4B (Non-reasoning)",
+      "slug": "tern-e4b-non-reasoning",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000005", "name": "Ternary"},
+      "evaluations": {"artificial_analysis_intelligence_index": 22}
+    },
+    {
+      "id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d03",
+      "name": "Wren 70B (High)",
+      "slug": "wren-70b",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000006", "name": "Wrenfield"},
+      "evaluations": {"artificial_analysis_intelligence_index": 44}
+    }
+  ]
+}

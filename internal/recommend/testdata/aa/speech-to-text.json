@@ -1,0 +1,8 @@
+{
+  "tier": "free",
+  "data": [
+    {"id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d41", "name": "Earshot Large", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000041", "name": "Earshot"}, "aa_wer_index": 0.041},
+    {"id": "087013a3-3e75-4c4f-b31d-170628834d54", "name": "Murmur Large Turbo, Hushworks", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000042", "name": "Hushworks"}, "aa_wer_index": 0.061},
+    {"id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d42", "name": "Earshot Mini", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000041", "name": "Earshot"}, "aa_wer_index": null}
+  ]
+}

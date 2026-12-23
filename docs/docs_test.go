@@ -168,6 +168,8 @@ func TestOpenSourceCommunityFiles(t *testing.T) {
 		{"LICENSE-ARTWORK", "Partner logos under web/img/partners/ belong to their owners."},
 		{"README.md", "Partner logos:** the logos under `web/img/partners/` belong to their owners"},
 		{"CONTRIBUTING.md", "Partner logos under `web/img/partners/` belong to their owners"},
+		// Artificial Analysis's figures in the catalog stay theirs, outside the code licence.
+		{"README.md", "into `internal/recommend/catalog.json` remain theirs and sit outside the AGPL-3.0 licence"},
 		{"README.md", "https://communitytokens.org/donate"},
 		{"README.md", "AGPL-3.0"},
 		{"README.md", "LICENSE-ARTWORK"},

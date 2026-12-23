@@ -27,7 +27,7 @@ Issues #359, #360, #361 and #363 specify a structured hardware profile, a dated 
 
 - Compute providers can profile any macOS, Linux or Windows machine on its own (`go run ./cmd/ct-profile` or `ct-agent recommend`), classify its memory architecture and tier, pick the optimal local inference backend and select the best fitting multimodal or single-modality model.
 - Active compute providers can query `/api/boxes/{name}/recommendations` or `/api/recommend` with their box owner key to incorporate live fleet modality gaps.
-- External network calls stay zero inside `internal/recommend`, `cmd/ct-profile` and `ct-agent recommend`; every recommendation cites its Artificial Analysis scoreboard URL and snapshot date.
+- External network calls stay zero inside `internal/recommend`, `cmd/ct-profile` and `ct-agent recommend`; each pick names the Artificial Analysis score, row and date it was read, or says its tier is curated (ADR 0053).
 
 ## Options turned down
 
