@@ -690,8 +690,17 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		cands = append(cands[offset:], cands[:offset]...)
 	}
 
-	capRE := capModelRE[reqCap]
+	capRE, goLast := capModelRE[reqCap], g.goLast(sctx)
 	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
+		// A box and model past a health line comes after every ordinary one, busy or free, and stays
+		// a candidate: Pass 1 of the dispatch reaches it while the others are busy (ADR 0054).
+		aLast, bLast := goLast[boxModel{a.box, a.model}], goLast[boxModel{b.box, b.model}]
+		if aLast != bLast {
+			if bLast {
+				return -1
+			}
+			return 1
+		}
 		if reqModel == unifiedModelAuto && capRE != nil {
 			aMatch := capRE.MatchString(a.model)
 			bMatch := capRE.MatchString(b.model)
@@ -861,7 +870,30 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	var lastFailed *failedUnifiedAttempt
 	anyNonUnsupported := false
 
+	// unrecorded is the box and model of the last relay error while that failure is the box's own and
+	// has no record. The ledger row holds it when the call ends there. In any other case record notes
+	// it for the operator: when another box takes over, or its error becomes the last one.
+	var unrecorded *boxModel
+	record := func() {
+		if unrecorded == nil {
+			return
+		}
+		if err := p.st.RecordRelayFailure(sctx, start, unrecorded.box, unrecorded.model); err != nil {
+			log.Printf("box %s: relay failure: %v", unrecorded.box, err)
+		}
+		unrecorded = nil
+	}
+	defer record()
+	setLast := func(err error, box, model string) {
+		record()
+		lastErr, lastBox, lastModel = err, box, model
+		if p.relayFault(ctx, box, err) {
+			unrecorded = &boxModel{box, model}
+		}
+	}
+
 	handleStream := func(prep prepared, s *Stream, hasMore bool) bool {
+		record()
 		status := normalizedStreamStatus(s.Head.Status)
 		if shouldFailoverStatus(status, hasImages) {
 			capUnsupported := isUnsupportedCapStatus(status)
@@ -875,7 +907,8 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			}
 			if hasMore || (capUnsupported && reqCap != proto.CapChat && !anyNonUnsupported) {
 				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s)
-				p.ledger(sctx, prep.cand.box, key.ID, prep.model, start, status, nil)
+				p.ledger(sctx, prep.cand.box, key.ID, prep.model, start, status, nil,
+					p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header))
 				return false
 			}
 		} else if status >= 200 && status <= 299 {
@@ -898,7 +931,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 				if errors.Is(err, errInternal) {
 					return false, true
 				}
-				lastErr, lastBox, lastModel = err, cand.box, cand.model
+				setLast(err, cand.box, cand.model)
 				continue
 			}
 			s, err := p.hub.TryDo(ctx, cand.box, key.OwnerBox == cand.box, prep.stream, prep.frame)
@@ -909,7 +942,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 				}
 				continue
 			}
-			lastErr, lastBox, lastModel = err, cand.box, prep.model
+			setLast(err, cand.box, prep.model)
 			if errors.Is(err, ErrBusy) {
 				busy = append(busy, prep)
 				continue
@@ -934,7 +967,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 				}
 				continue
 			}
-			lastErr, lastBox, lastModel = err, prep.cand.box, prep.model
+			setLast(err, prep.cand.box, prep.model)
 			if ctx.Err() != nil {
 				return false, false
 			}
@@ -978,7 +1011,8 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		writeError(w, status, msg)
 	}
 	if lastBox != "" && (lastErr == nil || isHubRelayErr(lastErr)) {
-		p.ledger(sctx, lastBox, key.ID, lastModel, start, status, nil)
+		p.ledger(sctx, lastBox, key.ID, lastModel, start, status, nil, unrecorded != nil)
+		unrecorded = nil // the row holds it
 	}
 }
 
@@ -991,7 +1025,7 @@ func isHubRelayErr(err error) bool {
 
 func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key, box, model string, s *Stream, req proto.Frame, rm requestMedia, start time.Time) {
 	uw := newUnifiedResponseWriter(w, box, model, nodeKindDedicated)
-	status, m, abort := g.proxy.relayStream(uw, r, box, model, s, req, rm, start)
+	status, m, abort, fault := g.proxy.relayStream(uw, r, box, model, s, req, rm, start)
 	uw.flushTail()
 	if r.URL.Path == pathVideos && status >= 200 && status <= 299 && m != nil && m.jsonBody && len(m.body) > 0 {
 		var v struct {
@@ -1001,7 +1035,7 @@ func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWrite
 			g.proxy.rememberVideoJob(v.ID, box, model, key.ID)
 		}
 	}
-	g.proxy.ledger(sctx, box, key.ID, model, start, status, m)
+	g.proxy.ledger(sctx, box, key.ID, model, start, status, m, fault)
 	if abort {
 		panic(http.ErrAbortHandler)
 	}
@@ -1273,16 +1307,16 @@ func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWrit
 	if b.SwitchedOff || !p.hub.Online(route.box) { // switched off counts as offline before the heartbeat drops the agent
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if isContent {
-			p.ledger(sctx, route.box, key.ID, route.model, start, http.StatusServiceUnavailable, nil)
+			p.ledger(sctx, route.box, key.ID, route.model, start, http.StatusServiceUnavailable, nil, false)
 		}
 		return
 	}
 	frame := proto.Frame{Method: r.Method, Path: r.URL.Path}
 	uw := newUnifiedResponseWriter(w, route.box, route.model, nodeKindDedicated)
-	status, m, abort := p.relay(uw, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
+	status, m, abort, fault := p.relay(uw, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
 	uw.flushTail()
 	if isContent {
-		p.ledger(sctx, route.box, key.ID, route.model, start, status, m)
+		p.ledger(sctx, route.box, key.ID, route.model, start, status, m, fault)
 	}
 	if abort {
 		panic(http.ErrAbortHandler)

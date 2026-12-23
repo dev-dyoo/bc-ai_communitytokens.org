@@ -332,7 +332,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if recordLedger {
-			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil)
+			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil, false)
 		}
 		return
 	}
@@ -366,9 +366,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, m, abort := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
+	status, m, abort, fault := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
 	if recordLedger {
-		p.ledger(sctx, box, key.ID, model, start, status, m)
+		p.ledger(sctx, box, key.ID, model, start, status, m, fault)
 	}
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
@@ -484,11 +484,12 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
 // come from the engine's usage report and stay NULL without one. A call that got an answer head
-// also gets its per-hop marks (meter.hops), which only admin timings reads. A served call outside
-// the tests then has the gateway check the box's rule badges.
-func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter) {
+// also gets its per-hop marks (meter.hops), which admin timings and the box's health record read.
+// fault says the call failed through the box (answerFault, relayFault), for that record alone. A
+// served call outside the tests then has the gateway check the box's rule badges.
+func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter, fault bool) {
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
-		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-")}
+		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-"), BoxFault: &fault}
 	if m != nil {
 		u.PromptTokens, u.CompletionTokens = m.tokens()
 		u.TTFTMS = msSince(start, m.first) // the first delta of any kind, as before the per-hop marks (ADR 0035)
@@ -535,8 +536,9 @@ func streamed(shaped []byte) bool {
 
 // relay sends req through the hub and copies the response to w. stream says the call asked for a
 // streamed answer (Hub.Do). It returns the status for the ledger, the meter that watched the body
-// (nil when no head arrived), and whether the handler must abort the connection.
-func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool) {
+// (nil when no head arrived), whether the handler must abort the connection, and whether the call
+// failed through the box (answerFault, relayFault).
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool, bool) {
 	ctx := r.Context()
 	s, err := p.hub.Do(ctx, box, owner, stream, req)
 	if err != nil {
@@ -544,7 +546,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string,
 		if ctx.Err() == nil {
 			writeError(w, status, err.Error())
 		}
-		return status, nil, false
+		return status, nil, false, p.relayFault(ctx, box, err)
 	}
 	return p.relayStream(w, r, box, model, s, req, rm, start)
 }
@@ -560,7 +562,7 @@ func retryAfterOf(status int, header map[string]string) string {
 	return ""
 }
 
-func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model string, s *Stream, req proto.Frame, rm requestMedia, _ time.Time) (int, *meter, bool) {
+func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model string, s *Stream, req proto.Frame, rm requestMedia, _ time.Time) (int, *meter, bool, bool) {
 	ctx := r.Context()
 	defer s.Close()
 
@@ -624,26 +626,27 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 		return nil
 	}
 	if out(nil) != nil {
-		return statusOf(context.Canceled), m, false
+		return statusOf(context.Canceled), m, false, false
 	}
 	for {
 		chunk, err := s.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			return status, m, false
+			return status, m, false, p.answerFault(box, model, req.Path, status, s.Head.Header)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return statusOf(ctx.Err()), m, false
+				return statusOf(ctx.Err()), m, false, false
 			}
+			fault := p.relayFault(ctx, box, err)
 			if !m.sse {
-				return statusOf(err), m, true
+				return statusOf(err), m, true, fault
 			}
 			_ = out([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
-			return statusOf(err), m, false
+			return statusOf(err), m, false, fault
 		}
 		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
 		if out(chunk) != nil {
-			return statusOf(context.Canceled), m, false
+			return statusOf(context.Canceled), m, false, false
 		}
 	}
 }

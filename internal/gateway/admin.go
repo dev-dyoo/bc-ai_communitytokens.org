@@ -49,6 +49,9 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS UTC days, today included (default 7)
   timings [HOURS]          per box and model, the p50 and p90 of each per-hop time of the 2xx calls in the last HOURS hours (default 24),
                            and the share whose first content came within 3 s; for the operator, served on no public route
+  box-health [HOURS]       per box and model over the last HOURS hours (default 24): calls, those that failed through the box, cancels,
+                           p50 and p90 to the first answer word, and why the pool tries the box last; for the operator alone
+  health-order on|off      try boxes that keep failing or keep people waiting last in the pool (default on); off gives every box normal turns
   add-node NAME            make an Execution Node and print its token, shown once
   disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
@@ -125,6 +128,20 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("%s\n", map[string]string{"1": "key issuance paused", "0": "key issuance open"}[v])
+	case "health-order":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		v := map[string]string{"on": "1", "off": "0"}[a]
+		if v == "" {
+			return fmt.Errorf("health-order takes on or off\n%s", AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingHealthOrder, v); err != nil {
+			return err
+		}
+		return done("%s within %.0f seconds\n", map[string]string{"1": "health-order on: the pool tries unhealthy boxes last",
+			"0": "health-order off: the pool gives every box normal turns"}[v], healthEvery.Seconds())
 	case "key-rate":
 		a, err := arg()
 		if err != nil {
@@ -530,6 +547,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 				return err
 			}
 		}
+	case "box-health":
+		return adminBoxHealth(ctx, st, rest, out, now())
 	case "timings":
 		return adminTimings(ctx, st, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",

@@ -53,6 +53,7 @@ const (
 	settingThinkingTokens = "thinking_tokens"       // the limit for a call that thinks, or "off", set by admin thinking-tokens (Proxy.chatLimits)
 	settingPerMinute      = "rate_limit_per_minute" // calls per key per rolling minute, set by admin rate-limit
 	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
+	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.goLast)
 	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
@@ -101,6 +102,7 @@ type Gateway struct {
 	rooms             roomState          // ephemeral co-creative group chat rooms, in memory only
 	browserNodes      browserNodeState   // ephemeral vouched WebAssembly browser workers, in memory only
 	replicaHealth     replicaHealthState // ephemeral per-(box, model) failover cooldowns, in memory only
+	health            healthState        // the boxes the pool tries last, read from the ledger now and then (box_health.go)
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts per client address
 }

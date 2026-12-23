@@ -107,6 +107,13 @@ func (s *connSet) shut() (first bool) {
 	return first
 }
 
+// shutting reports whether shut has closed the set.
+func (s *connSet) shutting() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
+}
+
 // closeWith closes the connection, with why as the reason the close line gives unless an earlier
 // close gave one.
 func (c *wsConn) closeWith(why string) {

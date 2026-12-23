@@ -17,7 +17,7 @@ import (
 // (ADR 0035, which names the latency design note on docs/chat-latency-budget).
 const firstContentWithin = 3000
 
-// maxTimingHours is the longest window admin timings takes: a year.
+// maxTimingHours is the longest window admin timings and box-health take: a year.
 const maxTimingHours = 8760
 
 // timingMarks are the marks admin timings reports, in the order it prints them.
@@ -41,16 +41,9 @@ var timingMarks = []struct {
 // nearest rank. It reads counts alone and changes nothing; the figures are for the operator, and
 // no public route serves them.
 func adminTimings(ctx context.Context, st *store.Store, rest []string, out io.Writer, now time.Time) error {
-	hours := 24
-	switch {
-	case len(rest) > 1:
-		return fmt.Errorf("timings takes at most one argument, HOURS\n%s", AdminUsage)
-	case len(rest) == 1:
-		n, err := strconv.Atoi(strings.TrimSpace(rest[0]))
-		if err != nil || n < 1 || n > maxTimingHours {
-			return fmt.Errorf("timings takes a whole number of hours from 1 to %d\n%s", maxTimingHours, AdminUsage)
-		}
-		hours = n
+	hours, err := hoursArg("timings", rest)
+	if err != nil {
+		return err
 	}
 	since := now.Add(-time.Duration(hours) * time.Hour)
 	rows, err := st.HopTimings(ctx, since)
@@ -125,6 +118,21 @@ func adminTimings(ctx context.Context, st *store.Store, rest []string, out io.Wr
 		return fmt.Errorf("writing the timings failed: %w", err)
 	}
 	return nil
+}
+
+// hoursArg reads cmd's optional HOURS argument: 1 to maxTimingHours, 24 when it is left out.
+func hoursArg(cmd string, rest []string) (int, error) {
+	switch len(rest) {
+	case 0:
+		return 24, nil
+	case 1:
+		n, err := strconv.Atoi(strings.TrimSpace(rest[0]))
+		if err != nil || n < 1 || n > maxTimingHours {
+			return 0, fmt.Errorf("%s takes a whole number of hours from 1 to %d\n%s", cmd, maxTimingHours, AdminUsage)
+		}
+		return n, nil
+	}
+	return 0, fmt.Errorf("%s takes at most one argument, HOURS\n%s", cmd, AdminUsage)
 }
 
 // nearestRank is the p-th percentile of sorted, which holds at least one value: the value at rank
