@@ -79,7 +79,9 @@ func (rh *replicaHealthState) recordFailure(box, model, reqCap string, visionOnl
 			}
 		}
 	}
-	rh.cooldowns[key] = now.Add(ttl)
+	if until := now.Add(ttl); until.After(rh.cooldowns[key]) { // a longer rest, as a Retry-After sets, stays
+		rh.cooldowns[key] = until
+	}
 }
 
 // rest keeps box and model out of the pool until now plus d, or later when a cooldown already runs
