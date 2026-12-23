@@ -43,6 +43,7 @@
           <label for="key">Key:</label>
           <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_">
           <button id="key-use" class="btn btn-sm" type="button">Use key</button>
+          <button id="key-cancel" class="btn btn-sm" type="button" hidden>Back</button>
           <a id="get-key" href="/#get-an-api-key">Get a key</a>
         </div>
         <div class="key" id="key-held" hidden>
@@ -52,9 +53,20 @@
         <button id="options-toggle" class="btn btn-sm" type="button" aria-expanded="false" aria-controls="options-panel">Options</button>
       </div>
       <p id="key-note" class="key-note" role="status"></p>
-      <div id="options-panel" class="options-panel" hidden>
+      <div id="options-panel" class="options-panel" role="dialog" aria-labelledby="options-dialog-title" hidden>
+        <div class="options-titlebar">
+          <strong id="options-dialog-title">Options</strong>
+          <button id="options-close" class="options-close-btn" type="button" aria-label="Close Options">×</button>
+        </div>
+        <div class="options-tabs" role="tablist" aria-label="Options sections">
+          <button type="button" class="options-tab" role="tab" data-opt-tab="all" aria-selected="true">All</button>
+          <button type="button" class="options-tab" role="tab" data-opt-tab="voice" aria-selected="false">Voice &amp; Mode</button>
+          <button type="button" class="options-tab" role="tab" data-opt-tab="identity" aria-selected="false">Identity &amp; Persona</button>
+          <button type="button" class="options-tab" role="tab" data-opt-tab="files" aria-selected="false">Portable Files</button>
+        </div>
+        <div class="options-body">
         <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab; saved files stay on your device, hold the conversation, and leave out your API key. The ledger records token counts only.</p>
-        <div class="options-row">
+        <div class="options-row" data-opt-section="voice">
           <label class="options-check"><input id="advanced-mode-check" type="checkbox"> Show advanced compose buttons</label>
           <label class="options-voice" for="tts-voice"><span>Voice:</span>
             <select id="tts-voice">
@@ -72,7 +84,7 @@
           <label class="options-check"><input id="voice-auto-send" type="checkbox"> Auto-send voice after transcription</label>
           <p class="options-tip">Tip: switch between Text and Voice below, or open Advanced for photo, image, video, and audio file tools.</p>
         </div>
-        <div id="identity-panel" class="identity-panel">
+        <div id="identity-panel" class="identity-panel" data-opt-section="identity">
           <div class="identity-head">
             <strong>Assistant Personalization &amp; Identity Anchor</strong>
             <span class="identity-hint">Decouples the assistant display name from the speech voice and model.</span>
@@ -97,12 +109,13 @@
             <label class="options-check"><input id="identity-remember" type="checkbox"> Remember my preferences on this device</label>
           </div>
           <div class="identity-actions">
-            <button id="identity-apply" class="btn btn-sm btn-go" type="button">Apply</button>
+            <button id="identity-apply-close" class="btn btn-sm btn-go" type="button">Apply &amp; Close</button>
+            <button id="identity-apply" class="btn btn-sm" type="button">Apply</button>
             <button id="identity-reset" class="btn btn-sm" type="button">Reset</button>
             <span id="identity-status" class="persona-status" role="status"></span>
           </div>
         </div>
-        <div class="options-files">
+        <div class="options-files" data-opt-section="files">
           <span class="options-files-label">Portable files:</span>
           <button id="save-chat" class="btn btn-sm" type="button" title="Save this conversation as a resumable JSON file (API key omitted)">Save chat (.json)</button>
           <button id="export-md" class="btn btn-sm" type="button" title="Export a readable Markdown transcript with Hero Box provenance">Export (.md)</button>
@@ -112,7 +125,7 @@
           <button id="import-persona" class="btn btn-sm" type="button" title="Import a portable persona file as a tab contact">Import persona</button>
           <input id="import-persona-file" type="file" accept=".json,application/json" aria-label="Import a portable persona JSON file" hidden>
         </div>
-        <div id="persona-editor" class="persona-editor" hidden>
+        <div id="persona-editor" class="persona-editor" data-opt-section="files" hidden>
           <div class="persona-editor-head">
             <strong>Export Portable Persona (.persona.json)</strong>
             <button id="persona-close" class="btn btn-sm" type="button">Close</button>
@@ -130,6 +143,14 @@
           <label class="persona-field"><span>System prompt</span><textarea id="persona-system" rows="2" placeholder="Click Generate from chat to synthesize from this conversation, or write instructions."></textarea></label>
           <label class="persona-field"><span>Reconstructed context summary (reconstructed context, not retained memory)</span><textarea id="persona-summary" rows="3" placeholder="Click Generate from chat to summarize the conversation, or write your own."></textarea></label>
           <label class="options-check"><input id="persona-guardrails" type="checkbox" checked> Include persona integrity guardrails (transparency about the seam)</label>
+        </div>
+        </div>
+        <div class="options-footer">
+          <span class="options-footer-hint">Press Esc to close</span>
+          <div class="options-footer-btns">
+            <button id="options-ok" class="btn btn-sm btn-go" type="button">OK</button>
+            <button id="options-cancel" class="btn btn-sm" type="button">Cancel</button>
+          </div>
         </div>
       </div>
     </div>
@@ -172,6 +193,7 @@
           <div class="chat-who">
             <div class="chat-who-line">
               <h2 id="chat-name">Creative Assistant</h2>
+              <button id="identity-badge" class="identity-badge" type="button" title="Edit Assistant Personalization &amp; Identity Anchor" hidden>Identity · Edit</button>
               <p id="chat-runs"></p>
             </div>
             <p id="chat-caps" class="cap-badges" hidden></p>

@@ -135,6 +135,7 @@
       keyBadge: $("key-badge"),
       key: $("key"),
       keyUse: $("key-use"),
+      keyCancel: $("key-cancel"),
       keyForget: $("key-forget"),
       keyNote: $("key-note"),
       getKey: $("get-key"),
@@ -146,6 +147,9 @@
       quickStartStatus: $("quick-start-status"),
       optionsToggle: $("options-toggle"),
       optionsPanel: $("options-panel"),
+      optionsClose: $("options-close"),
+      optionsOk: $("options-ok"),
+      optionsCancel: $("options-cancel"),
       advancedModeCheck: $("advanced-mode-check"),
       ttsVoice: $("tts-voice"),
       assistantName: $("assistant-name"),
@@ -155,9 +159,11 @@
       identityAnchor: $("identity-anchor"),
       identityUsePrompt: $("identity-use-prompt"),
       identityRemember: $("identity-remember"),
+      identityApplyClose: $("identity-apply-close"),
       identityApply: $("identity-apply"),
       identityReset: $("identity-reset"),
       identityStatus: $("identity-status"),
+      identityBadge: $("identity-badge"),
       voiceAutoSend: $("voice-auto-send"),
       saveChat: $("save-chat"),
       exportMd: $("export-md"),
@@ -575,8 +581,28 @@
         if (ui.quickStart) {
           ui.quickStart.hidden = true;
         }
+        if (ui.keyCancel) {
+          ui.keyCancel.hidden = false;
+        }
         ui.key.focus();
       });
+    }
+    function cancelKeyPaste() {
+      if (ui.toolbar) {
+        ui.toolbar.classList.remove("show-key-paste");
+      }
+      if (ui.keyCancel) {
+        ui.keyCancel.hidden = true;
+      }
+      if (ui.quickStart && ON_SITE && !key) {
+        ui.quickStart.hidden = false;
+        if (ui.quickStartBtn) {
+          ui.quickStartBtn.focus();
+        }
+      }
+    }
+    if (ui.keyCancel) {
+      ui.keyCancel.addEventListener("click", cancelKeyPaste);
     }
 
     ui.keyUse.addEventListener("click", useKey);
@@ -1337,6 +1363,10 @@
       }
       ui.chatAvatar.src = p.avatar;
       ui.chatName.textContent = p.isGroup && state.room.code ? state.room.title + " (" + state.room.code + ")" : assistantDisplayName(p);
+      if (ui.identityBadge) {
+        const hasId = Boolean(state.identity.assistantName || state.identity.userName || state.identity.anchor);
+        ui.identityBadge.hidden = !hasId || Boolean(p.isGroup);
+      }
       ui.roomBar.hidden = !p.isGroup;
       ui.clear.hidden = !!p.isGroup;
       if (ui.personaSeam) {
@@ -3306,6 +3336,13 @@
       if (state.preset && !state.preset.isGroup && ui.chatName) {
         ui.chatName.textContent = assistantDisplayName(state.preset);
       }
+      if (ui.identityBadge) {
+        const hasId = Boolean(state.identity.assistantName || state.identity.userName || state.identity.anchor);
+        ui.identityBadge.hidden = !hasId || Boolean(state.preset && state.preset.isGroup);
+        if (hasId) {
+          ui.identityBadge.textContent = "Identity: " + (state.identity.assistantName || "Custom") + " · Edit";
+        }
+      }
       updateVoiceStage();
     }
 
@@ -5070,7 +5107,10 @@
         ? "Click Generate from chat to synthesize name, system prompt, and summary dynamically from this conversation, then download."
         : "Fill in the fields or chat first, then click Download .persona.json (API key omitted).");
       if (ui.optionsPanel) {
-        ui.optionsPanel.scrollTop = ui.personaEditor.offsetTop;
+        const body = ui.optionsPanel.querySelector(".options-body");
+        if (body) {
+          body.scrollTop = ui.personaEditor.offsetTop;
+        }
       }
       ui.personaName.focus();
       if (hasTurns && !src.persona && key && !state.busy && !state.recorder) {
@@ -6243,13 +6283,107 @@
         setTimeout(() => { ui.roomCopy.textContent = "Copy invite link"; }, 1800);
       }).catch(() => {});
     });
+    function setOptionsTab(tabName) {
+      if (!ui.optionsPanel) {
+        return;
+      }
+      const tabs = ui.optionsPanel.querySelectorAll(".options-tab");
+      for (const tab of tabs) {
+        tab.setAttribute("aria-selected", String(tab.dataset.optTab === tabName));
+      }
+      const sections = ui.optionsPanel.querySelectorAll("[data-opt-section]");
+      for (const sec of sections) {
+        if (sec === ui.personaEditor) {
+          if (tabName !== "all" && tabName !== "files") {
+            sec.hidden = true;
+          }
+          continue;
+        }
+        sec.hidden = tabName !== "all" && sec.dataset.optSection !== tabName;
+      }
+    }
+
+    function openOptions(tabName) {
+      if (!ui.optionsPanel) {
+        return;
+      }
+      setOptionsTab(tabName || "all");
+      ui.optionsPanel.hidden = false;
+      if (ui.optionsToggle) {
+        ui.optionsToggle.setAttribute("aria-expanded", "true");
+      }
+    }
+
+    function closeOptions(revertUnsaved) {
+      if (!ui.optionsPanel || ui.optionsPanel.hidden) {
+        return;
+      }
+      if (revertUnsaved) {
+        syncIdentityUI();
+      }
+      ui.optionsPanel.hidden = true;
+      if (ui.optionsToggle) {
+        ui.optionsToggle.setAttribute("aria-expanded", "false");
+      }
+      if (ui.message && !ui.message.hidden && !ui.message.disabled) {
+        ui.message.focus();
+      }
+    }
+
     if (ui.optionsToggle && ui.optionsPanel) {
       ui.optionsToggle.addEventListener("click", () => {
-        const open = ui.optionsPanel.hidden;
-        ui.optionsPanel.hidden = !open;
-        ui.optionsToggle.setAttribute("aria-expanded", String(open));
+        if (ui.optionsPanel.hidden) {
+          openOptions("all");
+        } else {
+          closeOptions(true);
+        }
+      });
+      for (const tab of ui.optionsPanel.querySelectorAll(".options-tab")) {
+        tab.addEventListener("click", () => setOptionsTab(tab.dataset.optTab || "all"));
+      }
+    }
+    if (ui.optionsClose) {
+      ui.optionsClose.addEventListener("click", () => closeOptions(true));
+    }
+    if (ui.optionsCancel) {
+      ui.optionsCancel.addEventListener("click", () => closeOptions(true));
+    }
+    if (ui.optionsOk) {
+      ui.optionsOk.addEventListener("click", () => {
+        applyIdentitySettings(false);
+        closeOptions(false);
       });
     }
+    if (ui.identityBadge) {
+      ui.identityBadge.addEventListener("click", () => {
+        openOptions("identity");
+        if (ui.assistantName) {
+          ui.assistantName.focus();
+        }
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") {
+        return;
+      }
+      if (ui.cmdList && !ui.cmdList.hidden) {
+        return;
+      }
+      if (ui.personaEditor && !ui.personaEditor.hidden) {
+        ui.personaEditor.hidden = true;
+        e.preventDefault();
+        return;
+      }
+      if (ui.optionsPanel && !ui.optionsPanel.hidden) {
+        closeOptions(true);
+        e.preventDefault();
+        return;
+      }
+      if (ui.toolbar && ui.toolbar.classList.contains("show-key-paste") && ON_SITE && !key) {
+        cancelKeyPaste();
+        e.preventDefault();
+      }
+    });
     if (ui.saveChat) {
       ui.saveChat.addEventListener("click", () => saveConversationJSON(state.preset));
     }
@@ -6340,6 +6474,12 @@
           ui.identityUsePrompt.checked = true;
         }
         applyIdentitySettings(true);
+      });
+    }
+    if (ui.identityApplyClose) {
+      ui.identityApplyClose.addEventListener("click", () => {
+        applyIdentitySettings(true);
+        closeOptions(false);
       });
     }
     if (ui.identityApply) {

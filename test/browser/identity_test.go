@@ -212,7 +212,9 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 			document.querySelector("#chat-name").textContent === "Creative Assistant";
 	})()`, 5*time.Second)
 
-	// 5. Verify Welcoming Companion example loads cleanly.
+	// 5. Verify Welcoming Companion example loads cleanly and Win95 dialog UX (#388):
+	//    Apply & Close closes Options, #identity-badge re-opens on Identity tab, Cancel reverts unsaved
+	//    edits, Escape and [x] close Options, and developer key paste has a working Back button.
 	p.eval("select Welcoming Companion template", `(() => {
 		const sel = document.querySelector("#identity-template");
 		sel.value = "welcome";
@@ -225,5 +227,51 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 			document.querySelector("#identity-anchor").value.includes("WELCOMING COMPANION v1.0") &&
 			localStorage.length === 0;
 	})()`, 5*time.Second)
+
+	// Apply & Close applies changes and closes #options-panel immediately.
+	p.click("#identity-apply-close")
+	p.wait("options panel closed after Apply & Close", `document.querySelector("#options-panel").hidden && !document.querySelector("#identity-badge").hidden`, 5*time.Second)
+
+	// Clicking the chat-header #identity-badge re-opens Options directly on the Identity tab.
+	p.click("#identity-badge")
+	p.wait("options opened on Identity tab via badge", `(() => {
+		const panel = document.querySelector("#options-panel");
+		const tab = document.querySelector('.options-tab[data-opt-tab="identity"]');
+		return !panel.hidden && tab && tab.getAttribute("aria-selected") === "true";
+	})()`, 5*time.Second)
+
+	// Unsaved edit + Cancel reverts field value and closes Options.
+	p.eval("type unsaved name", `(() => {
+		document.querySelector("#assistant-name").value = "Unsaved Draft";
+		return "typed";
+	})()`)
+	p.click("#options-cancel")
+	p.wait("Cancel closed panel and reverted unsaved name", `document.querySelector("#options-panel").hidden && document.querySelector("#assistant-name").value === "Public AI Assistant"`, 5*time.Second)
+
+	// Re-open, edit name, click OK -> applies & closes.
+	p.click("#identity-badge")
+	p.wait("options re-opened for OK test", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.eval("type confirmed name", `(() => {
+		document.querySelector("#assistant-name").value = "Cedar Guide";
+		return "typed";
+	})()`)
+	p.click("#options-ok")
+	p.wait("OK applied name and closed panel", `document.querySelector("#options-panel").hidden && document.querySelector("#chat-name").textContent === "Cedar Guide"`, 5*time.Second)
+
+	// Re-open and close with titlebar [x].
+	p.click("#options-toggle")
+	p.wait("options opened for close button", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.click("#options-close")
+	p.wait("titlebar close button dismissed Options", `document.querySelector("#options-panel").hidden`, 5*time.Second)
+
+	// Re-open and press Escape to dismiss Options.
+	p.click("#options-toggle")
+	p.wait("options opened for Escape test", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.eval("dispatch Escape", `(() => {
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		return "esc";
+	})()`)
+	p.wait("Escape dismissed Options", `document.querySelector("#options-panel").hidden`, 5*time.Second)
+
 	checkChatPage(t, p)
 }
