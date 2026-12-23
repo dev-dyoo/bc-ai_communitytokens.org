@@ -44,15 +44,25 @@ func aaServer(t *testing.T, failPrefix string) *httptest.Server {
 	return srv
 }
 
-// scratchCatalog copies the committed catalog into a temp dir and returns its path and bytes.
+// scratchCatalog writes the committed catalog, its score fields cleared, into a temp dir and
+// returns its path and bytes. Clearing them keeps the counts below the same after the weekly
+// refresh writes scores into the committed file.
 func scratchCatalog(t *testing.T) (string, []byte) {
 	t.Helper()
-	src, err := os.ReadFile("../../internal/recommend/catalog.json")
+	cat, err := recommend.LoadCatalogFile("../../internal/recommend/catalog.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range cat.Models {
+		m := &cat.Models[i]
+		m.Score, m.ScoreMetric, m.ScoreFetchedAt, m.AAName = nil, "", "", ""
+	}
+	src, err := recommend.MarshalCatalog(cat)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := filepath.Join(t.TempDir(), "catalog.json")
-	if err := os.WriteFile(p, src, 0o600); err != nil { //nolint:gosec // G703: temp path inside t.TempDir()
+	if err := os.WriteFile(p, src, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return p, src

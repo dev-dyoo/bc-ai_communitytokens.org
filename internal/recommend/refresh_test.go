@@ -38,11 +38,39 @@ var pinnedAAIDs = map[string]string{
 	"aa-whisper-large-v3-turbo": "087013a3-3e75-4c4f-b31d-170628834d54",
 }
 
-// TestCommittedCatalogPinsAndCarriesNoScores fails when an entry's pin differs from the row
-// chosen for it, a Wan entry gains a pin (neither is on the video board), the committed file
-// carries a score (the first workflow run fills them), or a language entry names the retired
+// curatedTiers are the tiers the catalog maintainer set, before any refresh handed them back in
+// score order.
+var curatedTiers = map[string]int{
+	"aa-qwen35-4b-vlm": 62, "aa-gemma4-e4b-it": 66, "aa-qwen35-9b-vlm": 74, "aa-gemma4-26b-vlm": 84,
+	"aa-muse-glimmer-15-30b": 90, "aa-qwen4-35b-a3b": 89, "aa-qwen25-coder-7b": 72, "aa-qwen25-coder-32b": 87,
+	"aa-z-image-turbo": 80, "aa-flux-schnell-dev": 78, "aa-kokoro-82m": 82, "aa-fish-audio-s2": 90,
+	"aa-whisper-large-v3-turbo": 88, "aa-wan21-t2v-13b": 78, "aa-wan22-14b-video": 92,
+}
+
+// unscoredCatalog is the embedded catalog with its score fields cleared and its curated tiers
+// back. Tests that merge start from it, so they hold after the weekly refresh writes scores
+// into catalog.json or reorders its tiers.
+func unscoredCatalog(t *testing.T) Catalog {
+	t.Helper()
+	cat, err := DefaultCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat.Models = slices.Clone(cat.Models)
+	for i := range cat.Models {
+		m := &cat.Models[i]
+		m.Score, m.ScoreMetric, m.ScoreFetchedAt, m.AAName = nil, "", "", ""
+		if tier, ok := curatedTiers[m.ID]; ok {
+			m.QualityTier = tier
+		}
+	}
+	return cat
+}
+
+// TestCommittedCatalogPins fails when an entry's pin differs from the row chosen for it, a Wan
+// entry gains a pin (neither is on the video board), or a language entry names the retired
 // Coding Index.
-func TestCommittedCatalogPinsAndCarriesNoScores(t *testing.T) {
+func TestCommittedCatalogPins(t *testing.T) {
 	cat, err := DefaultCatalog()
 	if err != nil {
 		t.Fatal(err)
@@ -53,9 +81,6 @@ func TestCommittedCatalogPinsAndCarriesNoScores(t *testing.T) {
 	for _, m := range cat.Models {
 		if want := pinnedAAIDs[m.ID]; m.AAID != want {
 			t.Errorf("%s: aa_id %q, want %q", m.ID, m.AAID, want)
-		}
-		if m.Score != nil || m.ScoreMetric != "" || m.ScoreFetchedAt != "" || m.AAName != "" {
-			t.Errorf("%s: committed with score fields %v %q %q %q", m.ID, m.Score, m.ScoreMetric, m.ScoreFetchedAt, m.AAName)
 		}
 		if strings.Contains(m.ScoreboardMetric, "Coding Index") {
 			t.Errorf("%s: scoreboard_metric %q names the retired Coding Index", m.ID, m.ScoreboardMetric)
@@ -84,10 +109,7 @@ func TestCatalogFileIsInTheRefreshFormat(t *testing.T) {
 // know, a pin that is not a UUID, a pin on an entry whose modalities span two boards, or a
 // score without the pin, metric and read date that say where it came from.
 func TestValidateCatalogSchemaPinsAndScores(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	score := 31.0
 	edit := func(f func(c *Catalog, m *ModelEntry)) Catalog {
 		c := base
@@ -132,10 +154,7 @@ func TestValidateCatalogSchemaPinsAndScores(t *testing.T) {
 }
 
 func TestRefreshRejectsMissingKeyAndInsecureURL(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	if _, err := RefreshFromArtificialAnalysis(t.Context(), base, RefreshOptions{}); err == nil {
 		t.Fatal("accepted missing API key")
 	}
@@ -230,10 +249,7 @@ func refreshFixture(t *testing.T, base Catalog, f *aaFixture) (RefreshResult, er
 // fixtureBoards is the fixture's five boards as a refresh reads them.
 func fixtureBoards(t *testing.T) []AABoard {
 	t.Helper()
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	res, err := refreshFixture(t, base, newAAFixture(t, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -245,10 +261,7 @@ func fixtureBoards(t *testing.T) []AABoard {
 // the last one, misses a free board (speech-to-text feeds transcriptions), asks for a /data/...
 // path, drops the free shapes' rows (they carry no open-weights field), or misreads a score.
 func TestRefreshReadsEveryFreeBoardAndPage(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	f := newAAFixture(t, nil)
 	res, err := refreshFixture(t, base, f)
 	if err != nil {
@@ -311,10 +324,7 @@ func TestRefreshReadsEveryFreeBoardAndPage(t *testing.T) {
 // AA-WER loses to a higher one, a tie falls to something other than the entry id, or an
 // unscored entry's tier moves.
 func TestRefreshTiersStayOnTheCuratedScale(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	res, err := MergeArtificialAnalysis(base, fixtureBoards(t), "2026-12-23")
 	if err != nil {
 		t.Fatal(err)
@@ -376,10 +386,7 @@ func TestRefreshTiersStayOnTheCuratedScale(t *testing.T) {
 // the board now scores null, keeps its old score, or when an entry whose board was not read
 // changes.
 func TestMergeClearsWhatTheBoardNoLongerScores(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	boards := fixtureBoards(t)
 	first, err := MergeArtificialAnalysis(base, boards, "2026-12-23")
 	if err != nil {
@@ -431,10 +438,7 @@ func TestMergeClearsWhatTheBoardNoLongerScores(t *testing.T) {
 // TestMergeLeavesAnUnchangedCatalogAlone fails when a refresh that read the same scores moves
 // fetched_at or any other byte, or when a new Intelligence Index version goes unrecorded.
 func TestMergeLeavesAnUnchangedCatalogAlone(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	boards := fixtureBoards(t)
 	first, err := MergeArtificialAnalysis(base, boards, "2026-12-23")
 	if err != nil {
@@ -463,10 +467,7 @@ func TestMergeLeavesAnUnchangedCatalogAlone(t *testing.T) {
 // changes an entry, or when an unpinned entry's exact alias match is applied instead of listed
 // as a suggested pin.
 func TestMergeMatchesPinnedIDsOnly(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	cat := base
 	cat.Models = append([]ModelEntry{}, base.Models...)
 	for i := range cat.Models {
@@ -499,10 +500,7 @@ func TestMergeMatchesPinnedIDsOnly(t *testing.T) {
 // TestUnmappedLeadersListBestUnpinnedRows fails when a board's leaders include a pinned or
 // unscored row, run past eight, sort the wrong way, or lack the open-weights note.
 func TestUnmappedLeadersListBestUnpinnedRows(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	boards := fixtureBoards(t)
 	var video []AAModel
 	for i := range 12 {
@@ -539,10 +537,7 @@ func TestUnmappedLeadersListBestUnpinnedRows(t *testing.T) {
 // TestRefreshFailsClosed fails when any endpoint failure leaves the run with a catalog to write,
 // or when the failure is missing from the endpoint statuses. A 429 names the rate-limit headers.
 func TestRefreshFailsClosed(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	body := func(path, page, text string) func(w http.ResponseWriter, r *http.Request) bool {
 		return func(w http.ResponseWriter, r *http.Request) bool {
 			if r.URL.Path != path || (page != "" && r.URL.Query().Get("page") != page) {
@@ -624,10 +619,7 @@ func TestRefreshFailsClosed(t *testing.T) {
 // TestLanguagePagingStops fails when the refresh reads past total_pages, or keeps reading a
 // board that never ends instead of failing at the 20-page cap.
 func TestLanguagePagingStops(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	page := func(totalPages int) func(w http.ResponseWriter, r *http.Request) bool {
 		return func(w http.ResponseWriter, r *http.Request) bool {
 			if r.URL.Path != "/language/models/free" {
@@ -678,10 +670,7 @@ func TestRedirectsKeepTheKeyOnTheAAHost(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.RequestURI(), http.StatusFound) //nolint:gosec // G710: the test redirects to its own second server on purpose
 		return true
 	})
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	if _, err := refreshFixture(t, base, f); err == nil || !strings.Contains(err.Error(), "redirect") {
 		t.Errorf("refresh followed a redirect to another host: err %v", err)
 	}
@@ -721,10 +710,7 @@ var codeSpans = regexp.MustCompile("`[^`\n]*`")
 // anything but the attribution line and the notice, or when text Artificial Analysis supplies
 // leaves a code span, where an @name would mention a user and a link or tag would act.
 func TestFormatRefreshMarkdownOpensWithAttributionAndEscapes(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	hostile := "@octocat [x](http://evil.example) <img src=x>\n## injected `tick`\r\x1b[31m"
 	boards := fixtureBoards(t)
 	for i := range boards {
@@ -764,10 +750,7 @@ func TestFormatRefreshMarkdownOpensWithAttributionAndEscapes(t *testing.T) {
 // TestFormatRefreshMarkdownNamesEachFailure fails when a failed run's report hides which
 // endpoints failed or claims the catalog changed.
 func TestFormatRefreshMarkdownNamesEachFailure(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	f := newAAFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
 		if strings.HasPrefix(r.URL.Path, "/media/text-to-") {
 			http.Error(w, "down", http.StatusBadGateway)
@@ -791,10 +774,7 @@ func TestFormatRefreshMarkdownNamesEachFailure(t *testing.T) {
 // tier came from, a pick's JSON lacks the score it ranked on, or a report, text or JSON, lacks
 // the attribution line and the notice.
 func TestPicksCiteTheirTierAndReportsCarryAttribution(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	res, err := MergeArtificialAnalysis(base, fixtureBoards(t), "2026-12-23")
 	if err != nil {
 		t.Fatal(err)
@@ -852,10 +832,7 @@ func TestPicksCiteTheirTierAndReportsCarryAttribution(t *testing.T) {
 // TestFormatRefreshMarkdownCountsPagesAndScores fails when the endpoint lines miscount pages or
 // an entry without a score before or after carries a "was" for a score it never had.
 func TestFormatRefreshMarkdownCountsPagesAndScores(t *testing.T) {
-	base, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := unscoredCatalog(t)
 	res, err := refreshFixture(t, base, newAAFixture(t, nil))
 	if err != nil {
 		t.Fatal(err)

@@ -252,10 +252,7 @@ func TestCatalogMatchesModelCards(t *testing.T) {
 // again with pinned, the entry's own row, and fails unless that row's score and name arrive.
 func assertOnlyThePinnedRowScores(t *testing.T, entryID, board string, others []AAModel, pinned AAModel) {
 	t.Helper()
-	cat, err := DefaultCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cat := unscoredCatalog(t)
 	before := entryByID(t, cat, entryID)
 	if pinned.ID != before.AAID {
 		t.Fatalf("%s pins %q, the test's row is %q", entryID, before.AAID, pinned.ID)
