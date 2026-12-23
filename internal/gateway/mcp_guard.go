@@ -127,10 +127,10 @@ func (g *Gateway) countMCP(keyed bool, plugins map[string]bool) mcp.Middleware {
 	}
 }
 
-// directoryToolNames are the names of the seven directory tools, the names countMCP counts under.
+// directoryToolNames are the names of the eight directory tools, the names countMCP counts under.
 var directoryToolNames = map[string]bool{
 	"ct_network_stats": true, "ct_list_boxes": true, "ct_get_box": true, "ct_recent_ledger": true,
-	"ct_leaderboard": true, "ct_check_vouches": true, "ct_list_browser_nodes": true,
+	"ct_leaderboard": true, "ct_check_vouches": true, "ct_list_browser_nodes": true, "ct_list_gateways": true,
 }
 
 func (g *Gateway) countToolCall(ctx context.Context, req mcp.Request, keyed bool, plugins map[string]bool) {

@@ -398,6 +398,25 @@ func (g *Gateway) directoryTools() []directoryTool {
 				}), nil
 			},
 		},
+		{
+			def: &mcp.Tool{
+				Name:        "ct_list_gateways",
+				Description: "List the Constellation of opted-in community gateways enrolled at this hub, with status, region, online box counts, capabilities, shared models, and public URLs.",
+				InputSchema: map[string]any{
+					"type":                 "object",
+					"properties":           map[string]any{},
+					"additionalProperties": false,
+				},
+				Annotations: mcpReadOnlyHints(),
+			},
+			call: func(ctx context.Context, rawArgs json.RawMessage) (*mcp.CallToolResult, error) {
+				view, err := g.constellationView(ctx)
+				if err != nil {
+					return nil, errMCPInternal
+				}
+				return mcpJSON(view), nil
+			},
+		},
 	}
 }
 

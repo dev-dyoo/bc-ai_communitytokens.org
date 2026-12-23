@@ -221,6 +221,8 @@ func TestMessengerVouchedOnlyLast(t *testing.T) {
 			body = cards
 		case "/api/browser-nodes":
 			body = []any{}
+		case "/api/constellation":
+			body = map[string]any{"total_gateways": 1, "online_gateways": 1, "total_online_boxes": 0, "gateways": []any{}}
 		case "/_/site", "/api/site":
 			body = map[string]any{"donate_url": ""}
 		default:
