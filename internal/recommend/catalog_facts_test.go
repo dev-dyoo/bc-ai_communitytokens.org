@@ -21,14 +21,16 @@ import (
 // Repo ids are the canonical spellings the API answers 200 for, not ones it redirects (307).
 
 var verifiedOllamaBytes = map[string]int64{
-	"qwen3.5:4b":        3324173757,
-	"gemma4:e4b":        6583656264,
-	"qwen3.5:9b":        6550825373,
-	"gemma4:26b":        18731025387,
-	"muse-glimmer:30b":  18157010026,
-	"qwen4:35b-a3b":     36981025185,
-	"qwen2.5-coder:7b":  4683087074,
-	"qwen2.5-coder:32b": 19851349410,
+	"qwen3.5:4b": 3324173757,
+	"gemma4:e4b": 6583656264,
+	"qwen3.5:9b": 6550825373,
+	"gemma4:26b": 18731025387,
+	// muse-glimmer:30b is Muse Glimmer 1.0. This tag holds the files that
+	// meta-models/Muse-Glimmer-1.5-30B-GGUF publishes, by SHA-256 (#393).
+	"muse-glimmer-1.5:30b": 19234564456,
+	"qwen4:35b-a3b":        36981025185,
+	"qwen2.5-coder:7b":     4683087074,
+	"qwen2.5-coder:32b":    19851349410,
 }
 
 var verifiedMLXRepos = map[string]bool{
