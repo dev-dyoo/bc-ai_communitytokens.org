@@ -363,8 +363,12 @@ REFRESH_GIT_NAME="$(git config user.name)" REFRESH_GIT_EMAIL="$(git config user.
 gives a run's id and commit. The script checks out
 `chore/refresh-model-catalog` from `origin/main`, commits the catalog with
 the given identity, pushes, and opens the pull request with the report as its
-body. That pull request is the maintainer's own, and GitHub lets no author
-approve their own pull request, so where a review is required another
+body. When the branch already has an open pull request, the script sets that
+pull request's body to the report. It reads only pull requests whose head is
+this repository's own branch: `gh pr list --head` also lists a fork's pull
+request from a branch of the same name, and the script leaves that one alone.
+A pull request opened this way is the maintainer's own, and GitHub lets no
+author approve their own pull request, so where a review is required another
 maintainer approves it.
 
 `scripts/refresh-catalog-pr.sh` exits 1 and leaves origin's branch as it was

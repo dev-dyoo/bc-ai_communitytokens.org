@@ -19,9 +19,10 @@
 #   GH_TOKEN  when set, git reaches origin through gh's credential helper with this token, which
 #            stays out of remote URLs and files. Unset, git uses the clone's own credentials.
 #
-# Run it from a full clone (not shallow) with a clean work tree. The push carries
+# Run it from a full clone with a clean work tree. The push carries
 # --force-with-lease=<branch>:<the tip it read>, empty when the branch is new, so a push made by
-# anyone else after the read is refused.
+# anyone else after the read is refused. The pull request it edits or opens is the one whose head is
+# this repository's own branch; a fork's pull request from a branch of the same name is left alone.
 #
 # Exit 0: the branch holds the catalog and its pull request is open, or the catalog already matches
 # origin/main and nothing was pushed. Exit 1: a refusal, or a git or gh call that failed. Exit 2:
@@ -139,7 +140,11 @@ main() {
   fi
   say "pushed ${branch}"
 
-  existing=$(gh pr list --head "${branch}" --base "${base}" --state open --json number --jq '.[0].number // ""')
+  # gh pr list --head matches the branch name in every repository, forks included, and lists the
+  # newest first. The filter keeps the pull requests from this repository's own branch, so a fork's
+  # pull request from a branch of the same name is left alone.
+  existing=$(gh pr list --head "${branch}" --base "${base}" --state open --json number,isCrossRepository \
+    --jq 'map(select(.isCrossRepository | not)) | .[0].number // ""')
   if [[ -n "${existing}" ]]; then
     gh pr edit "${existing}" --body-file "${report}"
     say "set the body of pull request ${existing} to the report"

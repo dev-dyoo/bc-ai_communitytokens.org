@@ -38,6 +38,7 @@ The API as read on 23 December 2026 with the free key: every endpoint answers `{
 - `scripts/refresh-catalog-pr.sh` puts the catalog on `chore/refresh-model-catalog` as one commit on `origin/main` and opens or updates the branch's pull request against `main`.
   - It records the branch's tip from origin and pushes with `--force-with-lease=chore/refresh-model-catalog:<that tip>`, empty when the branch is new. A fresh checkout needs no tracking ref, and a push made by anyone else after the read is refused.
   - It refuses, exit 1, when a commit on the branch that `main` lacks has an author or committer other than the identity it commits with. A maintainer's commit is never overwritten.
+  - It edits only an open pull request whose head is this repository's own branch. The repository is public, and `gh pr list --head` also lists a fork's pull request from a branch of the same name, which the script leaves alone.
   - It refuses when `main`'s catalog changed after the commit the refresh read, so the copy undoes no change made on `main` since.
   - It reaches origin through `gh auth git-credential` with `GH_TOKEN`, which stays out of remote URLs and files.
   - `scripts/test/test_refresh_catalog_pr.sh` tests each case against a scratch origin and a fake `gh`.

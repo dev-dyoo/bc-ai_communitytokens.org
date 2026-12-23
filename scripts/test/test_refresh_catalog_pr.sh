@@ -6,11 +6,12 @@
 # makes it: no ref for the refresh branch), and a fake gh first on PATH that logs its arguments and
 # the body file it was given. The cases: a new branch gets pushed and a pull request created; an
 # earlier bot run's branch behind a newer main gets replaced through the lease and its open pull
-# request edited (the second-week case the old inline push failed with "stale info"); a branch
-# holding another person's commit, as author or as committer, stays as it was; a push that lost a
-# race to another push is refused; and the refusals for a report without the attribution lines, a
-# main whose catalog moved after the refresh read it, a catalog that already matches main, a
-# shallow clone and a usage error.
+# request edited (the second-week case the old inline push failed with "stale info"); a fork's
+# pull request from a branch of the same name left alone, with the bot's own opened or edited; a
+# branch holding another person's commit, as author or as committer, stays as it was; a push that
+# lost a race to another push is refused; and the refusals for a report without the attribution
+# lines, a main whose catalog moved after the refresh read it, a catalog that already matches main,
+# a shallow clone and a usage error.
 #
 # Usage: scripts/test/test_refresh_catalog_pr.sh
 # bash 3.2 (macOS) or later.
@@ -35,27 +36,43 @@ cat >"${work}/gitconfig" <<EOF
 	detachedHead = false
 EOF
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=${work}/gitconfig
-unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL GH_REPO GH_HOST FAKE_PR
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL GH_REPO GH_HOST FAKE_PRS
 real_git=$(command -v git)
 
 cat >"${work}/bin/gh" <<'EOF'
 #!/bin/bash
 # Fake gh: logs each call's arguments on one line and copies a --body-file's text beside the log.
-# pr list answers FAKE_PR, a pull request number or nothing.
+# pr list answers as GitHub does for its --head filter: FAKE_PRS (default []) is the JSON array of
+# the open pull requests whose head branch has that name, from this repository or from a fork,
+# newest first. The fake keeps the --json fields of each and runs the --jq expression on the result.
 printf '%s\n' "$*" >>"${FAKE_GH_LOG}"
 prev=
+fields=
+expr=
 for a in "$@"; do
-	if [[ "${prev}" = --body-file ]]; then cat "${a}" >"${FAKE_GH_LOG}.body"; fi
+	case "${prev}" in
+	--body-file) cat "${a}" >"${FAKE_GH_LOG}.body" ;;
+	--json) fields=${a} ;;
+	--jq) expr=${a} ;;
+	esac
 	prev=${a}
 done
 case "$1 $2" in
-"pr list") printf '%s\n' "${FAKE_PR:-}" ;;
+"pr list")
+	listed=$(jq -c --arg f "${fields}" \
+		'map(with_entries(select(.key as $k | $f | split(",") | index($k))))' <<<"${FAKE_PRS:-[]}") || exit 8
+	if [[ -n "${expr}" ]]; then jq -r "${expr}" <<<"${listed}" || exit 8; else printf '%s\n' "${listed}"; fi
+	;;
 "pr create") echo "https://github.com/example/catalog/pull/1" ;;
 "pr edit") echo "https://github.com/example/catalog/pull/$3" ;;
 *) exit 9 ;;
 esac
 EOF
 chmod 755 "${work}/bin/gh"
+command -v jq >/dev/null || {
+	echo "test_refresh_catalog_pr.sh: jq is missing; the fake gh runs --jq expressions with it" >&2
+	exit 1
+}
 
 branch=chore/refresh-model-catalog
 target=internal/recommend/catalog.json
@@ -64,6 +81,10 @@ bot_email='1001+refresh-bot[bot]@users.noreply.github.com'
 token=selftest-app-token-4f1c9a
 attribution='Source: Artificial Analysis (https://artificialanalysis.ai)'
 notice='Model tiers and picks are derived by Community Tokens from Artificial Analysis data and do not represent the views or endorsement of Artificial Analysis.'
+# Open pull requests as gh pr list --json gives them: the bot's own, from this repository's branch,
+# and a stranger's, from a fork's branch of the same name.
+own_pr='{"number":7,"isCrossRepository":false,"headRefName":"chore/refresh-model-catalog","headRepositoryOwner":{"login":"example-org"},"title":"chore(recommend): refresh Artificial Analysis model catalog"}'
+fork_pr='{"number":12,"isCrossRepository":true,"headRefName":"chore/refresh-model-catalog","headRepositoryOwner":{"login":"example-squatter"},"title":"chore(recommend): refresh Artificial Analysis model catalog"}'
 
 passed=0
 failed=0
@@ -193,7 +214,7 @@ new_case b
 bot_branch
 advance_main
 fresh_clone
-FAKE_PR=7 run_pr
+FAKE_PRS="[${own_pr}]" run_pr
 if [[ "${rc}" -eq 0 ]] && branch_is_bot_refresh && gh_called '^pr edit 7 .*--body-file' &&
 	! gh_called '^pr create' && cmp -s "${case_dir}/gh.log.body" "${case_dir}/report.md"; then
 	pass "an earlier bot branch behind main, its pull request open: the push succeeds and gh pr edit sets the body"
@@ -206,11 +227,37 @@ fi
 printf '{"snapshot":"2026-12-28","models":[{"id":"example-alpha","score":47}]}\n' >"${case_dir}/catalog.json"
 advance_main
 fresh_clone
-FAKE_PR=7 run_pr
+FAKE_PRS="[${own_pr}]" run_pr
 if [[ "${rc}" -eq 0 ]] && branch_is_bot_refresh && gh_called '^pr edit 7 ' && ! gh_called '^pr create'; then
 	pass "the branch this script pushed a week before is replaced the same way"
 else
 	fail "the branch this script pushed a week before is replaced the same way"
+fi
+
+# (b2) A fork's pull request from a branch named chore/refresh-model-catalog. gh pr list --head
+# matches the branch name in every repository, so GitHub lists it beside the bot's own.
+new_case b2
+fresh_clone
+FAKE_PRS="[${fork_pr}]" run_pr
+if [[ "${rc}" -eq 0 ]] && branch_is_bot_refresh && gh_called "^pr create .*--head ${branch}" &&
+	! gh_called '^pr edit'; then
+	pass "a fork's pull request from a branch of the same name is left alone, and gh pr create opens the bot's own"
+else
+	cat "${case_dir}/gh.log" >>"${case_dir}/out"
+	fail "a fork's pull request from a branch of the same name is left alone, and gh pr create opens the bot's own"
+fi
+# The next week, the fork's pull request is the newer of the two and comes first in the list.
+: >"${case_dir}/gh.log"
+printf '{"snapshot":"2026-12-28","models":[{"id":"example-alpha","score":47}]}\n' >"${case_dir}/catalog.json"
+advance_main
+fresh_clone
+FAKE_PRS="[${fork_pr},${own_pr}]" run_pr
+if [[ "${rc}" -eq 0 ]] && branch_is_bot_refresh && gh_called '^pr edit 7 .*--body-file' &&
+	! gh_called '^pr edit 12' && ! gh_called '^pr create'; then
+	pass "with a newer fork pull request listed first, gh pr edit sets the body of the bot's own"
+else
+	cat "${case_dir}/gh.log" >>"${case_dir}/out"
+	fail "with a newer fork pull request listed first, gh pr edit sets the body of the bot's own"
 fi
 
 # (c) A maintainer's commit on the branch, as author, then as committer of an amended bot commit.
