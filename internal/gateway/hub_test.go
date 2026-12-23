@@ -764,9 +764,9 @@ func TestTotalTimeout(t *testing.T) {
 	e.addKey("k1", "ctk_one", "", false)
 	a := e.connect(box, "tok", true, m1)
 
+	start := time.Now() // before the post: the hub's timer starts at the relay, so the floor holds
 	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
 	f := a.nextReq()
-	start := time.Now()
 	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}})
 	stop := make(chan struct{})
 	defer close(stop)
