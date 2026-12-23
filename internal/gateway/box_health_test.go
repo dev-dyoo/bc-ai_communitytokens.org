@@ -92,6 +92,13 @@ func fault(status int, isFault bool) store.Usage {
 	return store.Usage{Status: status, BoxFault: &isFault}
 }
 
+// abandoned is the row of a chat its caller left after a long wait with no answer.
+func abandoned() store.Usage {
+	u := fault(499, false)
+	u.Abandoned = true
+	return u
+}
+
 // turns sends two pool calls, one after the other, and names the boxes that answered. The pool
 // starts each call one box further on, so two equal boxes get one each.
 func (p *healthPool) turns(model, path string) string {
@@ -111,9 +118,10 @@ const (
 )
 
 // TestPoolTriesUnhealthyBoxLast (#391): a box and model that failed more than one call in
-// healthFaultOneIn, or whose usual first answer word comes after healthWordLine, is tried after
-// every ordinary box. What says nothing about the box leaves its turns alone: too few calls, the
-// caller's own errors, 429, cancels, slow media and slow answers in one body.
+// healthFaultOneIn, failed or was left waiting on more than one in healthBadOneIn, or whose usual
+// first answer word comes after healthWordLine, is tried after every ordinary box. What says nothing
+// about the box leaves its turns alone: too few calls, the caller's own errors, 429, other cancels,
+// slow media and slow answers in one body.
 func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
 	image := word(false, 10*slowWord)
 	image.Model, image.MediaKind = "flux", store.MediaKindImage
@@ -141,6 +149,20 @@ func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
 			}
 		}, "", normalTurns},
 		{"cancels hide no faults", func(p *healthPool) { p.seed(6, fault(502, true)); p.seed(30, fault(499, false)) }, "", goesLast},
+		{"four of six calls abandoned", func(p *healthPool) { p.seed(4, abandoned()); p.seed(2, fault(200, false)) }, "", goesLast},
+		{"half the calls abandoned", func(p *healthPool) { p.seed(3, abandoned()); p.seed(3, fault(200, false)) }, "", normalTurns},
+		{"five calls, all abandoned", func(p *healthPool) { p.seed(5, abandoned()); p.seed(20, fault(499, false)) }, "", normalTurns},
+		{"five faults and five abandoned", func(p *healthPool) { p.seed(5, fault(502, true)); p.seed(5, abandoned()) }, "", goesLast},
+		{"a quarter each", func(p *healthPool) {
+			p.seed(2, fault(502, true))
+			p.seed(2, abandoned())
+			p.seed(4, fault(200, false))
+		}, "", normalTurns},
+		{"abandoned calls hide no faults", func(p *healthPool) {
+			p.seed(5, fault(502, true)) // 5 of 14 is past the fault line, and 6 of 15 is short of half
+			p.seed(9, fault(200, false))
+			p.seed(1, abandoned())
+		}, "", goesLast},
 		{"slow streamed chat", func(p *healthPool) { p.seed(6, word(true, slowWord)) }, "", goesLast},
 		{"streamed chat on the line", func(p *healthPool) { p.seed(6, word(true, slowWord-1)) }, "", normalTurns},
 		{"half the chats slow", func(p *healthPool) { p.seed(3, word(true, slowWord)); p.seed(3, word(true, 900)) }, "", normalTurns},
@@ -464,6 +486,235 @@ func TestDroppedCallFault(t *testing.T) {
 	}
 }
 
+// oneBox is a gateway with box-one online, one slot, serving a chat and an image model.
+func oneBox(t *testing.T) (*healthPool, *fakeAgent) {
+	t.Helper()
+	e := newGatewayEnv(t, newFakeClock(), quietHub)
+	card := unifiedCard("host", []string{healthModel, "flux"}, []string{"chat", "images"}, func(c *proto.Card) { c.Slots = 1 })
+	en := e.enroll("box-one", card, "")
+	a := e.connectCard("box-one", en.token, true, &card)
+	return &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}, a
+}
+
+// leaver is a caller of box-one who can leave: body carries the answer once one begins.
+type leaver struct {
+	leave context.CancelFunc
+	body  chan io.ReadCloser
+}
+
+func (p *healthPool) call(path, body string) leaver {
+	p.t.Helper()
+	ctx, cancel := context.WithCancel(p.t.Context())
+	p.t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	req.Header.Set("X-CT-Box", "box-one")
+	req.Header.Set("Authorization", "Bearer "+p.key)
+	req.Header.Set("Content-Type", "application/json")
+	l := leaver{cancel, make(chan io.ReadCloser, 1)}
+	go func() {
+		//nolint:bodyclose // the body goes through l.body, and hopBody closes it when the test ends
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			l.body <- resp.Body
+		}
+	}()
+	return l
+}
+
+// abandonedRows counts the ledger's abandoned calls, each a 499 with no fault.
+func (e *gwEnv) abandonedRows() int {
+	return e.rows("usage WHERE abandoned=1 AND status=499 AND box_fault=0")
+}
+
+// TestLedgerNamesTheAbandoned (#391): a caller who leaves a chat with no answer abandoned it when
+// they had waited, from the slot on, healthWordLine for a stream or healthWaitLine for an answer in
+// one body. Leaving sooner, after a word or a tool call, or a media call, is another cancel.
+func TestLedgerNamesTheAbandoned(t *testing.T) {
+	stream, one := chatBody(healthModel, "q", true), chatBody(healthModel, "q", false)
+	for _, tc := range []struct {
+		name, path, body string
+		delta            string // what the caller read before leaving, "" for nothing
+		wait             time.Duration
+		want             int
+	}{
+		{"a stream at the line", pathChatCompletions, stream, "", healthWordLine, 1},
+		{"a stream sooner", pathChatCompletions, stream, "", healthWordLine - time.Second, 0},
+		{"a stream after reasoning alone", pathChatCompletions, stream, `{"reasoning":"Hmm"}`, healthWordLine, 1},
+		{"a stream after a word", pathChatCompletions, stream, `{"content":"Hi"}`, healthWaitLine, 0},
+		{"a stream after a tool call", pathChatCompletions, stream, `{"tool_calls":[{"index":0,"id":"c1"}]}`, healthWaitLine, 0},
+		{"one body at the line", pathChatCompletions, one, "", healthWaitLine, 1},
+		{"one body sooner", pathChatCompletions, one, "", healthWaitLine - time.Second, 0},
+		{"an image", pathImagesGenerations, `{"model":"flux","prompt":"hi"}`, "", 5 * time.Minute, 0},
+		{"a chat sent to an image model", pathChatCompletions, chatBody("flux", "q", true), "", healthWaitLine, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, a := oneBox(t)
+			l := p.call(tc.path, tc.body)
+			f := a.nextReq()
+			waitSent(t, p.gwEnv, "box-one", f.ID)
+			if tc.delta != "" {
+				a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}},
+					proto.Frame{T: "body", ID: f.ID, Body: sseData(tc.delta)})
+				if _, err := hopBody(t, l.body).Read(make([]byte, 512)); err != nil {
+					t.Fatalf("the caller's first read: %v", err)
+				}
+			}
+			p.clock.set(p.clock.Now().Add(tc.wait))
+			l.leave()
+			waitRows(t, p.gwEnv, 1)
+			if got := p.abandonedRows(); got != tc.want || p.rows("usage WHERE status=499") != 1 {
+				t.Errorf("%d abandoned rows, want %d and one 499: %q", got, tc.want, p.faultRows())
+			}
+		})
+	}
+}
+
+// TestMeterAnswered (#391): a word or a tool call begins an answer; reasoning and an empty tool_calls
+// do not. A chunk whose tool_calls has another shape still gives its usage report.
+func TestMeterAnswered(t *testing.T) {
+	for delta, want := range map[string]bool{
+		`{"content":"Hi"}`: true, `{"tool_calls":[{"index":0}]}`: true, `{"tool_calls":{"index":0}}`: true,
+		`{"role":"assistant","content":""}`: false, `{"reasoning":"Hmm"}`: false, `{"tool_calls":[]}`: false, `{"tool_calls":null}`: false,
+	} {
+		m := &meter{sse: true, now: time.Now}
+		m.feed([]byte(`data: {"choices":[{"delta":` + delta + `}],"usage":{"prompt_tokens":9,"completion_tokens":4}}` + "\n\n"))
+		if _, completion := m.tokens(); m.answered != want || completion == nil {
+			t.Errorf("delta %s: answered %v with completion tokens %v, want %v with 4", delta, m.answered, ptr(completion), want)
+		}
+	}
+}
+
+// TestQueueWaitIsNotAbandonment (#391): time in the box's queue counts for nothing, whether the
+// caller leaves from the queue or soon after the slot came.
+func TestQueueWaitIsNotAbandonment(t *testing.T) {
+	for _, granted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("slot granted %v", granted), func(t *testing.T) {
+			p, a := oneBox(t)
+			p.call(pathChatCompletions, chatBody(healthModel, "q", true))
+			held := a.nextReq()
+			second := p.call(pathChatCompletions, chatBody(healthModel, "q", true))
+			waitFor(t, "the second call to queue", func() bool { return p.hub.Queue("box-one") == 1 })
+			p.clock.set(p.clock.Now().Add(80 * time.Second))
+			rows := 1
+			if granted {
+				a.answer(held.ID, "Hi")
+				waitSent(t, p.gwEnv, "box-one", a.nextReq().ID)
+				p.clock.set(p.clock.Now().Add(healthWordLine - time.Second))
+				rows = 2
+			}
+			second.leave()
+			waitRows(t, p.gwEnv, rows)
+			if n := p.abandonedRows(); n != 0 || p.rows("usage WHERE status=499") != 1 {
+				t.Errorf("%d abandoned rows, want none and one 499: %q", n, p.faultRows())
+			}
+		})
+	}
+}
+
+// TestPoolCallAbandoned (#391): when one box fails a pool call and the next leaves the caller
+// waiting, each box's record holds its own part.
+func TestPoolCallAbandoned(t *testing.T) {
+	p := newHealthPool(t)
+	hung := make(chan struct{}, 2)
+	p.bad.Store(healthAnswer(func(*fakeAgent, proto.Frame) int { hung <- struct{}{}; return 0 }))
+	p.good.Store(healthAnswer(func(a *fakeAgent, f proto.Frame) int {
+		a.send(proto.Frame{T: "error", ID: f.ID, Err: "engine unavailable"})
+		return 0
+	}))
+	for range 2 { // the pool starts with each box once; the second call skips box-good, which rests
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); p.post(ctx, "", pathChatCompletions, healthModel) }()
+		<-hung
+		p.clock.set(p.clock.Now().Add(healthWaitLine))
+		cancel()
+		<-done
+	}
+	if got := p.faultRows(); !slices.Equal(got, []string{"box-bad 499 false", "box-bad 499 false"}) || p.abandonedRows() != 2 {
+		t.Errorf("rows %q with %d abandoned, want box-bad's two", got, p.abandonedRows())
+	}
+	if n := p.rows("relay_failures WHERE box='box-good'"); n != 1 {
+		t.Errorf("%d covered failures for box-good, want 1", n)
+	}
+}
+
+// TestCallersLeavingAtTheirTimeout (#391) is the live case of December 2026: 14 of 16 chats to one
+// box and model, asked for in one body by one key, ended 499 at 180 s, the client's own limit, with
+// no word.
+func TestCallersLeavingAtTheirTimeout(t *testing.T) {
+	p := newHealthPool(t)
+	for range 2 {
+		p.post(t.Context(), "box-bad", pathChatCompletions, healthModel).want(t, 200)
+	}
+	hung := make(chan struct{}, 1)
+	p.bad.Store(healthAnswer(func(*fakeAgent, proto.Frame) int { hung <- struct{}{}; return 0 }))
+	for range 14 {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); p.post(ctx, "box-bad", pathChatCompletions, healthModel) }()
+		<-hung
+		p.clock.set(p.clock.Now().Add(180 * time.Second))
+		cancel()
+		<-done
+	}
+	p.bad.Store(healthAnswer(func(*fakeAgent, proto.Frame) int { return http.StatusOK }))
+	if got := p.turns(healthModel, pathChatCompletions); got != goesLast {
+		t.Errorf("two calls went to %q, want %q", got, goesLast)
+	}
+	line := `(?m)^box-bad\s+qwen3:8b\s+16\s+0 of 2 \(-\)\s+14 of 16 \(88%\)\s+0\s+0\s+0\s+-\s+-\s+0 failed and 14 abandoned of 16 calls$`
+	if out := p.mustAdmin("box-health"); !regexp.MustCompile(line).MatchString(out) {
+		t.Errorf("box-health lacks a line matching %q:\n%s", line, out)
+	}
+}
+
+// TestBoxHealthReset (#391): admin box-health-reset gives one box its normal turns back within
+// healthEvery, for all its models, and clears its figures. Other boxes keep their record, the
+// public ledger keeps its rows, and new failures count as usual.
+func TestBoxHealthReset(t *testing.T) {
+	p := newHealthPool(t)
+	image := fault(502, true)
+	image.Model = "flux"
+	failSix := func() { p.seed(6, fault(502, true)); p.seed(6, image) }
+	check := func(when, want string) {
+		t.Helper()
+		for model, path := range map[string]string{healthModel: pathChatCompletions, "flux": pathImagesGenerations} {
+			if got := p.turns(model, path); got != want {
+				t.Errorf("%s two calls for %s went to %q, want %q", when, model, got, want)
+			}
+		}
+	}
+	failSix()
+	if err := p.st.RecordRelayFailure(t.Context(), p.clock.Now(), "box-bad", healthModel); err != nil {
+		t.Fatal(err)
+	}
+	check("before the reset", goesLast)
+	ledger := string(p.do("GET", "/api/ledger", nil).want(t, 200).body)
+	p.clock.set(p.clock.Now().Add(time.Second))
+	if out, err := p.admin("box-health-reset", "box-bad"); err != nil || !strings.Contains(out, "box-bad") {
+		t.Fatalf("box-health-reset printed %q, error %.80v", out, err)
+	}
+	if out := p.mustAdmin("box-health"); strings.Contains(out, "box-bad") || !strings.Contains(out, "box-good") {
+		t.Errorf("box-health after the reset:\n%s", out)
+	}
+	if got := string(p.do("GET", "/api/ledger", nil).want(t, 200).body); got != ledger {
+		t.Errorf("the reset changed the public ledger:\n got %s\nwant %s", got, ledger)
+	}
+	p.clock.set(p.clock.Now().Add(healthEvery))
+	check("after the reset", normalTurns)
+	failSix()
+	p.clock.set(p.clock.Now().Add(healthEvery))
+	check("after new failures", goesLast)
+
+	if _, err := p.admin("box-health-reset", "nobody"); err == nil || err.Error() != "no box nobody" {
+		t.Errorf("resetting an unknown box: %v, want no box nobody", err)
+	}
+	if _, err := p.admin("box-health-reset"); err == nil || !strings.Contains(err.Error(), "needs one argument") {
+		t.Errorf("box-health-reset with no box: %v, want a usage error", err)
+	}
+}
+
 // TestRelayFault (#391) names whose failure each relay error is. A caller who reads too slowly gets
 // a 502 row, and a full or an offline box took no call.
 func TestRelayFault(t *testing.T) {
@@ -514,6 +765,7 @@ func TestAdminBoxHealth(t *testing.T) {
 	t0 := p.clock.Now()
 	p.seed(4, fault(502, true))
 	p.seed(4, fault(200, false))
+	p.seed(1, abandoned())
 	p.seed(14, fault(499, false))
 	p.seed(2, fault(400, false))
 	for _, u := range []store.Usage{word(true, 16_000), word(true, 17_000), word(true, 18_000), word(true, 19_000), word(true, 20_000), word(true, 21_000)} {
@@ -531,16 +783,16 @@ func TestAdminBoxHealth(t *testing.T) {
 			}
 		}
 	}
-	bad := `box-bad\s+qwen3:8b\s+24\s+4 of 8 \(50%\)\s+14\s+2\s+0\s+-\s+-\s+`
-	good := `box-good\s+qwen3:8b\s+6\s+0 of 6 \(0%\)\s+0\s+0\s+6\s+18000\s+21000\s+`
+	bad := `box-bad\s+qwen3:8b\s+25\s+4 of 8 \(50%\)\s+1 of 9 \(11%\)\s+14\s+2\s+0\s+-\s+-\s+`
+	good := `box-good\s+qwen3:8b\s+6\s+0 of 6 \(0%\)\s+0 of 6 \(0%\)\s+0\s+0\s+6\s+18000\s+21000\s+`
 	want(p.mustAdmin("box-health"),
-		`BOX\s+MODEL\s+CALLS\s+FAULTS\s+CANCELS\s+OTHER\s+CHATS\s+P50 MS\s+P90 MS\s+GOES LAST`,
+		`BOX\s+MODEL\s+CALLS\s+FAULTS\s+ABANDONED\s+CANCELS\s+OTHER\s+CHATS\s+P50 MS\s+P90 MS\s+GOES LAST`,
 		bad+`4 of 8 calls failed through the box`,
 		good+`the usual first answer word took 18\.0 s, past 15 s`,
-		`box-good\s+flux\s+1\s+1 of 1 \(-\)\s+0\s+0\s+0\s+-\s+-\s+-`)
+		`box-good\s+flux\s+1\s+1 of 1 \(-\)\s+0 of 1 \(-\)\s+0\s+0\s+0\s+-\s+-\s+-`)
 
 	p.clock.set(t0.Add(2 * time.Hour))
-	want(p.mustAdmin("box-health", "1"), `box-bad\s+qwen3:8b\s+0\s+0 of 0 \(-\)\s+0\s+0\s+0\s+-\s+-\s+4 of 8 calls failed through the box`)
+	want(p.mustAdmin("box-health", "1"), `box-bad\s+qwen3:8b\s+0\s+0 of 0 \(-\)\s+0 of 0 \(-\)\s+0\s+0\s+0\s+-\s+-\s+4 of 8 calls failed through the box`)
 	p.mustAdmin("health-order", "off")
 	want(p.mustAdmin("box-health"), `.*health-order is off.*`, bad+`4 of 8 calls failed through the box`)
 	p.clock.set(t0.Add(healthWindow + time.Hour))
@@ -551,7 +803,7 @@ func TestAdminBoxHealth(t *testing.T) {
 			t.Errorf("admin %v: %v, want a usage error", args, err)
 		}
 	}
-	for _, l := range []string{"\n  box-health [HOURS] ", "\n  health-order on|off "} {
+	for _, l := range []string{"\n  box-health [HOURS] ", "\n  health-order on|off ", "\n  box-health-reset BOX "} {
 		if !strings.Contains(AdminUsage, l) {
 			t.Errorf("the usage lacks %q", l)
 		}
@@ -566,7 +818,7 @@ func TestBoxHealthStaysOffPublicRoutes(t *testing.T) {
 	p.turns(healthModel, pathChatCompletions)
 	for _, path := range []string{"/api/ledger", "/api/activity", "/api/boxes", "/api/boxes/box-bad", "/api/stats", "/api/leaderboard"} {
 		body := string(p.do("GET", path, nil).want(t, 200).body)
-		for _, s := range []string{"fault", "health", "relay_fail", "goes_last"} {
+		for _, s := range []string{"fault", "health", "relay_fail", "goes_last", "abandon"} {
 			if strings.Contains(body, s) {
 				t.Errorf("%s carries %q: %s", path, s, body)
 			}

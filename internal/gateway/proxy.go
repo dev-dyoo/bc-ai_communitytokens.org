@@ -332,7 +332,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if recordLedger {
-			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil, false)
+			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil, blameNone)
 		}
 		return
 	}
@@ -366,9 +366,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, m, abort, fault := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
+	status, m, abort, why := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
 	if recordLedger {
-		p.ledger(sctx, box, key.ID, model, start, status, m, fault)
+		p.ledger(sctx, box, key.ID, model, start, status, m, why)
 	}
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
@@ -485,11 +485,13 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
 // come from the engine's usage report and stay NULL without one. A call that got an answer head
 // also gets its per-hop marks (meter.hops), which admin timings and the box's health record read.
-// fault says the call failed through the box (answerFault, relayFault), for that record alone. A
-// served call outside the tests then has the gateway check the box's rule badges.
-func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter, fault bool) {
+// why is what the call's end says about the box, for that record alone. A served call outside the
+// tests then has the gateway check the box's rule badges.
+func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter, why blame) {
+	fault := why == blameFault
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
-		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-"), BoxFault: &fault}
+		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-"),
+		BoxFault: &fault, Abandoned: why == blameAbandoned}
 	if m != nil {
 		u.PromptTokens, u.CompletionTokens = m.tokens()
 		u.TTFTMS = msSince(start, m.first) // the first delta of any kind, as before the per-hop marks (ADR 0035)
@@ -536,9 +538,9 @@ func streamed(shaped []byte) bool {
 
 // relay sends req through the hub and copies the response to w. stream says the call asked for a
 // streamed answer (Hub.Do). It returns the status for the ledger, the meter that watched the body
-// (nil when no head arrived), whether the handler must abort the connection, and whether the call
-// failed through the box (answerFault, relayFault).
-func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool, bool) {
+// (nil when no head arrived), whether the handler must abort the connection, and what the call's
+// end says about the box.
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool, blame) {
 	ctx := r.Context()
 	s, err := p.hub.Do(ctx, box, owner, stream, req)
 	if err != nil {
@@ -546,7 +548,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string,
 		if ctx.Err() == nil {
 			writeError(w, status, err.Error())
 		}
-		return status, nil, false, p.relayFault(ctx, box, err)
+		return status, nil, false, p.relayBlame(ctx, box, model, req, err)
 	}
 	return p.relayStream(w, r, box, model, s, req, rm, start)
 }
@@ -562,7 +564,7 @@ func retryAfterOf(status int, header map[string]string) string {
 	return ""
 }
 
-func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model string, s *Stream, req proto.Frame, rm requestMedia, _ time.Time) (int, *meter, bool, bool) {
+func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model string, s *Stream, req proto.Frame, rm requestMedia, _ time.Time) (int, *meter, bool, blame) {
 	ctx := r.Context()
 	defer s.Close()
 
@@ -625,28 +627,31 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 		}
 		return nil
 	}
+	// left is the blame when the caller leaves. An answer in one body has come whole by now, since Do
+	// waits for the first body frame; a stream has begun to answer at its first word or tool call.
+	left := func() blame { return p.leftBlame(box, model, req, s.slotAt, !m.sse || m.answered) }
 	if out(nil) != nil {
-		return statusOf(context.Canceled), m, false, false
+		return statusOf(context.Canceled), m, false, left()
 	}
 	for {
 		chunk, err := s.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			return status, m, false, p.answerFault(box, model, req.Path, status, s.Head.Header)
+			return status, m, false, faultBlame(p.answerFault(box, model, req.Path, status, s.Head.Header))
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return statusOf(ctx.Err()), m, false, false
+				return statusOf(ctx.Err()), m, false, left()
 			}
-			fault := p.relayFault(ctx, box, err)
+			why := faultBlame(p.relayFault(ctx, box, err))
 			if !m.sse {
-				return statusOf(err), m, true, fault
+				return statusOf(err), m, true, why
 			}
 			_ = out([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
-			return statusOf(err), m, false, fault
+			return statusOf(err), m, false, why
 		}
 		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
 		if out(chunk) != nil {
-			return statusOf(context.Canceled), m, false, false
+			return statusOf(context.Canceled), m, false, left()
 		}
 	}
 }
@@ -711,6 +716,7 @@ type meter struct {
 	first          time.Time // the first delta with content or reasoning: ttft_ms
 	firstReasoning time.Time // the first reasoning delta
 	firstContent   time.Time // the first content delta: the first answer word
+	answered       bool      // a content or tool-call delta came: the stream began to answer
 	marks          hopMarks  // the hub's marks for the call, taken when the relay ends
 	line           []byte    // a partial SSE line
 	skip           bool      // the current line or JSON body is too long and is being skipped
@@ -732,9 +738,10 @@ type usageReport struct {
 type sseChunk struct {
 	Choices []struct {
 		Delta struct {
-			Content          string `json:"content"`
-			ReasoningContent string `json:"reasoning_content"`
-			Reasoning        string `json:"reasoning"`
+			Content          string          `json:"content"`
+			ReasoningContent string          `json:"reasoning_content"`
+			Reasoning        string          `json:"reasoning"`
+			ToolCalls        json.RawMessage `json:"tool_calls"` // raw, so another shape costs the chunk nothing
 		} `json:"delta"`
 	} `json:"choices"`
 	Usage *usageReport `json:"usage"`
@@ -808,6 +815,8 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 		if m.firstContent.IsZero() && d.Content != "" {
 			m.firstContent = at
 		}
+		tools := string(d.ToolCalls)
+		m.answered = m.answered || d.Content != "" || tools != "" && tools != "null" && tools != "[]"
 	}
 	if c.Usage != nil {
 		m.usage = c.Usage

@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS boxes (
   machine_id TEXT NOT NULL DEFAULT '', card_json TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
   enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
-  referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0);
+  referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0,
+  health_since INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
@@ -49,7 +50,7 @@ CREATE TABLE IF NOT EXISTS usage (
   media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER,
   queue_ms INTEGER, sent_ms INTEGER, first_byte_ms INTEGER, first_reasoning_ms INTEGER, first_content_ms INTEGER,
   last_byte_ms INTEGER, streamed INTEGER, agent_engine_sent_ms INTEGER, agent_engine_first_byte_ms INTEGER,
-  box_fault INTEGER);
+  box_fault INTEGER, abandoned INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
 CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
@@ -176,7 +177,10 @@ var addedColumns = [][3]string{
 	{"usage", "agent_engine_sent_ms", "INTEGER"},       // the agent sent the request to the engine, in ms from its req frame
 	{"usage", "agent_engine_first_byte_ms", "INTEGER"}, // the engine's first answer byte reached the agent
 	{"usage", "box_fault", "INTEGER"},                  // 1 when the call failed through the box, 0 when not; NULL on older rows (health.go)
-	{"keys", "expires_at", "INTEGER"},                  // Unix seconds when a session key expires; NULL for permanent keys
+	// The rest of a box's health record (health.go), beside box_fault.
+	{"usage", "abandoned", "INTEGER NOT NULL DEFAULT 0"},    // 1 when the caller left a chat after a long wait with no answer
+	{"boxes", "health_since", "INTEGER NOT NULL DEFAULT 0"}, // Unix seconds of the last box-health-reset; later calls alone count
+	{"keys", "expires_at", "INTEGER"},                       // Unix seconds when a session key expires; NULL for permanent keys
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -333,6 +337,7 @@ type Usage struct {
 	EquivalentTokens *int
 	Hops             Hops
 	BoxFault         *bool // the call failed through the box, as the gateway judged it; for the operator alone (BoxHealth)
+	Abandoned        bool  // the caller left a chat after a long wait with no answer; for the operator alone (BoxHealth)
 }
 
 // Hops are one relayed call's per-hop timings, counts of milliseconds for the operator alone
@@ -567,12 +572,12 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 	defer func() { _ = tx.Rollback() }()
 	h := u.Hops
 	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens,
-queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms,box_fault)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
+queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms,box_fault,abandoned)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test,
 		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens),
 		nullInt(h.QueueMS), nullInt(h.SentMS), nullInt(h.FirstByteMS), nullInt(h.FirstReasoningMS), nullInt(h.FirstContentMS),
-		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS), nullBool(u.BoxFault)); err != nil {
+		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS), nullBool(u.BoxFault), u.Abandoned); err != nil {
 		return err
 	}
 	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)

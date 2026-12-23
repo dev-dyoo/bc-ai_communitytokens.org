@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
 # against the live database. Changes apply at once, the token limits, the per-key rate limit, the donate link and the
-# gateway name within 2 seconds, and health-order within 15; the gateway needs no restart. An invite prints here once: only its hash is stored.
+# gateway name within 2 seconds, health-order and box-health-reset within 15; the gateway needs no restart. An invite prints here once: only its hash is stored.
 #
 # Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   deploy/admin.sh invite "Sev's laptop"
@@ -20,7 +20,8 @@
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
 #   deploy/admin.sh box-off BOX                   (drops the box's agent within 15 s and refuses it with 503; the card shows offline and the ledger keeps its rows)
 #   deploy/admin.sh box-on BOX                    (a running agent connects again at its next try, within 30 s)
-#   deploy/admin.sh box-health [HOURS]            (per box and model: calls, faults, cancels, time to the first answer word, and why the pool tries it last; 24 hours by default)
+#   deploy/admin.sh box-health [HOURS]            (per box and model: calls, faults, abandoned chats, other cancels, time to the first answer word, and why the pool tries it last; 24 hours by default)
+#   deploy/admin.sh box-health-reset BOX          (starts the box's health record afresh, for all its models, as after a repair; its ledger rows stay)
 #   deploy/admin.sh health-order on|off           (whether the pool tries unhealthy boxes last; on until set)
 #   deploy/admin.sh mcp-counts [DAYS]             (directory tool calls by tool, with and without a key, over DAYS days; 7 by default)
 #   deploy/admin.sh add-node NAME                 (makes an Execution Node and prints its cte_ token once; only its hash is stored)

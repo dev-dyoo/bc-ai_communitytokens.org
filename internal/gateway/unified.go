@@ -874,6 +874,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	// has no record. The ledger row holds it when the call ends there. In any other case record notes
 	// it for the operator: when another box takes over, or its error becomes the last one.
 	var unrecorded *boxModel
+	var lastWhy blame // what lastErr says about lastBox
 	record := func() {
 		if unrecorded == nil {
 			return
@@ -884,10 +885,10 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		unrecorded = nil
 	}
 	defer record()
-	setLast := func(err error, box, model string) {
+	setLast := func(err error, box, model string, req proto.Frame) {
 		record()
 		lastErr, lastBox, lastModel = err, box, model
-		if p.relayFault(ctx, box, err) {
+		if lastWhy = p.relayBlame(ctx, box, model, req, err); lastWhy == blameFault {
 			unrecorded = &boxModel{box, model}
 		}
 	}
@@ -908,7 +909,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if hasMore || (capUnsupported && reqCap != proto.CapChat && !anyNonUnsupported) {
 				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s)
 				p.ledger(sctx, prep.cand.box, key.ID, prep.model, start, status, nil,
-					p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header))
+					faultBlame(p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header)))
 				return false
 			}
 		} else if status >= 200 && status <= 299 {
@@ -931,7 +932,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 				if errors.Is(err, errInternal) {
 					return false, true
 				}
-				setLast(err, cand.box, cand.model)
+				setLast(err, cand.box, cand.model, proto.Frame{})
 				continue
 			}
 			s, err := p.hub.TryDo(ctx, cand.box, key.OwnerBox == cand.box, prep.stream, prep.frame)
@@ -942,7 +943,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 				}
 				continue
 			}
-			setLast(err, cand.box, prep.model)
+			setLast(err, cand.box, prep.model, prep.frame)
 			if errors.Is(err, ErrBusy) {
 				busy = append(busy, prep)
 				continue
@@ -967,7 +968,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 				}
 				continue
 			}
-			setLast(err, prep.cand.box, prep.model)
+			setLast(err, prep.cand.box, prep.model, prep.frame)
 			if ctx.Err() != nil {
 				return false, false
 			}
@@ -1011,7 +1012,10 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		writeError(w, status, msg)
 	}
 	if lastBox != "" && (lastErr == nil || isHubRelayErr(lastErr)) {
-		p.ledger(sctx, lastBox, key.ID, lastModel, start, status, nil, unrecorded != nil)
+		if lastWhy == blameFault && unrecorded == nil {
+			lastWhy = blameNone // that failure has its record already
+		}
+		p.ledger(sctx, lastBox, key.ID, lastModel, start, status, nil, lastWhy)
 		unrecorded = nil // the row holds it
 	}
 }
@@ -1025,7 +1029,7 @@ func isHubRelayErr(err error) bool {
 
 func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key, box, model string, s *Stream, req proto.Frame, rm requestMedia, start time.Time) {
 	uw := newUnifiedResponseWriter(w, box, model, nodeKindDedicated)
-	status, m, abort, fault := g.proxy.relayStream(uw, r, box, model, s, req, rm, start)
+	status, m, abort, why := g.proxy.relayStream(uw, r, box, model, s, req, rm, start)
 	uw.flushTail()
 	if r.URL.Path == pathVideos && status >= 200 && status <= 299 && m != nil && m.jsonBody && len(m.body) > 0 {
 		var v struct {
@@ -1035,7 +1039,7 @@ func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWrite
 			g.proxy.rememberVideoJob(v.ID, box, model, key.ID)
 		}
 	}
-	g.proxy.ledger(sctx, box, key.ID, model, start, status, m, fault)
+	g.proxy.ledger(sctx, box, key.ID, model, start, status, m, why)
 	if abort {
 		panic(http.ErrAbortHandler)
 	}
@@ -1307,16 +1311,16 @@ func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWrit
 	if b.SwitchedOff || !p.hub.Online(route.box) { // switched off counts as offline before the heartbeat drops the agent
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if isContent {
-			p.ledger(sctx, route.box, key.ID, route.model, start, http.StatusServiceUnavailable, nil, false)
+			p.ledger(sctx, route.box, key.ID, route.model, start, http.StatusServiceUnavailable, nil, blameNone)
 		}
 		return
 	}
 	frame := proto.Frame{Method: r.Method, Path: r.URL.Path}
 	uw := newUnifiedResponseWriter(w, route.box, route.model, nodeKindDedicated)
-	status, m, abort, fault := p.relay(uw, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
+	status, m, abort, why := p.relay(uw, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
 	uw.flushTail()
 	if isContent {
-		p.ledger(sctx, route.box, key.ID, route.model, start, status, m, fault)
+		p.ledger(sctx, route.box, key.ID, route.model, start, status, m, why)
 	}
 	if abort {
 		panic(http.ErrAbortHandler)

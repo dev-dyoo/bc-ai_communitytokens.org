@@ -18,12 +18,14 @@ import (
 )
 
 // The lines a box and model's record is held to (ADR 0054, which gives the reason for each). Past
-// either one the pool tries the pair after every ordinary candidate.
+// any one the pool tries the pair after every ordinary candidate.
 const (
 	healthWindow     = 24 * time.Hour   // results older than this count for nothing: the way back
 	healthMinCalls   = 6                // fewer judged calls, or fewer timed chats, give no verdict
 	healthFaultOneIn = 3                // more than one judged call in this many failed through the box
 	healthWordLine   = 15 * time.Second // the median first answer word, from the slot, comes later than this
+	healthBadOneIn   = 2                // more than one judged call in this many failed or was abandoned
+	healthWaitLine   = 60 * time.Second // the wait, from the slot, that makes leaving a chat in one body abandonment; a stream's is healthWordLine
 	healthEvery      = 15 * time.Second // the pool reads the record and the switch at most once in this time
 )
 
@@ -82,11 +84,16 @@ func readGoLast(ctx context.Context, st *store.Store, now time.Time) (map[boxMod
 // healthOrderOn reads a health_order setting: on for anything but "0", unset included.
 func healthOrderOn(v string) bool { return v != "0" }
 
-// pastLine says why a box and model with record t goes last, or "" when it is ordinary. Cancels and
-// the calls that say nothing about the box (store.HealthTally.Other) count on neither side.
+// pastLine says why a box and model with record t goes last, or "" when it is ordinary. Other
+// cancels and the calls that say nothing about the box (store.HealthTally.Other) count on neither
+// side. The fault line leaves abandoned calls out of its total, so they cannot hide a fault rate
+// past it; the second line counts the two together.
 func pastLine(t store.HealthTally) string {
 	if n := t.Served + t.Faults; n >= healthMinCalls && t.Faults*healthFaultOneIn > n {
 		return fmt.Sprintf("%d of %d calls failed through the box", t.Faults, n)
+	}
+	if n := t.Served + t.Faults + t.Abandoned; n >= healthMinCalls && (t.Faults+t.Abandoned)*healthBadOneIn > n {
+		return fmt.Sprintf("%d failed and %d abandoned of %d calls", t.Faults, t.Abandoned, n)
 	}
 	if len(t.WordMS) >= healthMinCalls {
 		if p50 := nearestRank(t.WordMS, 50); p50 > int(healthWordLine/time.Millisecond) {
@@ -94,6 +101,51 @@ func pastLine(t store.HealthTally) string {
 		}
 	}
 	return ""
+}
+
+// blame is what a call's end says about its box, for the box's record alone.
+type blame int
+
+const (
+	blameNone      blame = iota // it says nothing against the box
+	blameFault                  // the call failed through the box (answerFault, relayFault)
+	blameAbandoned              // the caller left a chat after a long wait with no answer (leftBlame)
+)
+
+// faultBlame is blameFault when fault is true, and otherwise blameNone.
+func faultBlame(fault bool) blame {
+	if fault {
+		return blameFault
+	}
+	return blameNone
+}
+
+// relayBlame is what err, which ended req on box before an answer began, says about the box.
+func (p *Proxy) relayBlame(ctx context.Context, box, model string, req proto.Frame, err error) blame {
+	var left *leftError
+	if errors.As(err, &left) {
+		return p.leftBlame(box, model, req, left.slotAt, false)
+	}
+	return faultBlame(p.relayFault(ctx, box, err))
+}
+
+// leftBlame is what a caller who left req says about the box, which granted the call's slot at
+// slotAt. They abandoned a chat when no answer had begun, no word and no tool call, after
+// healthWordLine for a stream or healthWaitLine for an answer in one body, which shows nothing until
+// it ends. Reasoning alone is no answer. A media call never counts, nor does a chat sent to a model
+// that is no chat model.
+func (p *Proxy) leftBlame(box, model string, req proto.Frame, slotAt time.Time, answered bool) blame {
+	if answered || req.Path != pathChatCompletions || !advertises(p.hub.capabilities(box), model, proto.CapChat) {
+		return blameNone
+	}
+	line := healthWaitLine
+	if streamed(req.Body) {
+		line = healthWordLine
+	}
+	if p.now().Sub(slotAt) < line {
+		return blameNone
+	}
+	return blameAbandoned
 }
 
 // answerFault reports whether an answer's status is the box's failure: a 5xx, or a 404, 405 or 415
@@ -130,6 +182,14 @@ func advertises(caps []string, model, reqCap string) bool {
 		return !looksNonChatModel(model) && !embedModelRE.MatchString(model)
 	}
 	return len(eff) == 1 || capModelRE[reqCap].MatchString(model)
+}
+
+// shareOf prints k of n with its share, a dash when n is under healthMinCalls.
+func shareOf(k, n int) string {
+	if n < healthMinCalls {
+		return fmt.Sprintf("%d of %d (-)", k, n)
+	}
+	return fmt.Sprintf("%d of %d (%d%%)", k, n, int(math.Round(100*float64(k)/float64(n))))
 }
 
 // adminBoxHealth runs admin box-health [HOURS]: per box and model over the last HOURS hours (24 by
@@ -170,28 +230,26 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 	})
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Calls since %s (%d hours), test boxes left out. Times run from the call's slot on the box to the first "+
-		"answer word of a streamed chat.\nA dash stands for fewer than %d calls. GOES LAST reads the last %.0f hours.\n",
-		since.UTC().Format("2006-01-02 15:04 UTC"), hours, healthMinCalls, healthWindow.Hours())
+	fmt.Fprintf(&b, "Calls since %s (%d hours), or since the box's last box-health-reset, test boxes left out. Times run from "+
+		"the call's slot on the box to the first answer word of a streamed chat.\nABANDONED is chats the caller left with no answer "+
+		"after %.0f s streamed or %.0f s in one body. A dash stands for fewer than %d calls. GOES LAST reads the last %.0f hours.\n",
+		since.UTC().Format("2006-01-02 15:04 UTC"), hours, healthWordLine.Seconds(), healthWaitLine.Seconds(), healthMinCalls, healthWindow.Hours())
 	if !healthOrderOn(v) {
 		b.WriteString("health-order is off: the pool gives every box normal turns, and GOES LAST says what on would do.\n")
 	}
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "BOX\tMODEL\tCALLS\tFAULTS\tCANCELS\tOTHER\tCHATS\tP50 MS\tP90 MS\tGOES LAST")
+	_, _ = fmt.Fprintln(tw, "BOX\tMODEL\tCALLS\tFAULTS\tABANDONED\tCANCELS\tOTHER\tCHATS\tP50 MS\tP90 MS\tGOES LAST")
 	for _, t := range shown {
 		n := t.Served + t.Faults
-		share, p50, p90, reason := "-", "-", "-", why[boxModel{t.Box, t.Model}]
-		if n >= healthMinCalls {
-			share = fmt.Sprintf("%d%%", int(math.Round(100*float64(t.Faults)/float64(n))))
-		}
+		p50, p90, reason := "-", "-", why[boxModel{t.Box, t.Model}]
 		if len(t.WordMS) >= healthMinCalls {
 			p50, p90 = strconv.Itoa(nearestRank(t.WordMS, 50)), strconv.Itoa(nearestRank(t.WordMS, 90))
 		}
 		if reason == "" {
 			reason = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d of %d (%s)\t%d\t%d\t%d\t%s\t%s\t%s\n", t.Box, t.Model, n+t.Cancels+t.Other,
-			t.Faults, n, share, t.Cancels, t.Other, len(t.WordMS), p50, p90, reason)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n", t.Box, t.Model, n+t.Abandoned+t.Cancels+t.Other,
+			shareOf(t.Faults, n), shareOf(t.Abandoned, n+t.Abandoned), t.Cancels, t.Other, len(t.WordMS), p50, p90, reason)
 	}
 	_ = tw.Flush() // into b, which takes every write
 	if _, err := io.WriteString(out, b.String()); err != nil {

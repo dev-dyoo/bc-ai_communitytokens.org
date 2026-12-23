@@ -31,6 +31,15 @@ var (
 	errTooSlow     = errors.New("consumer too slow")
 )
 
+// leftError is ctx's error for a call whose caller left after the box granted its slot and before
+// Do returned. slotAt is the hub's time for the slot, which the row's blame needs (Proxy.relayBlame).
+type leftError struct {
+	error
+	slotAt time.Time
+}
+
+func (e *leftError) Unwrap() error { return e.error }
+
 // AgentError is an error the agent reported for one request.
 type AgentError struct{ Msg string }
 
@@ -822,7 +831,7 @@ func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.
 			return nil, ErrTimeout
 		case <-ctx.Done():
 			s.Close()
-			return nil, ctx.Err()
+			return nil, &leftError{ctx.Err(), slotAt}
 		}
 	}
 }

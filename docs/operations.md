@@ -274,20 +274,30 @@ box was created. The figures are the operator's, as the timings are (ADR
 - `FAULTS` is the calls that failed through the box, out of those it served or
   failed: a 5xx, a relay that broke, or a 404, 405 or 415 for a model and
   endpoint it advertised.
-- `CANCELS` is the calls the caller gave up on. They do not move a box, so
-  read this column for a box that people keep leaving.
+- `ABANDONED` is the chats the caller left with no answer word and no tool
+  call, after 15 s for a stream or 60 s for an answer in one body, counted
+  from the box's slot. Its total adds them to the served and failed calls.
+- `CANCELS` is the other calls the caller left: sooner, after an answer began,
+  from the queue, or an image, audio or video call. They do not move a box.
 - `OTHER` is bad requests, 429, planned rests (503 with `Retry-After`) and
   calls that the gateway or the steward cut short. They do not move a box.
 - `CHATS` is the streamed chats behind `P50 MS` and `P90 MS`, the time from
   the box's slot to the first answer word, by nearest rank.
 - A dash stands for fewer than 6 calls.
 - `GOES LAST` gives the reason. It reads the last 24 hours, whatever HOURS is:
-  more than one call in three failed, or the median first answer word came
-  after 15 s.
+  more than one call in three failed, more than half failed or were abandoned,
+  or the median first answer word came after 15 s.
 
 A box that goes last stays online and enrolled, and still serves when the
-others are busy or unable to. After a repair it can wait up to 24 hours for
-its normal turns, until the old results age out. To give every box normal
+others are busy or unable to. Its old results age out after 24 hours. After a
+repair, start its record afresh, for all its models:
+
+```
+deploy/admin.sh box-health-reset BOX
+```
+
+The pool gives the box normal turns within 15 seconds, and new failures count
+as usual. The ledger keeps its rows. To give every box normal
 turns within 15 seconds, with no deploy, turn the order off, and later on
 again:
 

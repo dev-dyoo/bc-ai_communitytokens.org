@@ -49,8 +49,10 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS UTC days, today included (default 7)
   timings [HOURS]          per box and model, the p50 and p90 of each per-hop time of the 2xx calls in the last HOURS hours (default 24),
                            and the share whose first content came within 3 s; for the operator, served on no public route
-  box-health [HOURS]       per box and model over the last HOURS hours (default 24): calls, those that failed through the box, cancels,
-                           p50 and p90 to the first answer word, and why the pool tries the box last; for the operator alone
+  box-health [HOURS]       per box and model over the last HOURS hours (default 24): calls, those that failed through the box, chats
+                           callers abandoned, other cancels, p50 and p90 to the first answer word, and why the pool tries the box last;
+                           for the operator alone
+  box-health-reset BOX     start a box's health record afresh, for all its models, as after a repair; its ledger rows stay
   health-order on|off      try boxes that keep failing or keep people waiting last in the pool (default on); off gives every box normal turns
   add-node NAME            make an Execution Node and print its token, shown once
   disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
@@ -147,6 +149,18 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		}
 		return done("%s within %.0f seconds\n", map[string]string{"1": "health-order on: the pool tries unhealthy boxes last",
 			"0": "health-order off: the pool gives every box normal turns"}[v], healthEvery.Seconds())
+	case "box-health-reset":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		if err := st.ResetBoxHealth(ctx, a, now()); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no box %s", a)
+		} else if err != nil {
+			return err
+		}
+		return done("box %s starts a new health record: the pool gives it normal turns within %.0f seconds, and its ledger rows stay\n",
+			a, healthEvery.Seconds())
 	case "key-rate":
 		a, err := arg()
 		if err != nil {
