@@ -232,21 +232,26 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	p.click("#identity-apply-close")
 	p.wait("options panel closed after Apply & Close", `document.querySelector("#options-panel").hidden && !document.querySelector("#identity-badge").hidden`, 5*time.Second)
 
-	// Clicking the chat-header #identity-badge re-opens Options directly on the Identity tab.
+	// Clicking the chat-header #identity-badge re-opens Options directly on the Identity tab with tabpanel aria-labelledby wired.
 	p.click("#identity-badge")
 	p.wait("options opened on Identity tab via badge", `(() => {
 		const panel = document.querySelector("#options-panel");
 		const tab = document.querySelector('.options-tab[data-opt-tab="identity"]');
-		return !panel.hidden && tab && tab.getAttribute("aria-selected") === "true";
+		const body = document.querySelector('#options-body[role="tabpanel"]');
+		return !panel.hidden && tab && tab.getAttribute("aria-selected") === "true" &&
+			body && body.getAttribute("aria-labelledby") === "opt-tab-identity";
 	})()`, 5*time.Second)
 
-	// Unsaved edit + Cancel reverts field value and closes Options.
-	p.eval("type unsaved name", `(() => {
+	// Unsaved name + voice change + Cancel reverts both field value and voice selection and closes Options.
+	p.eval("type unsaved name and switch voice", `(() => {
 		document.querySelector("#assistant-name").value = "Unsaved Draft";
+		const voice = document.querySelector("#tts-voice");
+		voice.value = "bf_emma";
+		voice.dispatchEvent(new Event("change", { bubbles: true }));
 		return "typed";
 	})()`)
 	p.click("#options-cancel")
-	p.wait("Cancel closed panel and reverted unsaved name", `document.querySelector("#options-panel").hidden && document.querySelector("#assistant-name").value === "Public AI Assistant"`, 5*time.Second)
+	p.wait("Cancel closed panel and reverted unsaved name and voice", `document.querySelector("#options-panel").hidden && document.querySelector("#assistant-name").value === "Public AI Assistant" && document.querySelector("#tts-voice").value === "bm_george"`, 5*time.Second)
 
 	// Re-open, edit name, click OK -> applies & closes.
 	p.click("#identity-badge")
@@ -264,12 +269,24 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	p.click("#options-close")
 	p.wait("titlebar close button dismissed Options", `document.querySelector("#options-panel").hidden`, 5*time.Second)
 
-	// Re-open and press Escape to dismiss Options.
+	// Re-open Options, open slash-command list in #message, press Escape once -> closes ONLY #cmd-list; second Escape closes Options.
 	p.click("#options-toggle")
 	p.wait("options opened for Escape test", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
-	p.eval("dispatch Escape", `(() => {
-		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-		return "esc";
+	p.eval("open cmd-list while Options open and press Escape on #message", `(() => {
+		const msg = document.querySelector("#message");
+		msg.value = "/";
+		msg.dispatchEvent(new Event("input", { bubbles: true }));
+		return document.querySelector("#cmd-list").hidden ? "closed" : "open";
+	})()`)
+	p.wait("cmd-list open alongside Options", `!document.querySelector("#cmd-list").hidden && !document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.eval("first Escape on #message closes cmd-list only", `(() => {
+		document.querySelector("#message").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		return "esc1";
+	})()`)
+	p.wait("first Escape closed cmd-list and kept Options open", `document.querySelector("#cmd-list").hidden && !document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.eval("second Escape closes Options", `(() => {
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		return "esc2";
 	})()`)
 	p.wait("Escape dismissed Options", `document.querySelector("#options-panel").hidden`, 5*time.Second)
 

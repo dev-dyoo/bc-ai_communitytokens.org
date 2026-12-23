@@ -6283,13 +6283,20 @@
         setTimeout(() => { ui.roomCopy.textContent = "Copy invite link"; }, 1800);
       }).catch(() => {});
     });
+    let optionsOpenVoice = DEFAULT_TTS_VOICE;
+
     function setOptionsTab(tabName) {
       if (!ui.optionsPanel) {
         return;
       }
+      const body = ui.optionsPanel.querySelector("#options-body");
       const tabs = ui.optionsPanel.querySelectorAll(".options-tab");
       for (const tab of tabs) {
-        tab.setAttribute("aria-selected", String(tab.dataset.optTab === tabName));
+        const selected = tab.dataset.optTab === tabName;
+        tab.setAttribute("aria-selected", String(selected));
+        if (selected && body && tab.id) {
+          body.setAttribute("aria-labelledby", tab.id);
+        }
       }
       const sections = ui.optionsPanel.querySelectorAll("[data-opt-section]");
       for (const sec of sections) {
@@ -6307,6 +6314,9 @@
       if (!ui.optionsPanel) {
         return;
       }
+      if (ui.optionsPanel.hidden) {
+        optionsOpenVoice = state.ttsVoice || DEFAULT_TTS_VOICE;
+      }
       setOptionsTab(tabName || "all");
       ui.optionsPanel.hidden = false;
       if (ui.optionsToggle) {
@@ -6319,6 +6329,7 @@
         return;
       }
       if (revertUnsaved) {
+        state.ttsVoice = optionsOpenVoice || DEFAULT_TTS_VOICE;
         syncIdentityUI();
       }
       ui.optionsPanel.hidden = true;
@@ -6363,7 +6374,7 @@
       });
     }
     document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") {
+      if (e.key !== "Escape" || e.defaultPrevented) {
         return;
       }
       if (ui.cmdList && !ui.cmdList.hidden) {
@@ -6446,9 +6457,6 @@
       ui.ttsVoice.value = state.ttsVoice || DEFAULT_TTS_VOICE;
       ui.ttsVoice.addEventListener("change", () => {
         state.ttsVoice = ui.ttsVoice.value || DEFAULT_TTS_VOICE;
-        if (state.identity.remembered) {
-          saveStoredIdentity(state.identity);
-        }
         updateVoiceStage();
       });
     }
@@ -6483,12 +6491,16 @@
       });
     }
     if (ui.identityApply) {
-      ui.identityApply.addEventListener("click", () => applyIdentitySettings(true));
+      ui.identityApply.addEventListener("click", () => {
+        applyIdentitySettings(true);
+        optionsOpenVoice = state.ttsVoice || DEFAULT_TTS_VOICE;
+      });
     }
     if (ui.identityReset) {
       ui.identityReset.addEventListener("click", () => {
         state.identity = { assistantName: "", userName: "", anchor: "", usePrompt: true, remembered: false };
         state.ttsVoice = DEFAULT_TTS_VOICE;
+        optionsOpenVoice = DEFAULT_TTS_VOICE;
         clearStoredIdentity();
         if (ui.identityTemplate) {
           ui.identityTemplate.value = "";

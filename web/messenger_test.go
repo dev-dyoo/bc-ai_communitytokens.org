@@ -1058,7 +1058,7 @@ func TestChatWin95DialogUX(t *testing.T) {
 	for _, want := range []string{
 		`id="options-close"`, `id="options-ok"`, `id="options-cancel"`,
 		`id="identity-apply-close"`, `id="identity-badge"`, `id="key-cancel"`,
-		`role="dialog"`, `role="tablist"`, `data-opt-tab="identity"`,
+		`role="dialog"`, `role="tablist"`, `role="tabpanel"`, `aria-controls="options-body"`, `data-opt-tab="identity"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("messenger.html lacks %q", want)
@@ -1066,7 +1066,7 @@ func TestChatWin95DialogUX(t *testing.T) {
 	}
 	for _, want := range []string{
 		`function openOptions(`, `function closeOptions(`, `function setOptionsTab(`,
-		`function cancelKeyPaste(`, `e.key !== "Escape"`, `ui.identityApplyClose`,
+		`function cancelKeyPaste(`, `e.key !== "Escape" || e.defaultPrevented`, `optionsOpenVoice`, `ui.identityApplyClose`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %q", want)

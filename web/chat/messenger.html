@@ -59,12 +59,12 @@
           <button id="options-close" class="options-close-btn" type="button" aria-label="Close Options">×</button>
         </div>
         <div class="options-tabs" role="tablist" aria-label="Options sections">
-          <button type="button" class="options-tab" role="tab" data-opt-tab="all" aria-selected="true">All</button>
-          <button type="button" class="options-tab" role="tab" data-opt-tab="voice" aria-selected="false">Voice &amp; Mode</button>
-          <button type="button" class="options-tab" role="tab" data-opt-tab="identity" aria-selected="false">Identity &amp; Persona</button>
-          <button type="button" class="options-tab" role="tab" data-opt-tab="files" aria-selected="false">Portable Files</button>
+          <button id="opt-tab-all" type="button" class="options-tab" role="tab" data-opt-tab="all" aria-selected="true" aria-controls="options-body">All</button>
+          <button id="opt-tab-voice" type="button" class="options-tab" role="tab" data-opt-tab="voice" aria-selected="false" aria-controls="options-body">Voice &amp; Mode</button>
+          <button id="opt-tab-identity" type="button" class="options-tab" role="tab" data-opt-tab="identity" aria-selected="false" aria-controls="options-body">Identity &amp; Persona</button>
+          <button id="opt-tab-files" type="button" class="options-tab" role="tab" data-opt-tab="files" aria-selected="false" aria-controls="options-body">Portable Files</button>
         </div>
-        <div class="options-body">
+        <div id="options-body" class="options-body" role="tabpanel" aria-labelledby="opt-tab-all">
         <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab; saved files stay on your device, hold the conversation, and leave out your API key. The ledger records token counts only.</p>
         <div class="options-row" data-opt-section="voice">
           <label class="options-check"><input id="advanced-mode-check" type="checkbox"> Show advanced compose buttons</label>
