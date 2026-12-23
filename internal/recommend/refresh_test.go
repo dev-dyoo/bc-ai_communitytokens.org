@@ -23,7 +23,7 @@ func TestRefreshFromArtificialAnalysis(t *testing.T) {
 			]}`))
 		case "/media/text-to-image/models/free":
 			_, _ = w.Write([]byte(`{"data":[
-				{"id":"aa-201","name":"FLUX 3.1 Image (Fast)","slug":"flux-3.1-fast","open_weights":true,"creator":"Black Forest Labs","elo":1265.5}
+				{"id":"aa-201","name":"FLUX.1 [schnell]","slug":"flux-1-schnell","open_weights":true,"creator":"Black Forest Labs","elo":1265.5}
 			]}`))
 		default:
 			http.Error(w, "pro tier only", http.StatusForbidden)

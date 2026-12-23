@@ -39,7 +39,8 @@ const (
 	visionFailCooldown     = 2 * time.Minute // cooldown when a replica rejects an image_url chat call with 400/422
 	unsupportedCapCooldown = 5 * time.Minute // cooldown when a replica rejects a capability endpoint with 404/405/415
 	replicaFailCooldown    = 30 * time.Second
-	failoverErrBodyLimit   = 8 << 10 // max error body bytes buffered from a failed replica during failover
+	retryAfterMax          = 30 * time.Minute // the longest rest a box's Retry-After sets in the pool (#298)
+	failoverErrBodyLimit   = 8 << 10          // max error body bytes buffered from a failed replica during failover
 	maxCooldownEntries     = 512
 )
 
@@ -78,7 +79,33 @@ func (rh *replicaHealthState) recordFailure(box, model, reqCap string, visionOnl
 			}
 		}
 	}
-	rh.cooldowns[key] = now.Add(ttl)
+	if until := now.Add(ttl); until.After(rh.cooldowns[key]) { // a longer rest, as a Retry-After sets, stays
+		rh.cooldowns[key] = until
+	}
+}
+
+// rest keeps box and model out of the pool until now plus d, or later when a cooldown already runs
+// past that: the rest a 503's or 429's Retry-After asks for (#298).
+func (rh *replicaHealthState) rest(box, model string, d time.Duration, now time.Time) {
+	key := replicaCooldownKey{box: box, model: model}
+	rh.mu.Lock()
+	defer rh.mu.Unlock()
+	if rh.cooldowns == nil {
+		rh.cooldowns = map[replicaCooldownKey]time.Time{}
+	}
+	if until := now.Add(d); until.After(rh.cooldowns[key]) {
+		rh.cooldowns[key] = until
+	}
+}
+
+// retryAfterRest is the rest a Retry-After of whole seconds sets in the pool, held between
+// replicaFailCooldown and retryAfterMax.
+func retryAfterRest(seconds string) time.Duration {
+	n, err := strconv.Atoi(seconds)
+	if err != nil || n > int(retryAfterMax/time.Second) {
+		return retryAfterMax
+	}
+	return max(time.Duration(n)*time.Second, replicaFailCooldown)
 }
 
 func (rh *replicaHealthState) clear(box, model, reqCap string, hasImages bool) {
@@ -840,6 +867,9 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			capUnsupported := isUnsupportedCapStatus(status)
 			visionOnly := !capUnsupported && hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
 			g.replicaHealth.recordFailure(prep.cand.box, prep.model, reqCap, visionOnly, capUnsupported, p.now())
+			if ra := retryAfterOf(status, s.Head.Header); ra != "" {
+				g.replicaHealth.rest(prep.cand.box, prep.model, retryAfterRest(ra), p.now())
+			}
 			if !capUnsupported {
 				anyNonUnsupported = true
 			}
