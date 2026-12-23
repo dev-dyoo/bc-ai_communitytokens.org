@@ -81,6 +81,7 @@ type stubEngine struct {
 	numCtx  atomic.Int32 // num_ctx in Qwen4's /api/show parameters; 0 sets none, as Ollama ships it
 	psCtx   atomic.Int32 // Qwen4 loaded per /api/ps with this context; 0 is not loaded
 	psSmall atomic.Bool  // /api/ps leaves qwen2.5 out, as after Ollama unloaded it
+	noQwen4 atomic.Bool  // /api/tags and /v1/models leave Qwen4 out, as before it is pulled or after it is removed
 	// The start check (POST /api/chat with no model): checkDrops of them have their connection
 	// closed with no answer, and checkSlow of them answer after 400 ms.
 	checkDrops, checkSlow atomic.Int32
@@ -114,9 +115,12 @@ func newStubEngine(t *testing.T) *stubEngine {
 		_, _ = io.WriteString(w, `{"version":"`+cmp.Or(v, "0.40.21")+`"}`)
 	})
 	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
+		qwen4 := `{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}},` + "\n"
+		if e.noQwen4.Load() {
+			qwen4 = ""
+		}
 		_, _ = io.WriteString(w, `{"models":[
-{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}},
-{"name":"qwen2.5:0.5b","details":{"parameter_size":"494.03M","quantization_level":"Q4_K_M"}}]}`)
+`+qwen4+`{"name":"qwen2.5:0.5b","details":{"parameter_size":"494.03M","quantization_level":"Q4_K_M"}}]}`)
 	})
 	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
 		switch e.show.Load() {
@@ -157,9 +161,12 @@ func newStubEngine(t *testing.T) *stubEngine {
 	})
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		qwen4 := `{"id":"qwen4:35b-a3b","object":"model","created":1782096515,"owned_by":"library"},` + "\n"
+		if e.noQwen4.Load() {
+			qwen4 = ""
+		}
 		_, _ = io.WriteString(w, `{"object":"list","data":[
-{"id":"qwen4:35b-a3b","object":"model","created":1782096515,"owned_by":"library"},
-{"id":"qwen2.5:0.5b","object":"model","created":1782086785,"owned_by":"library"},
+`+qwen4+`{"id":"qwen2.5:0.5b","object":"model","created":1782086785,"owned_by":"library"},
 {"id":"llama3.2:3b","object":"model","created":1782086000,"owned_by":"library"}]}`)
 	})
 	m.HandleFunc("POST /v1/chat/completions", e.chat)

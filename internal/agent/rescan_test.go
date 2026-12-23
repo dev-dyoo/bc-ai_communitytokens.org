@@ -288,3 +288,77 @@ func TestRescanSendsEngineKey(t *testing.T) {
 		}
 	}
 }
+
+// ollamaRescanEnv is rescanEnv for the Ollama stub engine: each send on the returned channel is one
+// --rescan-every tick, and the wait before a later hello passes at once.
+func ollamaRescanEnv(t *testing.T, gw *fakeGateway, eng *stubEngine, models ...string) (Env, *syncBuf, chan time.Time) {
+	env, out := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, models...)
+	tick := make(chan time.Time, 1)
+	env.RescanEvery = 30 * time.Second
+	env.Ticker = func(time.Duration) (<-chan time.Time, func()) { return tick, func() {} }
+	env.PingEvery = time.Hour
+	env.After = func(d time.Duration) <-chan time.Time {
+		if d == time.Hour {
+			return time.After(d)
+		}
+		c := make(chan time.Time, 1)
+		c <- time.Now()
+		return c
+	}
+	return env, out, tick
+}
+
+// TestRescanReadsThinkOff: a model a rescan shares goes through the details read run makes at
+// start. Qwen4 thinks, so on Ollama its card entry turns thinking off and its chats go through the
+// native chat with thinking off: when it loads after run started, and when it returns after a
+// withdrawal.
+func TestRescanReadsThinkOff(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		startWithout bool // Qwen4 is missing when run starts; else it is withdrawn and returns
+	}{{"loads after start", true}, {"returns", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newFakeGateway(t)
+			eng.noQwen4.Store(tc.startWithout)
+			env, out, tick := ollamaRescanEnv(t, gw, eng, "qwen4:35b-a3b", "qwen2.5:0.5b")
+			startRun(t, env)
+			c := gw.next(t)
+			if !tc.startWithout {
+				eng.noQwen4.Store(true)
+				tick <- time.Now()
+				if got := nextHello(t, c); !slices.Equal(got, []string{"qwen2.5:0.5b"}) {
+					t.Fatalf("after withdraw: card %v", got)
+				}
+			}
+			eng.noQwen4.Store(false)
+			tick <- time.Now()
+			var card *proto.Card
+			for card == nil {
+				select {
+				case f := <-c.frames:
+					if f.T == "hello" {
+						card = f.Card
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("no later hello")
+				}
+			}
+			i := slices.IndexFunc(card.Models, func(m proto.Model) bool { return m.Name == "qwen4:35b-a3b" })
+			if i < 0 || string(card.Models[i].ThinkOff) != `{"think":false}` {
+				t.Fatalf("card models %+v: Qwen4 thinks, so its card turns thinking off", card.Models)
+			}
+			waitOut(t, out, "rescan: qwen4:35b-a3b: thinking off, through Ollama's native chat")
+			before := eng.count("POST /api/chat")
+			if a := c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", false)); a.head.Status != 200 {
+				t.Fatalf("chat: %+v %q", a.head, a.body())
+			}
+			if n := eng.count("POST /api/chat"); n != before+1 {
+				t.Fatalf("Qwen4's chat did not go through the native chat (%d native calls before, %d after)", before, n)
+			}
+			if got := eng.lastBody(t); got["think"] != false {
+				t.Fatalf("Ollama got %v, want think false", got)
+			}
+		})
+	}
+}
