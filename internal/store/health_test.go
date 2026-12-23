@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func TestResetBoxHealth(t *testing.T) {
 	}
 	fail := func(name, model string, at time.Time) { // one ledger row and one covered failure
 		id++
-		must(t, s.InsertUsage(t.Context(), Usage{ID: string(rune('a' + id)), KeyID: "k1", TS: at, Box: name, Model: model, Status: 500, BoxFault: &yes}))
+		must(t, s.InsertUsage(t.Context(), Usage{ID: strconv.Itoa(id), KeyID: "k1", TS: at, Box: name, Model: model, Status: 500, BoxFault: &yes}))
 		must(t, s.RecordRelayFailure(t.Context(), at, name, model))
 	}
 	check := func(when string, want ...HealthTally) {
