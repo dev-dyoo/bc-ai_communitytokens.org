@@ -672,7 +672,22 @@ func TestChatCouncilSupport(t *testing.T) {
 	js := readChat(t, "messenger.js")
 	for _, want := range []string{
 		`name: "council"`, `usage: "/council <prompt>"`, `async function runCouncil(`,
-		`Promise.allSettled(jobs)`, `Council Consensus (via `,
+		`await askPanel(panel, ctl.signal, `, `await askPanel(reviewers, ctl.signal, `, `Council Consensus (via `,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+}
+
+// TestChatPanelDeadlines pins how long quorum, peer review and hands-free speech wait (ADR 0055).
+// The browser tests in test/browser/voice_test.go shorten these waits by their values.
+func TestChatPanelDeadlines(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for _, want := range []string{
+		`const PANEL_SIZE = 5;`, `const PANEL_ENOUGH = 2;`, `const PANEL_GRACE_MS = 8000;`,
+		`const PANEL_WAIT_MS = 45000;`, `const PANEL_LAST_WAIT_MS = 90000;`,
+		`const SYNTHESIS_WAIT_MS = 45000;`, `const SYNTHESIS_TRIES = 3;`, `const VOICE_SPEECH_WAIT_MS = 60000;`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %q", want)

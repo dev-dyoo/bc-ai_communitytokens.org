@@ -123,6 +123,18 @@
   const VAD_SILENCE_MS = 1400;
   const VAD_MAX_UTTERANCE_MS = 45000;
   const VOICE_RESUME_DELAY_MS = 350;
+  const VOICE_SPEECH_WAIT_MS = 60000; // hands-free: how long the page waits for a clip to play
+  // Quorum and peer review (ADR 0055). Once PANEL_ENOUGH replies are in, the rest get PANEL_GRACE_MS
+  // more; PANEL_WAIT_MS after the calls went out the page goes on with any reply in hand; with
+  // none, it takes the first to come until PANEL_LAST_WAIT_MS.
+  const PANEL_SIZE = 5;
+  const PANEL_ENOUGH = 2;
+  const PANEL_GRACE_MS = 8000;
+  const PANEL_WAIT_MS = 45000;
+  const PANEL_LAST_WAIT_MS = 90000;
+  // The consensus: how long one box gets, and how many boxes are tried.
+  const SYNTHESIS_WAIT_MS = 45000;
+  const SYNTHESIS_TRIES = 3;
 
   document.addEventListener("DOMContentLoaded", start);
 
@@ -261,7 +273,7 @@
       interactionMode: "text", // "text" | "voice"
       ttsVoice: DEFAULT_TTS_VOICE,
       identity: { assistantName: "", userName: "", anchor: "", usePrompt: true, remembered: false },
-      voiceLoop: { active: false, phase: "idle", audio: null, resumeTimer: 0 },
+      voiceLoop: { active: false, phase: "idle", status: "", audio: null, resumeTimer: 0, interrupted: false },
       lastVoiceBox: "",
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
@@ -723,6 +735,20 @@
       images: /flux|sdxl|sd3|stable[-_ ]?diffusion|z[-_]?image|kolors|imagen|dall|pixart|hidream|qwen[-_]?image/i,
       videos: /\bwan\b|wan2|ltx|mochi|hunyuan[-_]?video|cogvideo|veo|sora|video|t2v|i2v/i,
     };
+
+    // Embedding and reranking models answer no chat: the gateway's embedModelRE.
+    const EMBED_MODEL_RE = /embed|minilm|\bbge\b|rerank/i;
+
+    // chatModelOf is the model on a box's card to ask for a chat, or null: the gateway's rule for
+    // "auto" (pickAutoModel), so an image model listed first is passed over. When every name looks like
+    // another kind of model, a box that declares chat gives its first, and a box that declares no
+    // capabilities gives none.
+    function chatModelOf(card) {
+      const models = (Array.isArray(card.models) ? card.models : []).filter((m) => m && typeof m.name === "string" && m.name);
+      const other = Object.values(CAP_MODEL_RE).concat(EMBED_MODEL_RE);
+      const chat = models.find((m) => !other.some((re) => re.test(m.name)));
+      return chat || (capsOf(card).length > 0 && models[0]) || null;
+    }
 
     // pickModelForCap selects the matching model on a multi-model box for cap so boxes advertising
     // multiple modalities (for example kokoro for speech and whisper for transcriptions) route each
@@ -2457,14 +2483,16 @@
     }
 
     // runImage calls POST /v1/images/generations and displays returned images from blob: URLs.
+    // It resolves to true when an image was made.
     async function runImage(p, prompt, opts) {
       if (!prompt) {
         render(cmdLine(p), "Usage: /image <prompt>", true);
-        return;
+        return false;
       }
       const target = checkReady(p, "images");
       if (!target) {
-        return;
+        endVoiceTurn(p, "failed", "The image could not be made.");
+        return false;
       }
       const box = target.box;
       const model = target.model;
@@ -2476,6 +2504,7 @@
         line(p, "You", "you").textContent = "/image " + prompt;
       }
       scrollDown(true);
+      voiceWorking(p, "Making your image...");
       const waiting = startWaiting(p, "Generating image on " + boxLabelName(box), box, true);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
@@ -2573,6 +2602,7 @@
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
+      const made = !stopped && !failure;
       if (stopped) {
         note(p, "meta", "Stopped.");
       } else if (failure) {
@@ -2604,8 +2634,15 @@
         note(p, "meta", "Generated " + count + " in " + elapsed);
         scrollDown(true);
       }
+      let mountEl = null;
+      if (made && voiceTurnOn(p)) {
+        mountEl = el("div", "answer-actions"); // the clip's player goes here, under the image
+        convo.el.append(mountEl);
+      }
+      endVoiceTurn(p, stopped ? "stopped" : (made ? "done" : "failed"), made ? "Your image is ready." : "The image could not be made.", mountEl);
       scrollDown(false);
       statusPoller.now();
+      return made;
     }
 
     function videoExt(ct) {
@@ -2633,15 +2670,17 @@
     }
 
     // runVideo calls POST /v1/videos and handles both synchronous video/* responses and
-    // OpenAI/ComfyUI async job polling (GET /v1/videos/{id} -> GET /v1/videos/{id}/content).
+    // OpenAI/ComfyUI async job polling (GET /v1/videos/{id} -> GET /v1/videos/{id}/content). It resolves to
+    // true when a clip was made.
     async function runVideo(p, prompt, opts) {
       if (!prompt) {
         render(cmdLine(p), "Usage: /video <prompt>", true);
-        return;
+        return false;
       }
       const target = checkReady(p, "videos");
       if (!target) {
-        return;
+        endVoiceTurn(p, "failed", "The video could not be made.");
+        return false;
       }
       const box = target.box;
       const model = target.model;
@@ -2653,6 +2692,7 @@
         line(p, "You", "you").textContent = "/video " + prompt;
       }
       scrollDown(true);
+      voiceWorking(p, "Making your video...");
       const waiting = startWaiting(p, "Generating video on " + boxLabelName(box), box, true, 120);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
@@ -2750,6 +2790,7 @@
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
+      const made = !stopped && !failure && clip !== null;
       if (stopped) {
         note(p, "meta", "Stopped.");
       } else if (failure) {
@@ -2777,26 +2818,31 @@
         note(p, "meta", "Generated video in " + elapsed);
         scrollDown(true);
       }
+      let mountEl = null;
+      if (made && voiceTurnOn(p)) {
+        mountEl = el("div", "answer-actions"); // the clip's player goes here, under the video
+        convo.el.append(mountEl);
+      }
+      endVoiceTurn(p, stopped ? "stopped" : (made ? "done" : "failed"), made ? "Your video is ready." : "The video could not be made.", mountEl);
       scrollDown(false);
       statusPoller.now();
+      return made;
     }
 
     function onlineChatCandidates() {
       const candidates = [];
       for (const c of state.boxes) {
-        if (!c || c.status !== "online" || !boxSupports(c, "chat") || !Array.isArray(c.models) || !c.models.length || !c.api_base) {
+        if (!c || c.status !== "online" || !boxSupports(c, "chat") || !c.api_base) {
           continue;
         }
-        const m0 = c.models[0];
-        const mName = typeof m0 === "string" ? m0 : (m0 && m0.name ? m0.name : "");
-        const ctxLen = m0 && typeof m0.context_length === "number" ? m0.context_length : 0;
-        if (mName) {
+        const model = chatModelOf(c);
+        if (model) {
           candidates.push({
             name: c.name,
             display: isolated(c.display_name) || c.name,
             api: String(c.api_base),
-            model: mName,
-            ctx: ctxLen,
+            model: model.name,
+            ctx: typeof model.context_length === "number" ? model.context_length : 0,
             busy: Boolean(c.slots > 0 && c.in_flight >= c.slots),
           });
         }
@@ -2812,6 +2858,82 @@
         });
       }
       return candidates;
+    }
+
+    // freeFirst puts the boxes with a free slot first, and leaves the full ones out when at least
+    // 3 are free.
+    function freeFirst(candidates) {
+      const free = candidates.filter((b) => !b.busy);
+      return free.length >= 3 ? free : free.concat(candidates.filter((b) => b.busy));
+    }
+
+    // askPanel runs ask(box, signal) on every box at once and resolves to the replies, quickest
+    // first, and the boxes left behind, whose calls it ends. ask resolves to a reply, or to null
+    // when the box gave none. The constants PANEL_* set how long it waits; stop ends it at once.
+    function askPanel(boxes, stop, ask) {
+      return new Promise((resolve) => {
+        const replies = [];
+        const open = new Map(); // box: the AbortController of its call
+        const timers = [];
+        let ended = false;
+        let late = false; // PANEL_WAIT_MS has passed
+        let grace = false;
+        const end = () => {
+          if (ended) {
+            return;
+          }
+          ended = true;
+          timers.forEach(clearTimeout);
+          stop.removeEventListener("abort", end);
+          const left = Array.from(open.keys());
+          for (const ctl of open.values()) {
+            ctl.abort();
+          }
+          resolve({ replies: replies, late: left });
+        };
+        const check = () => {
+          if (open.size === 0 || (late && replies.length > 0)) {
+            end();
+          } else if (!grace && replies.length >= Math.min(PANEL_ENOUGH, boxes.length)) {
+            grace = true;
+            timers.push(setTimeout(end, PANEL_GRACE_MS));
+          }
+        };
+        stop.addEventListener("abort", end);
+        timers.push(setTimeout(() => {
+          late = true;
+          check();
+        }, PANEL_WAIT_MS), setTimeout(end, PANEL_LAST_WAIT_MS));
+        for (const b of boxes) {
+          open.set(b, new AbortController());
+        }
+        for (const [b, ctl] of Array.from(open)) {
+          ask(b, ctl.signal).catch(() => null).then((reply) => {
+            if (ended) {
+              return;
+            }
+            open.delete(b);
+            if (reply) {
+              replies.push(reply);
+            }
+            check();
+          });
+        }
+      });
+    }
+
+    function lateNote(late) {
+      return "Too slow, left out: " + late.map((b) => b.name).join(", ") + ".";
+    }
+
+    // consensusBoxes lists the boxes to ask for the consensus, quickest reply first, with those
+    // whose context is too small for the replies left out. A box whose card gives no context
+    // stays in. When every context is too small, the largest is the one to try.
+    function consensusBoxes(replies, promptLength) {
+      const need = Math.ceil(promptLength / 3) + workflowMaxTokens(2048); // about 3 characters a token, on the safe side
+      const boxes = replies.map((r) => r.box);
+      const fit = boxes.filter((b) => !b.ctx || b.ctx >= need);
+      return (fit.length ? fit : boxes.sort((a, b) => b.ctx - a.ctx).slice(0, 1)).slice(0, SYNTHESIS_TRIES);
     }
 
     // workflowMaxTokens picks a generous token cap for quorum and peer-review calls so
@@ -2882,7 +3004,8 @@
 
     // runCouncil fans out a prompt (text or attached photos) concurrently across online chat boxes
     // (Mixture-of-Agents / Multimodal Quorum), synthesizes a consensus answer, and places each
-    // peer box's perspective in a collapsible drawer.
+    // peer box's perspective in a collapsible drawer. askPanel sets how long it waits for them. The
+    // consensus goes to the box that replied first, then to the next when that one gives nothing.
     async function runCouncil(p, arg, rawLine, images, opts) {
       const prompt = (arg || "").trim();
       const attached = Array.isArray(images) ? images : [];
@@ -2894,6 +3017,7 @@
       if (!key) {
         ui.keyNote.textContent = "Paste an API key first.";
         ui.key.focus();
+        endVoiceTurn(p, "failed", "An API key is needed first.");
         return;
       }
       if (state.busy || state.recorder) {
@@ -2902,9 +3026,10 @@
       const candidates = onlineChatCandidates();
       if (!candidates.length) {
         note(p, "system", "Online chat boxes are required for /council.");
+        endVoiceTurn(p, "failed", "The chat boxes are all offline.");
         return;
       }
-      const panel = candidates.slice(0, 5);
+      const panel = freeFirst(candidates).slice(0, PANEL_SIZE);
       const convo = convos[p.id];
       clearRetries(convo);
       if (!(opts && opts.skipUserLine)) {
@@ -2912,6 +3037,7 @@
         line(p, "You", "you").textContent = label;
       }
       note(p, "meta", "Quorum: asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " in parallel (" + panel.map((b) => b.name).join(", ") + ")...");
+      voiceWorking(p, "Asking " + panel.length + (panel.length === 1 ? " box..." : " boxes..."));
       const waiting = startWaiting(p, "Running quorum across " + panel.map((b) => b.name).join(", "), state.box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
@@ -2919,10 +3045,12 @@
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
+      let ending = "done"; // how the turn ends in hands-free voice, and what the page says
+      let words = "";
+      let actionsEl = null;
 
       const userContent = makeUserContent(effectivePrompt, attached);
-      const replies = [];
-      const jobs = panel.map(async (b) => {
+      const asked = await askPanel(panel, ctl.signal, async (b, signal) => {
         const bt0 = performance.now();
         try {
           const res = await callBox(b.api, "/chat/completions", {
@@ -2937,11 +3065,11 @@
               max_tokens: workflowMaxTokens(1536),
               stream: false,
             }),
-          }, ctl.signal);
+          }, signal);
           if (!res.ok) {
             const msg = await readError(res, b);
             note(p, "meta", b.name + " skipped: " + msg);
-            return;
+            return null;
           }
           const data = await res.json();
           const text = data && Array.isArray(data.choices) && data.choices[0]
@@ -2949,55 +3077,71 @@
             : "";
           if (!text) {
             note(p, "meta", b.name + " returned an empty answer.");
-            return;
+            return null;
           }
-          const dt = secs(performance.now() - bt0);
-          replies.push({ box: b, text: text, elapsed: dt });
+          return { box: b, text: text, elapsed: secs(performance.now() - bt0) };
         } catch (e) {
-          if (!ctl.signal.aborted) {
+          if (!signal.aborted) {
             note(p, "meta", b.name + " did not reply.");
           }
+          return null;
         }
       });
-
-      await Promise.allSettled(jobs);
+      const replies = asked.replies;
+      if (asked.late.length && !ctl.signal.aborted) {
+        note(p, "meta", lateNote(asked.late));
+      }
 
       let consensusText = "";
       let judgeName = "";
       let judgeModel = "";
       if (!ctl.signal.aborted && replies.length >= 2) {
-        replies.sort((a, b) => b.box.ctx - a.box.ctx);
-        const judge = replies[0].box;
-        judgeName = judge.name;
-        judgeModel = judge.model;
-        note(p, "meta", "Quorum: synthesizing consensus on " + judge.name + " (" + judge.model + ")...");
         const dossier = replies.map((r, i) =>
           "Node " + (i + 1) + " (" + r.box.name + ", " + r.box.model + "):\n" + r.text
         ).join("\n\n");
-        try {
-          const synRes = await callBox(judge.api, "/chat/completions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              model: judge.model,
-              messages: [
-                { role: "system", content: "You are the consensus synthesizer for a distributed community AI quorum. Combine the strongest points from the node answers below, clearly note where nodes agreed or disagreed, and credit which box names contributed key insights." },
-                { role: "user", content: "Original question:\n" + effectivePrompt + "\n\nIndependent node answers:\n" + dossier },
-              ],
-              max_tokens: workflowMaxTokens(2048),
-              stream: false,
-            }),
-          }, ctl.signal);
-          if (synRes.ok) {
-            const synData = await synRes.json();
-            consensusText = synData && Array.isArray(synData.choices) && synData.choices[0]
-              ? extractMessageText(synData.choices[0].message)
-              : "";
+        const synthesisPrompt = "Original question:\n" + effectivePrompt + "\n\nIndependent node answers:\n" + dossier;
+        voiceWorking(p, "Putting the answers together...");
+        for (const judge of consensusBoxes(replies, synthesisPrompt.length)) {
+          note(p, "meta", "Quorum: synthesizing consensus on " + judge.name + " (" + judge.model + ")...");
+          const turn = new AbortController();
+          const stop = () => turn.abort();
+          ctl.signal.addEventListener("abort", stop);
+          const timer = setTimeout(stop, SYNTHESIS_WAIT_MS);
+          let problem = "gave no consensus";
+          try {
+            const synRes = await callBox(judge.api, "/chat/completions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                model: judge.model,
+                messages: [
+                  { role: "system", content: "You are the consensus synthesizer for a distributed community AI quorum. Combine the strongest points from the node answers below, clearly note where nodes agreed or disagreed, and credit which box names contributed key insights." },
+                  { role: "user", content: synthesisPrompt },
+                ],
+                max_tokens: workflowMaxTokens(2048),
+                stream: false,
+              }),
+            }, turn.signal);
+            if (synRes.ok) {
+              const synData = await synRes.json();
+              consensusText = synData && Array.isArray(synData.choices) && synData.choices[0]
+                ? extractMessageText(synData.choices[0].message)
+                : "";
+            }
+          } catch (e) {
+            problem = turn.signal.aborted ? "was too slow with the consensus" : "could not be reached for the consensus";
           }
-        } catch (e) {
-          if (!ctl.signal.aborted) {
-            note(p, "meta", "Consensus synthesis step could not reach " + judge.name + ".");
+          clearTimeout(timer);
+          ctl.signal.removeEventListener("abort", stop);
+          if (ctl.signal.aborted) {
+            break;
           }
+          if (consensusText) {
+            judgeName = judge.name;
+            judgeModel = judge.model;
+            break;
+          }
+          note(p, "meta", judge.name + " " + problem + ".");
         }
       } else if (!ctl.signal.aborted && replies.length === 1) {
         consensusText = replies[0].text;
@@ -3014,21 +3158,33 @@
 
       if (stopped) {
         note(p, "meta", "Stopped.");
+        ending = "stopped";
       } else if (replies.length === 0) {
-        note(p, "system", "Council could not get a reply from the online boxes.");
+        words = asked.late.length ? "The boxes took too long, and none answered." : "The boxes could not answer.";
+        note(p, "system", asked.late.length ? words : "Council could not get a reply from the online boxes.");
+        ending = "failed";
       } else {
+        const alone = replies.length === 1;
+        words = consensusText || "The boxes answered, and none could put the answers together. Their answers are on the page.";
         if (consensusText) {
-          const out = line(p, "Council Consensus (via " + judgeName + ")", "them");
+          if (alone && panel.length > 1) {
+            note(p, "meta", "Only " + judgeName + " answered, so this is its own answer.");
+          }
+          const out = line(p, alone ? judgeName : "Council Consensus (via " + judgeName + ")", "them");
           render(out, consensusText, true);
           convo.turns.push(
             { role: "user", content: effectivePrompt, imageCount: attached.length },
             { role: "assistant", content: consensusText, box: judgeName, model: judgeModel, images: attached }
           );
           convo.lastServed = { box: judgeName, model: judgeModel };
-          addAnswerActions(p, consensusText, effectivePrompt, attached, judgeName, judgeModel);
+          actionsEl = addAnswerActions(p, consensusText, effectivePrompt, attached, judgeName, judgeModel);
+        }
+        if (!consensusText) {
+          note(p, "system", "The boxes could not put the answers together. Here is what each one said.");
         }
         const drawer = el("details", "quorum-drawer");
-        const sum = el("summary", "", "Peer perspectives (" + replies.length + " Hero Boxes: " + replies.map((r) => r.box.name).join(", ") + ")");
+        drawer.open = !consensusText;
+        const sum = el("summary", "", "Peer perspectives (" + replies.length + (alone ? " Hero Box: " : " Hero Boxes: ") + replies.map((r) => r.box.name).join(", ") + ")");
         const list = el("div", "quorum-peers");
         for (const r of replies) {
           const item = el("div", "quorum-peer");
@@ -3040,24 +3196,28 @@
         }
         drawer.append(sum, list);
         convo.el.append(drawer);
-        showChainPill(p, ["quorum (" + replies.map((r) => r.box.name).join(", ") + ")", judgeName ? (judgeName + " (consensus)") : "consensus"]);
-        note(p, "meta", "Council finished across " + replies.length + " nodes in " + secs(performance.now() - t0));
+        showChainPill(p, ["quorum (" + replies.map((r) => r.box.name).join(", ") + ")", alone ? "one answer" : (judgeName ? judgeName + " (consensus)" : "no consensus")]);
+        note(p, "meta", "Council finished across " + replies.length + (alone ? " node in " : " nodes in ") + secs(performance.now() - t0));
         scrollDown(true);
       }
+      endVoiceTurn(p, ending, words, actionsEl);
       scrollDown(false);
       statusPoller.now();
     }
 
     // runPeerReview sends a question + answer (and optional attached photos) to up to 2 independent
     // Hero Boxes (excluding originalBox) for parallel verification and renders a Peer Review card.
+    // askPanel sets how long it waits for them.
     async function runPeerReview(p, question, answer, images, originalBox, focus, opts) {
       if (!answer) {
         note(p, "system", "There is no previous answer to peer-review yet.");
+        endVoiceTurn(p, "failed", "There is no answer to check yet.");
         return;
       }
       if (!key) {
         ui.keyNote.textContent = "Paste an API key first.";
         ui.key.focus();
+        endVoiceTurn(p, "failed", "An API key is needed first.");
         return;
       }
       if (state.busy || state.recorder) {
@@ -3074,6 +3234,7 @@
       const reviewers = pool.slice(0, 2);
       if (!reviewers.length) {
         note(p, "system", "Online peer boxes are required to verify an answer.");
+        endVoiceTurn(p, "failed", "The other boxes are offline, so the answer could not be checked.");
         return;
       }
       const convo = convos[p.id];
@@ -3081,6 +3242,7 @@
       if (opts && opts.userLine) {
         line(p, "You", "you").textContent = opts.userLine;
       }
+      voiceWorking(p, "Checking the answer with " + reviewers.length + (reviewers.length === 1 ? " box..." : " boxes..."));
       const waiting = startWaiting(p, "Peer-reviewing across " + reviewers.map((b) => b.name).join(", "), state.box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
@@ -3088,15 +3250,17 @@
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
+      let ending = "done"; // how the turn ends in hands-free voice, and what the page says
+      let words = "";
+      let mountEl = null;
 
       const reviewPrompt = "Original user prompt:\n" + (question || "(not provided)") +
         "\n\nAssistant answer to verify" + (originalBox ? " (from " + originalBox + ")" : "") + ":\n" + answer +
         (focus ? "\n\nReviewer focus: " + focus : "");
       const reviewContent = makeUserContent(reviewPrompt, images);
 
-      const reviews = [];
       const skipped = [];
-      const jobs = reviewers.map(async (b) => {
+      const asked = await askPanel(reviewers, ctl.signal, async (b, signal) => {
         const bt0 = performance.now();
         try {
           const res = await callBox(b.api, "/chat/completions", {
@@ -3111,10 +3275,10 @@
               max_tokens: workflowMaxTokens(1536),
               stream: false,
             }),
-          }, ctl.signal);
+          }, signal);
           if (!res.ok) {
             skipped.push(b.name + " (HTTP " + res.status + ")");
-            return;
+            return null;
           }
           const data = await res.json();
           const text = data && Array.isArray(data.choices) && data.choices[0]
@@ -3122,19 +3286,19 @@
             : "";
           if (!text) {
             skipped.push(b.name + " (empty reply)");
-            return;
+            return null;
           }
           const lead = text.replace(/^[*_#>\s]+/, "").toUpperCase();
           const verdict = lead.startsWith("FLAGGED") ? "flagged" : (lead.startsWith("PARTIAL") ? "partial" : "confirmed");
-          reviews.push({ box: b, verdict: verdict, text: text, elapsed: secs(performance.now() - bt0) });
+          return { box: b, verdict: verdict, text: text, elapsed: secs(performance.now() - bt0) };
         } catch (e) {
-          if (!ctl.signal.aborted) {
+          if (!signal.aborted) {
             skipped.push(b.name + " (unreachable)");
           }
+          return null;
         }
       });
-
-      await Promise.allSettled(jobs);
+      const reviews = asked.replies;
 
       const stopped = ctl.signal.aborted;
       waiting.stop();
@@ -3145,10 +3309,19 @@
 
       if (stopped) {
         note(p, "meta", "Stopped.");
+        ending = "stopped";
       } else if (!reviews.length) {
+        ending = "failed";
+        words = "The other boxes could not check the answer.";
+        if (asked.late.length) {
+          skipped.push("too slow: " + asked.late.map((b) => b.name).join(", "));
+        }
         const detail = skipped.length ? " (" + skipped.join(", ") + ")" : "";
         note(p, "system", "Peer boxes could not complete verification right now" + detail + ".");
       } else {
+        if (asked.late.length) {
+          note(p, "meta", lateNote(asked.late));
+        }
         const confirmed = reviews.filter((r) => r.verdict === "confirmed").length;
         const flagged = reviews.filter((r) => r.verdict === "flagged").length;
         const card = el("div", "peer-review-card");
@@ -3161,6 +3334,8 @@
         } else {
           verdictEl.textContent = "Partially confirmed (" + confirmed + "/" + reviews.length + " confirmed · " + peerNames + ")";
         }
+        words = (flagged > 0 ? "Flagged by " + flagged : (confirmed === reviews.length ? "Confirmed by " : "Partly confirmed, by ") + confirmed) +
+          " of " + reviews.length + ". " + reviews.map((r) => r.box.name + " says: " + r.text).join("\n\n");
         const drawer = el("details", "quorum-drawer");
         const sum = el("summary", "", "Peer review notes (" + reviews.length + " Hero " + (reviews.length === 1 ? "Box" : "Boxes") + " · " + secs(performance.now() - t0) + ")");
         const list = el("div", "quorum-peers");
@@ -3175,9 +3350,14 @@
         drawer.append(sum, list);
         card.append(verdictEl, drawer);
         convo.el.append(card);
+        if (voiceTurnOn(p)) {
+          mountEl = el("div", "answer-actions");
+          convo.el.append(mountEl);
+        }
         showChainPill(p, [originalBox ? (originalBox + " (answer)") : "answer", "peer review (" + peerNames + ")"]);
         scrollDown(true);
       }
+      endVoiceTurn(p, ending, words, mountEl);
       scrollDown(false);
       statusPoller.now();
     }
@@ -3401,12 +3581,67 @@
       }
     }
 
+    // setVoicePhase sets the stage's phase and, when given, the words that stand in for the
+    // phase's own until the next phase.
     function setVoicePhase(phase, customStatus) {
       state.voiceLoop.phase = phase;
-      updateVoiceStage(customStatus);
+      state.voiceLoop.status = customStatus || "";
+      updateVoiceStage();
     }
 
-    function updateVoiceStage(customStatus) {
+    // voiceTurnOn reports whether hands-free voice runs in p's conversation, the one on screen.
+    function voiceTurnOn(p) {
+      return state.interactionMode === "voice" && state.voiceLoop.active && p === state.preset && !p.isGroup;
+    }
+
+    // voiceWorking says on the stage what the page is doing for a hands-free turn.
+    function voiceWorking(p, words) {
+      if (voiceTurnOn(p) && !state.recorder) {
+        setVoicePhase("thinking", words);
+      }
+    }
+
+    // endVoiceTurn ends a hands-free turn, whatever mode answered it. "done" says words aloud and
+    // listens again. "failed" says them, then pauses with them on the stage. "stopped" pauses.
+    // When speech is missing, fails or takes too long, the page pauses and says where the answer is.
+    // Outside hands-free voice it does nothing.
+    function endVoiceTurn(p, ending, words, mountEl) {
+      if (state.interactionMode !== "voice" || !state.voiceLoop.active || state.busy || state.recorder) {
+        return;
+      }
+      if (ending === "stopped") {
+        stopHandsFree("paused");
+        return;
+      }
+      if (p !== state.preset) { // the person moved on: speak nothing over the conversation on screen
+        stopHandsFree("paused", "Voice paused. The answer is in " + p.name + ".");
+        return;
+      }
+      const failed = ending === "failed";
+      speakText(p, words, mountEl || null, {
+        cleanForSpeech: true,
+        keepRetries: failed,
+        limit: VOICE_SPEECH_WAIT_MS,
+        onEnded: (errored) => {
+          if (state.interactionMode !== "voice" || !state.voiceLoop.active) {
+            return;
+          }
+          if (state.voiceLoop.interrupted) {
+            state.voiceLoop.interrupted = false;
+            scheduleHandsFreeResume();
+          } else if (failed) {
+            stopHandsFree("paused", "Voice paused. " + words);
+          } else if (errored) {
+            stopHandsFree("paused", "Voice paused. The answer is on the page.");
+          } else {
+            scheduleHandsFreeResume();
+          }
+        },
+      });
+    }
+
+    function updateVoiceStage() {
+      const customStatus = state.voiceLoop.status;
       if (!ui.voiceStage) {
         return;
       }
@@ -3496,18 +3731,19 @@
       }
     }
 
-    function stopHandsFree(nextPhase) {
+    function stopHandsFree(nextPhase, customStatus) {
       clearTimeout(state.voiceLoop.resumeTimer);
       state.voiceLoop.resumeTimer = 0;
       state.voiceLoop.active = false;
+      state.voiceLoop.interrupted = false;
       stopActiveAudio();
       if (state.recorder) {
         cancelRecording();
       }
-      if (state.busy && nextPhase === "idle") {
-        state.busy.ctl.abort();
+      if (state.busy && (nextPhase === "idle" || state.voiceLoop.phase === "speaking")) {
+        state.busy.ctl.abort(); // in the speaking phase it is the clip still being made
       }
-      setVoicePhase(nextPhase || "idle");
+      setVoicePhase(nextPhase || "idle", customStatus);
     }
 
     function scheduleHandsFreeResume() {
@@ -3577,7 +3813,9 @@
       let creditBox = box;
       let creditModel = model;
       const convo = convos[p.id];
-      clearRetries(convo);
+      if (!(opts && opts.keepRetries)) {
+        clearRetries(convo);
+      }
       const waiting = startWaiting(p, "Generating speech on " + boxLabelName(box), box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
@@ -3589,6 +3827,11 @@
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
       let failure = "";
+      let timedOut = false;
+      const timer = opts && opts.limit ? setTimeout(() => {
+        timedOut = true;
+        ctl.abort();
+      }, opts.limit) : 0;
       let failStatus = 0;
       let audioBlob = null;
       let ext = "mp3";
@@ -3623,7 +3866,11 @@
           failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
-      const stopped = ctl.signal.aborted;
+      clearTimeout(timer);
+      if (timedOut) {
+        failure = boxLabelName(creditBox) + ": the speech took too long.";
+      }
+      const stopped = ctl.signal.aborted && !timedOut;
       waiting.stop();
       state.busy = null;
       clearStopGuard();
@@ -3637,7 +3884,7 @@
         }
       } else if (failure) {
         note(p, "system", failure);
-        if (failStatus === 429 || failStatus === 503) {
+        if ((failStatus === 429 || failStatus === 503) && !(opts && opts.keepRetries)) {
           addRetry(p, () => speakText(p, text, mountEl));
         }
         if (opts && typeof opts.onEnded === "function") {
@@ -3939,10 +4186,13 @@
         state.lastVoiceBox = creditBox.name || "";
         if (handsFree && p === state.preset && state.interactionMode === "voice" && state.voiceLoop.active) {
           setVoicePhase("thinking");
-          send(transcript, [], { speakReply: true });
+          send(transcript, [], { spoken: true });
         } else {
           ui.message.value = ui.message.value ? ui.message.value.trimEnd() + " " + transcript : transcript;
           ui.message.focus();
+          if (handsFree && state.interactionMode === "voice" && state.voiceLoop.active) { // the person moved to another conversation
+            stopHandsFree("paused");
+          }
           if (fromMic && ui.voiceAutoSend && ui.voiceAutoSend.checked && p === state.preset) {
             send();
           }
@@ -4596,39 +4846,107 @@
       return null;
     }
 
-    // detectDirectMediaIntent recognizes plain-English and casual voice-transcribed image/video
-    // creation requests anywhere in a sentence so small text models can be rescued automatically.
+    // detectDirectMediaIntent finds a request to make an image or a video in a typed or transcribed
+    // message: { kind, prompt, sure }, or null when the message is for the chat model. sure means
+    // the message is a plain request and nothing else, so the page makes the image with no chat
+    // call first. Otherwise the chat model answers first, and the request counts only when it gives
+    // no better one. Questions, refusals ("don't draw") and figures of speech ("draw a conclusion",
+    // "a picture frame store") give null.
     function detectDirectMediaIntent(text) {
-      const raw = String(text || "").trim();
+      const raw = String(text || "").trim().replace(/[\u2018\u2019]/g, "'");
       if (!raw || raw.startsWith("/")) {
         return null;
       }
-      if (/\b(?:how (?:do|to|does)|explain|why|what is)\b/i.test(raw)) {
+      const VERBS = "create|generate|make|draw|paint|sketch|render|illustrate|design|animate|produce";
+      if (/\b(?:how (?:do|to|does)|explain|why|what is)\b/i.test(raw) ||
+        new RegExp("\\b(?:don't|do not|dont|you not|never|stop|without|not to|rather than|instead of)\\s+(?:\\w+\\s+){0,2}(?:" + VERBS + "|making|drawing|creating|generating|painting)\\b", "i").test(raw) ||
+        /\b(?:in|as|using|with)\s+(?:(?:an?|plain|pure|some)\s+)?(?:svg|ascii|html|css|code|python|javascript|canvas|mermaid|latex|markdown|emoji)\b/i.test(raw)) {
         return null;
       }
-      const cleanPrompt = (s) => String(s || "").trim().replace(/[\s,.;:!?]+$/, "").replace(/\s+(?:please|thanks|thank you)$/i, "").trim();
-      const vid = /\b(?:create|generate|make|render|animate|produce|give me|show me|i(?:'d| would)?\s+(?:like|want))\s+(?:me\s+|us\s+)?(?:a\s+|an\s+|some\s+|short\s+|quick\s+)?(?:video(?:\s+clip)?|animation|clip)(?:\s+(?:of|about|showing|depicting|with|featuring))?\s*[:,-]?\s*(.+)$/i.exec(raw);
-      if (vid) {
-        const p = cleanPrompt(vid[1]);
-        if (p.length >= 3) {
-          return { kind: "video", prompt: p };
+      const clean = (s) => String(s || "").trim().replace(/[\s,.;:!?]+$/, "").replace(/[\s,.;:!?]+(?:please|thanks|thank you)$/i, "").trim();
+      const PLAIN = "new|nice|cool|quick|short|good|great|small|little|simple";
+      const STYLE = "large|big|cute|funny|beautiful|pretty|realistic|photorealistic|detailed|colou?rful|dark|bright|black and white|watercolou?r|oil|pencil|charcoal|cartoon|anime|digital|abstract|minimalist|modern|vintage|retro|pixel|3d";
+      const ASK = "(" + VERBS + "|show me|give me|get me|i(?:'d| would) (?:like|love)|i (?:like|want|need))\\s+(?:me\\s+|us\\s+)?(a\\s+|an\\s+|some\\s+|another\\s+)?((?:(?:" + PLAIN + "|" + STYLE + ")\\s+){0,3})";
+      const LINK = "(\\s*[:,-]\\s*|\\s+)(.+)$";
+      let kind = "video";
+      let m = new RegExp("\\b" + ASK + "(video(?:\\s+clip)?|animation|clip)" + LINK, "i").exec(raw);
+      if (!m) {
+        kind = "image";
+        m = new RegExp("\\b" + ASK + "(image|picture|photo|artwork|illustration|drawing|painting|icon|logo|poster|graphic)" + LINK, "i").exec(raw);
+      }
+      let sure = true;
+      let prompt = "";
+      let verb = "";
+      if (m) {
+        verb = m[1].toLowerCase();
+        const noun = m[4].toLowerCase();
+        const colon = /[:,-]/.test(m[5]);
+        const link = /^(of|about|showing|depicting|with|featuring)\s+(.+)$/i.exec(m[6]);
+        const loose = /^(for|in|that|where|from|on|at|to|like|inspired|based|called|saying|and)\b/i.test(m[6]);
+        const plainNoun = /^(?:image|picture|photo|artwork|graphic|video(?:\s+clip)?|animation|clip)$/.test(noun);
+        const style = m[3].replace(new RegExp("\\b(?:" + PLAIN + ")\\s+", "gi"), "").trim();
+        const rest = link ? link[2] : m[6];
+        if (!link && !loose && !colon) {
+          if (m[2] || !/^(?:create|generate|make|draw)$/.test(verb)) {
+            return null; // "a logo recommendation", "a picture frame store"
+          }
+          sure = false; // "create image sunset over the bay"
+        }
+        if (/^(?:paint|give me|get me)$/.test(verb) && noun === "picture") {
+          if (!/^(?:an?|two|three|four|five|my)\s/i.test(rest)) {
+            return null; // "paint a picture of the economy"
+          }
+          sure = false;
+        }
+        if (/^(?:paint|sketch|illustrate|show me|give me|get me)$/.test(verb) && kind === "video") {
+          sure = false; // "show me a video" can ask for one that exists
+        }
+        if (/^i (?:like|want|need)$/.test(verb) || (loose && plainNoun)) {
+          sure = false;
+        }
+        prompt = clean(rest);
+        if (style || !plainNoun) {
+          prompt = clean((style ? style + " " : "") + noun + " " + (link ? link[1] + " " : "") + rest);
+        }
+      } else {
+        m = /\b(draw|paint|sketch|illustrate)\s+(me\s+|us\s+)?(an?\s+)?(.+)$/i.exec(raw);
+        if (!m) {
+          return null;
+        }
+        verb = m[1].toLowerCase();
+        prompt = clean(m[4]);
+        // Words that follow "draw" or "sketch" when it means something else.
+        if (/^(?:on|upon|from|up|out|down|back|near|in|into|away|off|closer|attention|breath|blood|lots|straws)\b/i.test(prompt) ||
+          /^(?:(?:the|my|your|our|some|any|\w+)\s+){0,3}(?:conclusions?|comparisons?|parallels?|distinctions?|contrasts?|inferences?|lessons?|insights?|attention|analog(?:y|ies)|lines? (?:between|under|in the sand)|blank|crowd|bath|breath|salary|plans?|outlines?|strategy|roadmap|timeline|proposal|ideas?|arguments?|difference|differences|points?|concepts?|benefits?|importance)\b/i.test(prompt)) {
+          return null;
+        }
+        const named = m[2] || m[3] || /^(?:the|my|our|some|two|three|four|five)\s/i.test(prompt);
+        sure = Boolean(named) && (verb === "draw" || verb === "sketch" || (verb === "paint" && Boolean(m[2])));
+        if (verb === "illustrate" && !m[2] && !m[3]) {
+          return null;
         }
       }
-      const img = /\b(?:create|generate|make|draw|paint|sketch|render|illustrate|design|give me|show me|i(?:'d| would)?\s+(?:like|want))\s+(?:me\s+|us\s+)?(?:a\s+|an\s+|some\s+|new\s+)?(?:image|picture|photo|artwork|illustration|drawing|painting|icon|logo|poster|graphic)(?:\s+(?:of|about|showing|depicting|with|featuring))?\s*[:,-]?\s*(.+)$/i.exec(raw);
-      if (img) {
-        const p = cleanPrompt(img[1]);
-        if (p.length >= 3) {
-          return { kind: "image", prompt: p };
-        }
+      if (prompt.length < 3 || /^(?:please|thanks|thank you)$/i.test(prompt)) {
+        return null;
       }
-      const draw = /\b(?:draw|paint|sketch|illustrate)\s+(?:me\s+|us\s+)?(?:a\s+|an\s+)?(.+)$/i.exec(raw);
-      if (draw) {
-        const p = cleanPrompt(draw[1]);
-        if (p.length >= 3) {
-          return { kind: "image", prompt: p };
-        }
+      // The words of the same sentence before the request: a polite opening keeps it sure, a
+      // question about a picture makes it none.
+      const lead = raw.slice(0, m.index).replace(/^[\s\S]*[.!?]\s+/, "");
+      if (/^(?:\W*(?:hey|hi|hello|ok|okay|so|and|well|um|uh)\b)*\W*(?:what|which|who|whose|when|where|is|are|was|were|did|do|does|have|has|should)\b/i.test(lead)) {
+        return null;
       }
-      return null;
+      if (!/^(?:\w+,\s*)?(?:(?:hey|hi|hello|ok|okay|so|um|uh|well|yes|yeah|yep|sure|great|cool|thanks|thank you|now|and|then|please|alright|right)\b[\s,.!-]*)*(?:\w+,\s*)?(?:(?:can|could|will|would) you (?:(?!not )\w+ ){0,2}|i(?:'d| would) like you to |i (?:want|need) you to |let's |go ahead and |please )*$/i.test(lead)) {
+        sure = false;
+      }
+      // Words that lean on the conversation need the model, which has read it, and so does a second
+      // request in the same message.
+      if (/^(?:that|this|it|them|those|these|him|her|one|something|anything|the same|another)\b/i.test(prompt) ||
+        /\b(?:you (?:\w+ )?(?:said|described|told|wrote|mentioned)|the above|(?:last|previous|earlier) (?:one|image|picture|photo|video|answer|message|story))\b/i.test(prompt) ||
+        /(?:\band (?:then )?|[.!?]\s+)(?:write|tell|give|describe|list|say|read|compare|translate|summari[sz]e|what|who|when|where|do|does|can|could|is|are)\b/i.test(prompt) ||
+        /\b(?:chart|graph|diagram|flowchart|table)\b/i.test(prompt)) {
+        sure = false;
+      }
+      return { kind: kind, prompt: prompt, sure: sure };
     }
 
     function looksLikeMediaRefusal(answer) {
@@ -5350,6 +5668,27 @@
       scrollDown(false);
     }
 
+    // dropContinue removes the last answer's Continue button: a new turn, Continue's own included,
+    // ends what it offered.
+    function dropContinue(convo) {
+      for (const b of convo.el.querySelectorAll(".cutoff button")) {
+        b.remove();
+      }
+    }
+
+    // runMediaTurn makes the image or video that text asked for, then puts the turn in the history.
+    // box and model are those of the chat that led here, "" when none did. A request that failed or
+    // was stopped stays out of the history, as a failed chat does.
+    async function runMediaTurn(p, req, text, imageCount, box, model) {
+      const run = req.kind === "video" ? runVideo : runImage;
+      if (await run(p, req.prompt, { skipUserLine: true })) {
+        convos[p.id].turns.push(
+          { role: "user", content: text, imageCount: imageCount },
+          { role: "assistant", content: "[Generated " + req.kind + ": " + req.prompt + "]", box: box, model: model }
+        );
+      }
+    }
+
     // send sends the message typed in the box (plus any attached photos), or asked when it is
     // given (Continue or Regenerate), which leaves what is typed in the box as it is.
     async function send(asked, extraImages, opts) {
@@ -5357,12 +5696,12 @@
         return;
       }
       const p = state.preset;
-      const wantSpeak = Boolean((opts && opts.speakReply) || (state.interactionMode === "voice" && state.voiceLoop.active));
       if (p.isGroup && asked === undefined) {
         sendRoomInput();
         return;
       }
       const typed = asked === undefined;
+      const fresh = typed || Boolean(opts && opts.spoken); // a new request, typed or spoken; Continue, Regenerate and a retry are not
       let text = typed ? ui.message.value.trim() : asked;
       const attached = typed ? state.pendingImages.slice() : (Array.isArray(extraImages) ? extraImages.slice() : []);
       if (!text && attached.length === 0) {
@@ -5409,36 +5748,60 @@
           return;
         }
       }
+      const convo = convos[p.id];
+      const quorumOnline = ON_SITE && onlineChatCandidates().length >= 2;
+      const directWF = fresh && quorumOnline ? detectDirectWorkflowIntent(text, convo) : null;
+      // A clear request for an image or a video goes straight to the box that makes it, typed or
+      // spoken, so a slow or silent chat box cannot hold it up (ADR 0055).
+      const directMedia = fresh && !directWF && attached.length === 0 ? detectDirectMediaIntent(text) : null;
+      if (directMedia && directMedia.sure) {
+        const mediaCap = directMedia.kind === "video" ? "videos" : "images";
+        if (poolHasCap(mediaCap)) {
+          if (!checkReady(p, mediaCap)) {
+            endVoiceTurn(p, "failed", "The " + directMedia.kind + " could not be made.");
+            return;
+          }
+          dropContinue(convo);
+          line(p, "You", "you").textContent = text;
+          if (typed) {
+            ui.message.value = "";
+          }
+          if (state.lastVoiceBox) {
+            showChainPill(p, [directMedia.kind + " request"]);
+          }
+          await runMediaTurn(p, directMedia, text, 0, "", "");
+          return;
+        }
+      }
       const target = checkReady(p, "chat");
       if (!target) {
+        endVoiceTurn(p, "failed", "Chat is not available right now.");
         return;
       }
       const box = target.box;
       const model = target.model;
       const cap = state.maxTokens; // the cap this answer runs under, as the page last heard it
       const context = box.contexts.get(model) || 0; // the model's context, 0 when the card gives none
-      const convo = convos[p.id];
-      for (const b of convo.el.querySelectorAll(".cutoff button")) {
-        b.remove(); // a new turn, Continue's own included, ends what the last answer's Continue offered
-      }
+      dropContinue(convo);
       clearRetries(convo);
       const savedImages = attached.map((i) => ({ name: i.name, dataUrl: i.dataUrl, previewUrl: i.previewUrl }));
 
       // Natural-language & voice shortcut for multi-box quorum and peer review so speaking
       // "ask the quorum..." or "peer review your last answer" dispatches immediately without
       // an extra single-box round trip (supporting attached photos for Multimodal Vision Quorum).
-      if (typed && ON_SITE && onlineChatCandidates().length >= 2) {
-        const directWF = detectDirectWorkflowIntent(text, convo);
-        if (directWF && directWF.kind === "peer_review") {
+      if (directWF) {
+        if (directWF.kind === "peer_review") {
           const last = lastTurnPair(p);
           if (last) {
-            ui.message.value = "";
-            clearPendingImages(false);
+            if (typed) {
+              ui.message.value = "";
+              clearPendingImages(false);
+            }
             await runPeerReview(p, last.question, last.answer, last.images, last.box, directWF.prompt, { userLine: text });
             return;
           }
         }
-        if (directWF && directWF.kind === "quorum") {
+        if (directWF.kind === "quorum") {
           const userOut = line(p, "You", "you");
           userOut.textContent = text;
           if (attached.length > 0) {
@@ -5456,8 +5819,10 @@
             }
             userOut.append(gal);
           }
-          ui.message.value = "";
-          clearPendingImages(false);
+          if (typed) {
+            ui.message.value = "";
+            clearPendingImages(false);
+          }
           scrollDown(true);
           await runCouncil(p, directWF.prompt, text, savedImages, { skipUserLine: true });
           return;
@@ -5706,17 +6071,13 @@
           }
         }
         note(p, "meta", answer ? "Stopped." : "Stopped before the first token.");
-        if (wantSpeak) {
-          stopHandsFree("paused");
-        }
+        endVoiceTurn(p, "stopped");
       } else if (failure) {
         note(p, "system", failure); // the turn stays out of the history
         if (failStatus === 429 || failStatus === 503) {
           addRetry(p, () => send(text, savedImages));
         }
-        if (wantSpeak) {
-          stopHandsFree("paused");
-        }
+        endVoiceTurn(p, "failed", "The answer did not come back.");
       } else if (pendingWorkflowTool) {
         if (answerEl && answerEl.parentElement) {
           answerEl.parentElement.remove();
@@ -5737,24 +6098,18 @@
         }
         if (wf.name === "generate_video" && poolHasCap("videos")) {
           const vp = wf.args.prompt || text;
-          convo.turns.push(
-            { role: "user", content: text, imageCount: attached.length },
-            { role: "assistant", content: "[Generated video: " + vp + "]", box: servedBox, model: servedModel }
-          );
           showChainPill(p, [servedBox ? (servedBox + " (tool: generate_video)") : "tool: generate_video", "video pool"]);
-          await runVideo(p, vp, { skipUserLine: true });
+          await runMediaTurn(p, { kind: "video", prompt: vp }, text, attached.length, servedBox, servedModel);
           return;
         }
         if (wf.name === "generate_image" && poolHasCap("images")) {
           const ip = wf.args.prompt || text;
-          convo.turns.push(
-            { role: "user", content: text, imageCount: attached.length },
-            { role: "assistant", content: "[Generated image: " + ip + "]", box: servedBox, model: servedModel }
-          );
           showChainPill(p, [servedBox ? (servedBox + " (tool: generate_image)") : "tool: generate_image", "image pool"]);
-          await runImage(p, ip, { skipUserLine: true });
+          await runMediaTurn(p, { kind: "image", prompt: ip }, text, attached.length, servedBox, servedModel);
           return;
         }
+        note(p, "system", "The model asked for a step that no online box can do.");
+        endVoiceTurn(p, "failed", "The answer did not come back.");
       } else {
         const directive = parseMediaDirective(answer);
         if (directive && directive.kind === "quorum" && ON_SITE && onlineChatCandidates().length >= 2) {
@@ -5782,19 +6137,11 @@
           if (answerEl && answerEl.parentElement) {
             answerEl.parentElement.remove();
           }
-          convo.turns.push(
-            { role: "user", content: text, imageCount: attached.length },
-            { role: "assistant", content: "[Generated " + mediaReq.kind + ": " + mediaReq.prompt + "]", box: servedBox, model: servedModel }
-          );
           if (servedBox) {
             convo.lastServed = { box: servedBox, model: servedModel };
           }
           note(p, "meta", "Routing " + mediaReq.kind + " request to the community pool...");
-          if (mediaReq.kind === "video") {
-            await runVideo(p, mediaReq.prompt, { skipUserLine: true });
-          } else {
-            await runImage(p, mediaReq.prompt, { skipUserLine: true });
-          }
+          await runMediaTurn(p, mediaReq, text, attached.length, servedBox, servedModel);
           return;
         }
         if (!answerEl) {
@@ -5831,18 +6178,7 @@
           actionsEl = addAnswerActions(p, answer, text, savedImages, servedBox, servedModel); // above the token line, which stays right above a cut-off or context warning
         }
         note(p, "meta", meta);
-        if (wantSpeak && answer && p === state.preset && state.interactionMode === "voice" && state.voiceLoop.active) {
-          speakText(p, answer, actionsEl, {
-            cleanForSpeech: true,
-            onEnded: (errored) => {
-              if (!errored && state.interactionMode === "voice" && state.voiceLoop.active) {
-                scheduleHandsFreeResume();
-              } else if (state.interactionMode === "voice" && state.voiceLoop.active) {
-                setVoicePhase("paused");
-              }
-            },
-          });
-        }
+        endVoiceTurn(p, answer ? "done" : "failed", answer || "The answer came back empty.", actionsEl);
         const completion = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : -1;
         if (finish === "length" || (cap > 0 && completion === cap)) {
           cutOff(p, cap > 0 ? Math.max(cap, completion) : 0); // a call that thinks gets more than the cap
@@ -6533,6 +6869,11 @@
         if (phase === "listening" && state.recorder && state.recorder.mr && state.recorder.mr.state !== "inactive") {
           stopRecorderMonitors(state.recorder);
           state.recorder.mr.stop();
+          return;
+        }
+        if (phase === "speaking" && state.busy) { // the clip is still being made: end it, then listen
+          state.voiceLoop.interrupted = true;
+          state.busy.ctl.abort();
           return;
         }
         if (phase === "speaking") {
