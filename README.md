@@ -226,6 +226,7 @@ go run ./cmd/ct-gateway serve \
 - **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Protects original visual assets under `web/img/`, `web/chat/img/` and `tools/art/`, including April's mascots, pixel badges, stickers and banners.
 - **Third-party components:** Go modules, web fonts (`web/fonts/OFL-*.txt`) and vendored `@mlc-ai/web-llm` (`web/vendor/LICENSE-web-llm.txt`, Apache-2.0) keep their own licences.
 - **Partner logos:** the logos under `web/img/partners/` belong to their owners and sit outside both licences ([ADR 0027](docs/adr/0027-partner-logos-sit-outside-the-artwork-licence.md)).
+- **Artificial Analysis data:** the scores, ranks, model names and model ids that `cmd/ct-catalog-refresh` reads from [Artificial Analysis](https://artificialanalysis.ai) into `internal/recommend/catalog.json` remain theirs and sit outside the AGPL-3.0 licence. Each output that shows them credits Artificial Analysis and says the tiers and picks are Community Tokens' own.
 - **City of Vancouver data:** the council voting records under `test/integration/testdata/civic-brief/` and public art records fetched by `examples/field-guide.py` are under the [Open Government Licence - Vancouver](https://opendata.vancouver.ca/pages/licence/) (see `test/integration/testdata/civic-brief/README.md`).
 
 ---
