@@ -247,3 +247,29 @@ func TestMultipartModel(t *testing.T) {
 		}
 	}
 }
+
+// TestRetryAfter (#298): a Retry-After crosses the connection on a 503 or a 429 when it is whole
+// seconds, as RFC 9110 writes delta-seconds, of at most 10 digits.
+func TestRetryAfter(t *testing.T) {
+	for _, tc := range []struct {
+		status      int
+		value, want string
+	}{
+		{http.StatusServiceUnavailable, "600", "600"},
+		{http.StatusTooManyRequests, "30", "30"},
+		{http.StatusServiceUnavailable, "0", "0"},
+		{http.StatusServiceUnavailable, "1234567890", "1234567890"},
+		{http.StatusServiceUnavailable, "12345678901", ""},
+		{http.StatusServiceUnavailable, "Wed, 23 Dec 2026 07:28:00 GMT", ""},
+		{http.StatusServiceUnavailable, "-5", ""},
+		{http.StatusServiceUnavailable, "1.5", ""},
+		{http.StatusServiceUnavailable, " 60", ""},
+		{http.StatusServiceUnavailable, "", ""},
+		{http.StatusInternalServerError, "600", ""},
+		{http.StatusOK, "600", ""},
+	} {
+		if got := RetryAfter(tc.status, tc.value); got != tc.want {
+			t.Errorf("RetryAfter(%d, %q) = %q, want %q", tc.status, tc.value, got, tc.want)
+		}
+	}
+}

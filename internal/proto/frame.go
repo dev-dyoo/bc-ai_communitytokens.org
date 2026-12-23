@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -344,4 +345,17 @@ func DecodeFrame(b []byte) (Frame, error) {
 	var f Frame
 	err := json.Unmarshal(b, &f)
 	return f, err
+}
+
+// RetryAfter returns value, a Retry-After header, when status is 503 or 429 and value is whole
+// seconds (RFC 9110 delta-seconds) of at most 10 digits, and "" otherwise (#298). The agent copies
+// it into a head frame, and the gateway reads it from one; an HTTP date stays out of both.
+func RetryAfter(status int, value string) string {
+	if status != http.StatusServiceUnavailable && status != http.StatusTooManyRequests {
+		return ""
+	}
+	if value == "" || len(value) > 10 || strings.Trim(value, "0123456789") != "" {
+		return ""
+	}
+	return value
 }
