@@ -261,6 +261,41 @@ feed, the box cards and the dashboard show none of them (ADR 0035).
   a model load and the prompt included. These differences hold for one call
   at a time: one mark's p50 less another's is no call's figure.
 
+## Reading box health
+
+`deploy/admin.sh box-health [HOURS]` prints, for each box and model, how its
+calls of the last HOURS hours ended (24 by default, 8760 at most) and why the
+pool tries it last. Test boxes are left out, and so are rows from before the
+box was created. The figures are the operator's, as the timings are (ADR
+0035, ADR 0054).
+
+- `CALLS` is every call, with the failed tries the pool covered on another
+  box. Those have no ledger row.
+- `FAULTS` is the calls that failed through the box, out of those it served or
+  failed: a 5xx, a relay that broke, or a 404, 405 or 415 for a model and
+  endpoint it advertised.
+- `CANCELS` is the calls the caller gave up on. They do not move a box, so
+  read this column for a box that people keep leaving.
+- `OTHER` is bad requests, 429, planned rests (503 with `Retry-After`) and
+  calls that the gateway or the steward cut short. They do not move a box.
+- `CHATS` is the streamed chats behind `P50 MS` and `P90 MS`, the time from
+  the box's slot to the first answer word, by nearest rank.
+- A dash stands for fewer than 6 calls.
+- `GOES LAST` gives the reason. It reads the last 24 hours, whatever HOURS is:
+  more than one call in three failed, or the median first answer word came
+  after 15 s.
+
+A box that goes last stays online and enrolled, and still serves when the
+others are busy or unable to. After a repair it can wait up to 24 hours for
+its normal turns, until the old results age out. To give every box normal
+turns within 15 seconds, with no deploy, turn the order off, and later on
+again:
+
+```
+deploy/admin.sh health-order off
+deploy/admin.sh health-order on
+```
+
 ## The receipt key
 
 The gateway signs a receipt for each tool call it sends an Execution Node
