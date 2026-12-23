@@ -2227,8 +2227,126 @@ function main(handed, takeKey) {
     }
   }
 
+  function safeGatewayURL(raw) {
+    if (typeof raw !== "string" || !raw) {
+      return "";
+    }
+    try {
+      const u = new URL(raw);
+      const ok = u.protocol === "https:" || (location.protocol === "http:" && u.protocol === "http:");
+      if (!ok || !u.host) {
+        return "";
+      }
+      return u.origin;
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function renderConstellation(view) {
+    const list = $("constellation-list");
+    const summary = $("constellation-summary");
+    if (!list || !summary || !view || !Array.isArray(view.gateways)) {
+      return;
+    }
+    const onlineGw = typeof view.online_gateways === "number" ? view.online_gateways : 0;
+    const totalGw = typeof view.total_gateways === "number" ? view.total_gateways : view.gateways.length;
+    const totalBoxes = typeof view.total_online_boxes === "number" ? view.total_online_boxes : 0;
+    summary.textContent = onlineGw + " of " + totalGw + (totalGw === 1 ? " gateway" : " gateways") +
+      " online · " + totalBoxes + (totalBoxes === 1 ? " box" : " boxes") + " serving across the constellation";
+
+    const items = view.gateways.map((gw) => {
+      const card = document.createElement("article");
+      card.className = "constellation-card";
+      card.dataset.gatewayId = gw.id || "";
+      card.dataset.status = gw.status || "offline";
+
+      const head = document.createElement("div");
+      head.className = "constellation-head";
+      const title = document.createElement("strong");
+      const nameBdi = document.createElement("bdi");
+      nameBdi.textContent = gw.name || gw.id || "Community Gateway";
+      title.append(nameBdi);
+      const pill = document.createElement("span");
+      if (gw.self) {
+        pill.className = "constellation-pill self";
+        pill.textContent = "THIS HUB";
+      } else if (gw.status === "online") {
+        pill.className = "constellation-pill online";
+        pill.textContent = "ONLINE";
+      } else {
+        pill.className = "constellation-pill offline";
+        pill.textContent = "OFFLINE";
+      }
+      head.append(title, pill);
+
+      const sub = document.createElement("p");
+      sub.className = "constellation-meta";
+      const loc = typeof gw.location === "string" ? gw.location : ""; // bidi: shown below through place()
+      if (loc) {
+        sub.append(place(loc), " · ");
+      }
+      sub.append(gw.open_to_members ? "Open to local producers" : "Steward-curated membership");
+
+      const counts = document.createElement("p");
+      counts.className = "constellation-meta";
+      const ob = typeof gw.online_boxes === "number" ? String(gw.online_boxes) : "–";
+      const tb = typeof gw.total_boxes === "number" ? String(gw.total_boxes) : "–";
+      const c24 = typeof gw.calls_24h === "number" ? num(gw.calls_24h) : "–";
+      const t24 = typeof gw.tokens_24h === "number" ? num(gw.tokens_24h) : "–";
+      counts.textContent = "Boxes: " + ob + " online / " + tb + " total · 24h: " + c24 + " calls · " + t24 + " tokens";
+
+      const caps = document.createElement("p");
+      caps.className = "constellation-meta";
+      const capList = Array.isArray(gw.capabilities) && gw.capabilities.length ? gw.capabilities.join(", ") : "chat";
+      const modelList = Array.isArray(gw.models) && gw.models.length ? gw.models.slice(0, 4) : [];
+      caps.append("Capabilities: " + capList);
+      if (modelList.length) {
+        const modBdi = document.createElement("bdi");
+        modBdi.textContent = modelList.join(", ") + (gw.models.length > 4 ? " (+" + (gw.models.length - 4) + ")" : "");
+        caps.append(" · Models: ", modBdi);
+      }
+
+      card.append(head, sub, counts, caps);
+
+      const safeOrigin = safeGatewayURL(gw.public_url);
+      if (safeOrigin) {
+        const actions = document.createElement("div");
+        actions.className = "constellation-actions";
+        const visit = document.createElement("a");
+        visit.className = "button";
+        visit.href = safeOrigin + "/dashboard";
+        visit.textContent = gw.self ? "Current dashboard" : "Visit gateway";
+        if (!gw.self) {
+          visit.target = "_blank";
+          visit.rel = "noopener noreferrer";
+        }
+        const chat = document.createElement("a");
+        chat.className = "button go";
+        chat.href = safeOrigin + "/messenger";
+        chat.textContent = "Open Messenger";
+        if (!gw.self) {
+          chat.target = "_blank";
+          chat.rel = "noopener noreferrer";
+        }
+        actions.append(visit, chat);
+        card.append(actions);
+      }
+      return card;
+    });
+    list.replaceChildren(...items);
+  }
+
+  async function pollConstellation() {
+    const r = await call("GET", "/api/constellation");
+    if (r.ok && r.data && Array.isArray(r.data.gateways)) {
+      renderConstellation(r.data);
+    }
+  }
+
   const banterPoller = poller(pollBanter, 4000);
   const browserNodesPoller = poller(pollBrowserNodes, EVERY);
+  const constellationPoller = poller(pollConstellation, 15000);
 
   statsPoller.start();
   boxesPoller.start();
@@ -2238,5 +2356,6 @@ function main(handed, takeKey) {
   topPoller.start();
   banterPoller.start();
   browserNodesPoller.start();
+  constellationPoller.start();
   CT.siteInfo();
 }

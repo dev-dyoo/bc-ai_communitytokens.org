@@ -222,8 +222,8 @@ func TestMCPDirectoryToolsGolden(t *testing.T) {
 	if err := json.Unmarshal(mcpPost(t, e, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), &list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 7 {
-		t.Fatalf("tools/list holds %d tools, want 7", len(list.Tools))
+	if len(list.Tools) != 8 {
+		t.Fatalf("tools/list holds %d tools, want 8", len(list.Tools))
 	}
 	checkMCPGolden(t, "tools.golden.json", list.Tools)
 
@@ -236,6 +236,7 @@ func TestMCPDirectoryToolsGolden(t *testing.T) {
 		{"ct_leaderboard", "ct_leaderboard", `{}`},
 		{"ct_check_vouches", "ct_check_vouches", `{"subject_type":"key","subject_id":"alice1"}`},
 		{"ct_list_browser_nodes", "ct_list_browser_nodes", `{}`},
+		{"ct_list_gateways", "ct_list_gateways", `{}`},
 		{"ct_get_box_hidden", "ct_get_box", `{"name":"test-hidden"}`},
 		{"ct_check_vouches_unknown_box", "ct_check_vouches", `{"subject_type":"box","subject_id":"nobody"}`},
 	}
@@ -293,8 +294,8 @@ func TestMCPViaSDKClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 7 {
-		t.Fatalf("listed %d tools, want 7", len(tools.Tools))
+	if len(tools.Tools) != 8 {
+		t.Fatalf("listed %d tools, want 8", len(tools.Tools))
 	}
 	res, err := sess.CallTool(t.Context(), &mcp.CallToolParams{Name: "ct_get_box", Arguments: map[string]any{"name": "sev"}})
 	if err != nil {

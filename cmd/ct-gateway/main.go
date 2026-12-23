@@ -32,6 +32,7 @@ const usage = `usage:
                    [--domain communitytokens.org] [--origin https://communitytokens.org]
                    [--donate-url https://buy.stripe.com/...] [--receipt-key PATH]
   ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
+  ct-gateway beacon COMMAND (opt-in Constellation enrollment and heartbeats)
   ct-gateway version`
 
 // version (the agent version it ships with) and revision (the commit) are stamped by
@@ -52,6 +53,8 @@ func main() {
 		err = serve(ctx, os.Args[2:])
 	case "admin":
 		err = admin(ctx, os.Args[2:])
+	case "beacon":
+		err = beacon(ctx, os.Args[2:])
 	case "version", "--version":
 		fmt.Println(versionLine())
 		return
