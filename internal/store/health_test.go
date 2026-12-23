@@ -1,0 +1,89 @@
+package store
+
+import (
+	"database/sql"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestBoxHealth: BoxHealth counts each box and model's calls since a time by outcome: served,
+// failed through the box, given up by the caller, and the rest. A row's box_fault decides; a row
+// from before that column counts a 5xx as the box's. Relay failures the pool covered add to the
+// faults. The first-answer-word times are those of served, streamed chats, from the slot on.
+func TestBoxHealth(t *testing.T) {
+	s, _ := openTest(t)
+	now := time.Unix(1_800_000_000, 0).UTC()
+	for _, name := range []string{"sev", "test-x"} {
+		must(t, s.InsertBox(t.Context(), Box{Name: name, TokenHash: name, CreatedAt: now.Add(-48 * time.Hour)}))
+	}
+	must(t, s.InsertBox(t.Context(), Box{Name: "young", TokenHash: "young", CreatedAt: now.Add(-time.Hour)}))
+	yes, no := true, false
+	word := func(streamed bool, queue, content int) Hops {
+		return Hops{QueueMS: &queue, FirstContentMS: &content, Streamed: &streamed}
+	}
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	rows := []Usage{
+		{TS: now, Box: "sev", Model: "m1", Status: 200, BoxFault: &no, Hops: word(true, 5000, 5900)}, // waited 5 s for a slot
+		{TS: now, Box: "sev", Model: "m1", Status: 200, BoxFault: &no, Hops: word(true, 0, 400)},
+		{TS: now, Box: "sev", Model: "m1", Status: 200, BoxFault: &no, Hops: word(false, 0, 60_000)}, // one body
+		{TS: now, Box: "sev", Model: "m1", Status: 500, BoxFault: &yes, Hops: word(true, 0, 90_000)}, // broke off after a word
+		{TS: now, Box: "sev", Model: "m1", Status: 404, BoxFault: &yes},                              // an endpoint the box advertised
+		{TS: now, Box: "sev", Model: "m1", Status: 404, BoxFault: &no},                               // one it did not
+		{TS: now, Box: "sev", Model: "m1", Status: 503, BoxFault: &no},                               // a planned rest
+		{TS: now, Box: "sev", Model: "m1", Status: 502},                                              // before box_fault
+		{TS: now, Box: "sev", Model: "m1", Status: 404},                                              // before box_fault
+		{TS: now, Box: "sev", Model: "m1", Status: 429, BoxFault: &no},
+		{TS: now, Box: "sev", Model: "m1", Status: 499, BoxFault: &no, Hops: word(true, 0, 80_000)},
+		{TS: now, Box: "sev", Model: "flux", Status: 200, BoxFault: &no, MediaKind: MediaKindImage, Hops: word(true, 0, 70_000)},
+		{TS: now, Box: "sev", Model: "", Status: 503, BoxFault: &no},                      // the box was offline: no model known
+		{TS: ago(25 * time.Hour), Box: "sev", Model: "m1", Status: 500, BoxFault: &yes},   // before the window
+		{TS: ago(2 * time.Hour), Box: "young", Model: "m1", Status: 500, BoxFault: &yes},  // an earlier holder of the name
+		{TS: now, Box: "test-x", Model: "m1", Status: 500, BoxFault: &yes, Test: true},    // a test row
+		{TS: now, Box: "released", Model: "m1", Status: 500, BoxFault: &yes, Test: false}, // no such box now
+	}
+	for i, u := range rows {
+		u.ID, u.KeyID = string(rune('a'+i)), "k1"
+		must(t, s.InsertUsage(t.Context(), u))
+	}
+	must(t, s.RecordRelayFailure(t.Context(), now, "sev", "m1"))
+	must(t, s.RecordRelayFailure(t.Context(), now, "sev", "m2"))
+	must(t, s.RecordRelayFailure(t.Context(), ago(25*time.Hour), "sev", "m1"))
+	must(t, s.RecordRelayFailure(t.Context(), ago(2*time.Hour), "young", "m1"))
+
+	got, err := s.BoxHealth(t.Context(), ago(24*time.Hour))
+	must(t, err)
+	want := []HealthTally{
+		{Box: "sev", Model: "flux", Served: 1},
+		{Box: "sev", Model: "m1", Served: 3, Faults: 4, Cancels: 1, Other: 4, WordMS: []int{400, 900}},
+		{Box: "sev", Model: "m2", Faults: 1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("BoxHealth\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestBoxHealthUsesTheTimeIndexes: both of BoxHealth's reads search an index by the window's
+// start, however long the ledger grows, for the pool runs them while calls arrive.
+func TestBoxHealthUsesTheTimeIndexes(t *testing.T) {
+	s, _ := openTest(t)
+	for _, tc := range []struct{ query, want string }{
+		{sqlHealthCalls, "SEARCH u USING INDEX usage_ts (ts>?)"},
+		{sqlHealthFailures, "SEARCH f USING INDEX relay_failures_ts (ts>?)"},
+	} {
+		var plan []string
+		must(t, scanRows(t.Context(), s.db, func(rows *sql.Rows) error {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				return err
+			}
+			plan = append(plan, detail)
+			return nil
+		}, `EXPLAIN QUERY PLAN `+tc.query, 1))
+		if joined := strings.Join(plan, "; "); !strings.Contains(joined, tc.want) || strings.Contains(joined, "SCAN") {
+			t.Errorf("plan %q, want %q and no scan", joined, tc.want)
+		}
+	}
+}
