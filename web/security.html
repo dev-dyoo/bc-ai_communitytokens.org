@@ -80,8 +80,9 @@
     <p class="lede">Plain-language answers on how CommunityTokens.org protects people who share computers and people who use them, grounded in what the code does today.</p>
 
     <nav class="panel faq-toc" aria-label="Questions">
-      <p class="label">Jump to a question</p>
+      <p class="label">Jump to a section</p>
       <ol class="faq-toc-list">
+        <li><a href="#community-rules">Community Rules &amp; Acceptable Use</a></li>
         <li><a href="#q-access">Can strangers access my files or computer if I share compute?</a></li>
         <li><a href="#q-abuse">What happens if someone sends an inappropriate or abusive prompt?</a></li>
         <li><a href="#q-prompts">Are my prompts logged or stored?</a></li>
@@ -89,6 +90,18 @@
         <li><a href="#q-governance">Who runs CommunityTokens.org?</a></li>
       </ol>
     </nav>
+
+    <article id="community-rules" class="panel faq-item" aria-labelledby="community-rules-title">
+      <h3 id="community-rules-title">Community Rules &amp; Acceptable Use</h3>
+      <p>CommunityTokens.org is a shared commons run on volunteers' computers. Using the site, API, or agent means following five plain rules:</p>
+      <ul class="faq-list">
+        <li><strong>Test locally, away from live volunteers:</strong> the stack is open source under AGPL-3.0, so run your own local <code>ct-gateway</code> for security testing, fuzzing, or exploit research. Running automated scanners, exploit frameworks, or stress tests against live <code>communitytokens.org</code> endpoints or volunteers' computers requires prior written authorization from the Economy of Wisdom Foundation.</li>
+        <li><strong>Report vulnerabilities privately:</strong> disclose security findings privately through GitHub Security Advisories or <code>sev@economyofwisdom.com</code> rather than testing exploits in public.</li>
+        <li><strong>Your activity is your responsibility:</strong> every user and compute provider is responsible for what they send, run, and publish. Keep illegal activity, cyberattacks against third parties, malware, Not Safe For Community (NSFC) abuse, and rate-limit evasion off the network.</li>
+        <li><strong>Shared compute, provided as-is:</strong> volunteer hardware carries zero warranty and may disconnect at any time. Keep personal, medical, financial, or confidential data off the network.</li>
+        <li><strong>Community stewardship and moderation:</strong> stewards and active compute providers (through peer vouching today, plus planned community safety flags and voting in issue <code>#381</code>) may pause or remove keys and boxes that put volunteers or the network at risk.</li>
+      </ul>
+    </article>
 
     <article id="q-access" class="panel faq-item" aria-labelledby="q-access-title">
       <h3 id="q-access-title">1. Can strangers access my files or computer if I share compute?</h3>

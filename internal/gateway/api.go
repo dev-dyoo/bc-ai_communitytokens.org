@@ -46,14 +46,15 @@ const (
 	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
 	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
 
-	settingKeysPaused  = "keys_paused"           // "1" while admin pause-keys is on
-	settingToolsPaused = "tools_paused"          // "1" while admin pause-tools is on
-	settingKeyRate     = "key_rate"              // keys per address per hour, set by admin key-rate
-	settingMaxTokens   = "max_tokens"            // the answer cap, set by admin max-tokens (Proxy.maxTokens)
-	settingPerMinute   = "rate_limit_per_minute" // calls per key per rolling minute, set by admin rate-limit
-	settingPerDay      = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
-	settingGatewayName = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
-	settingDonateURL   = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
+	settingKeysPaused     = "keys_paused"           // "1" while admin pause-keys is on
+	settingToolsPaused    = "tools_paused"          // "1" while admin pause-tools is on
+	settingKeyRate        = "key_rate"              // keys per address per hour, set by admin key-rate
+	settingMaxTokens      = "max_tokens"            // the answer cap, set by admin max-tokens (Proxy.maxTokens)
+	settingThinkingTokens = "thinking_tokens"       // the limit for a call that thinks, or "off", set by admin thinking-tokens (Proxy.chatLimits)
+	settingPerMinute      = "rate_limit_per_minute" // calls per key per rolling minute, set by admin rate-limit
+	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
+	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
+	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
 // Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
@@ -549,7 +550,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Card JSON. The hostname (a machine id input), the engine's URL and ThinkOff stay private.
+// Card JSON. The hostname (a machine id input), the engine's URL, ThinkOff and ThinkSwitch stay private.
 type cardView struct {
 	Name         string       `json:"name"`
 	NodeKind     string       `json:"node_kind"` // "dedicated" for enrolled ct-agent boxes

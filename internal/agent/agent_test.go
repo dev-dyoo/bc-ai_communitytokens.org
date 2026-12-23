@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -77,6 +78,7 @@ type stubEngine struct {
 	bodies  [][]byte // chat request bodies
 	started chan string
 	aborted chan string  // chats whose caller went away before the answer ended
+	version atomic.Value // the release /api/version names, a string; unset is 0.40.21
 	show    atomic.Int32 // how /api/show answers: showWorks, showFails or showSlow
 	plain   atomic.Bool  // no native chat: /api/chat answers 404 in plain text, as a server without it does
 	numCtx  atomic.Int32 // num_ctx in Qwen4's /api/show parameters; 0 sets none, as Ollama ships it
@@ -111,7 +113,8 @@ func newStubEngine(t *testing.T) *stubEngine {
 	e := &stubEngine{started: make(chan string, 64), aborted: make(chan string, 64)}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"version":"0.40.21"}`)
+		v, _ := e.version.Load().(string)
+		_, _ = io.WriteString(w, `{"version":"`+cmp.Or(v, "0.40.21")+`"}`)
 	})
 	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"models":[

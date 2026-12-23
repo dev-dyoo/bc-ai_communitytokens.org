@@ -28,11 +28,11 @@ const (
 
 // The names an OpenAI-shaped server can take.
 const (
-	NameLMStudio = "LM Studio"
-	NameVLLM     = "vLLM"
-	NameLlama    = "llama.cpp llama-server"
-	NameStrata   = "Strata"
-	NameGeneric  = "OpenAI-compatible server"
+	NameLMStudio = proto.EngineLMStudio
+	NameVLLM     = proto.EngineVLLM
+	NameLlama    = proto.EngineLlama
+	NameStrata   = proto.EngineStrata
+	NameGeneric  = proto.EngineGeneric
 )
 
 // Detected is one engine found during discovery, with its model list and whether it currently has
@@ -272,7 +272,7 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 		}
 	}
 	models := append(active, idle...)
-	return proto.EngineInfo{Name: "Ollama", Version: ver.Version, BaseURL: base}, models, len(active) > 0, nil
+	return proto.EngineInfo{Name: proto.EngineOllama, Version: ver.Version, BaseURL: base}, models, len(active) > 0, nil
 }
 
 // The labels of a model's ContextLength.
@@ -530,7 +530,7 @@ var capabilityEndpoints = []struct {
 // (with a wildcard-CORS control check), falling back to a 1-byte malformed JSON POST probe only
 // when OPTIONS is unsupported (501) or answered by a catch-all CORS handler.
 func ProbeCapabilities(ctx context.Context, client *http.Client, info proto.EngineInfo) []string {
-	if info.Name == "Ollama" {
+	if info.Name == proto.EngineOllama {
 		return []string{proto.CapChat}
 	}
 	base := strings.TrimSuffix(info.BaseURL, "/")

@@ -219,7 +219,15 @@ func cutOffWalk(t *testing.T, vp chatViewport) {
 	eng.step <- struct{}{}
 	p.waitCutOffs("another contact's answer ended", line4096+"|none", line4096+"|none", line4096+"|enabled")
 
-	// 6. admin max-tokens changes the number the line names: the box host reads it from its status.
+	// 6. The gateway gives a call that thinks more tokens than the cap, so an answer cut past the cap
+	// names the tokens it used.
+	const ponder = "Think about it at length."
+	eng.answerWith(ponder, chatCanned{chunks: []string{"The laptop thought, and began."}, finish: "length", completion: 16384})
+	p.send(ponder, false)
+	p.waitAnswered(6, 15*time.Second)
+	p.waitCutOffs("an answer cut past the cap", line4096+"|none", line4096+"|none", line4096+"|none", cutLine("16,384")+"|enabled")
+
+	// 7. admin max-tokens changes the number the line names: the box host reads it from its status.
 	if err := gateway.Admin(t.Context(), s.st, []string{"max-tokens", "2048"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +239,7 @@ func cutOffWalk(t *testing.T, vp chatViewport) {
 	p.waitAnswered(1, 15*time.Second)
 	p.waitCutOffs("a cap of 2048 on the box host", cutLine("2,048")+"|enabled")
 
-	// 7. The site's messenger reads the cap from /api/site.
+	// 8. The site's messenger reads the cap from /api/site.
 	p.reopen(s.origin + "/messenger#k=" + key)
 	p.checkDonate("on the site") // the site's settings have answered, the cap with them
 	p.send(epic, false)
@@ -240,7 +248,7 @@ func cutOffWalk(t *testing.T, vp chatViewport) {
 	checkChatPage(t, p)
 	p.snap("cut-off-site", "")
 
-	// 8. A page that has not learned the cap names no number.
+	// 9. A page that has not learned the cap names no number.
 	strip.set(true)
 	p.reopen(s.origin + "/messenger#k=" + key)
 	p.checkDonate("on the site, without the cap")

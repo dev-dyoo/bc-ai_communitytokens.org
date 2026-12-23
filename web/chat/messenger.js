@@ -5617,7 +5617,7 @@
         }
         const completion = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : -1;
         if (finish === "length" || (cap > 0 && completion === cap)) {
-          cutOff(p, cap);
+          cutOff(p, cap > 0 ? Math.max(cap, completion) : 0); // a call that thinks gets more than the cap
         }
         // Once per conversation, when what the model read and wrote reaches 80% of its context.
         // Without the engine's usage report the page cannot tell, so it says nothing.

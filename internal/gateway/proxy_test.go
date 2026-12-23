@@ -22,7 +22,7 @@ func TestShapeRequest(t *testing.T) {
 	// shapeCap shapes body under an answer cap of maxTokens; shape under the default cap.
 	shapeCap := func(t *testing.T, body string, maxTokens int) map[string]any {
 		t.Helper()
-		out, model, err := ShapeRequest([]byte(body), shared, maxTokens)
+		out, model, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: maxTokens})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,15 +146,15 @@ func TestShapeRequest(t *testing.T) {
 		}
 	})
 	t.Run("unshared model", func(t *testing.T) {
-		if _, _, err := ShapeRequest([]byte(`{"model":"llama3:70b"}`), shared, DefaultMaxTokens); err == nil {
+		if _, _, err := ShapeRequest([]byte(`{"model":"llama3:70b"}`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
 			t.Fatal("no error")
 		}
-		if _, _, err := ShapeRequest([]byte(`{"messages":[]}`), shared, DefaultMaxTokens); err == nil {
+		if _, _, err := ShapeRequest([]byte(`{"messages":[]}`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
 			t.Fatal("no error for a missing model")
 		}
 	})
 	t.Run("not JSON", func(t *testing.T) {
-		if _, _, err := ShapeRequest([]byte(`{"model":`), shared, DefaultMaxTokens); err == nil {
+		if _, _, err := ShapeRequest([]byte(`{"model":`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
 			t.Fatal("no error")
 		}
 	})
@@ -169,7 +169,7 @@ func TestShapeRequest(t *testing.T) {
 			`{"model":"m1","model":"m1"}`,
 			"{\"mod\\u0065l\":\"llama3:70b\",\"model\":\"m1\"}",
 		} {
-			_, _, err := ShapeRequest([]byte(body), shared, DefaultMaxTokens)
+			_, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: DefaultMaxTokens})
 			if err == nil || err.Error() != `request must name the model once, as "model"` {
 				t.Errorf("%s: %v", body, err)
 			}
@@ -177,7 +177,7 @@ func TestShapeRequest(t *testing.T) {
 	})
 	t.Run("over 1 MB", func(t *testing.T) {
 		big := `{"model":"m1","messages":[{"role":"user","content":"` + strings.Repeat("x", 1<<20) + `"}]}`
-		if _, _, err := ShapeRequest([]byte(big), shared, DefaultMaxTokens); !errors.Is(err, ErrTooLarge) {
+		if _, _, err := ShapeRequest([]byte(big), shared, "", ChatLimits{Answer: DefaultMaxTokens}); !errors.Is(err, ErrTooLarge) {
 			t.Fatalf("err %v", err)
 		}
 	})
@@ -189,9 +189,9 @@ func TestShapeRequest(t *testing.T) {
 			t.Fatalf("model without ThinkOff: %v", m)
 		}
 	})
-	t.Run("reasoning_effort left alone", func(t *testing.T) {
+	t.Run("reasoning_effort none gets think false beside it", func(t *testing.T) {
 		m := shape(t, `{"model":"qwen4:35b-a3b","reasoning_effort":"none"}`)
-		if _, ok := m["think"]; ok || m["reasoning_effort"] != "none" {
+		if m["reasoning_effort"] != "none" || m["think"] != false {
 			t.Fatalf("%v", m)
 		}
 	})
@@ -218,7 +218,7 @@ func TestShapeRequest(t *testing.T) {
 			`{"model":"m1","Num_Predict":5000}`:                              `key "Num_Predict" must be spelled "num_predict"`,
 			`{"model":"m1","OPTIONS":{"num_predict":5000}}`:                  `key "OPTIONS" must be spelled "options"`,
 		} {
-			if _, _, err := ShapeRequest([]byte(body), shared, DefaultMaxTokens); err == nil || err.Error() != want {
+			if _, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil || err.Error() != want {
 				t.Errorf("%s: %v, want %s", body, err, want)
 			}
 		}
@@ -894,12 +894,12 @@ func TestShapeRequestBlocksServerSideIntegrations(t *testing.T) {
 	shared := []proto.Model{{Name: "qwen4:35b-a3b"}}
 	for _, key := range []string{"integrations", "Integrations", "integration\u017f", "mcp_servers", "MCP_SERVERS", "mcp_\u017ferver\u017f"} {
 		body := fmt.Sprintf(`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"hi"}],%q:[{"type":"ephemeral_mcp"}]}`, key)
-		if _, _, err := ShapeRequest([]byte(body), shared, 4096); err == nil || !strings.Contains(err.Error(), "not permitted") {
+		if _, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: 4096}); err == nil || !strings.Contains(err.Error(), "not permitted") {
 			t.Errorf("key %q: err %v, want not permitted", key, err)
 		}
 	}
 	clientTools := `{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"weather"}}]}`
-	shaped, model, err := ShapeRequest([]byte(clientTools), shared, 4096)
+	shaped, model, err := ShapeRequest([]byte(clientTools), shared, "", ChatLimits{Answer: 4096})
 	if err != nil || model != "qwen4:35b-a3b" || !strings.Contains(string(shaped), `"tools"`) {
 		t.Fatalf("standard client-side tools must pass through: model=%q err=%v body=%s", model, err, shaped)
 	}

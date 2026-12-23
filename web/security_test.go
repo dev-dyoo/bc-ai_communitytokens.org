@@ -107,4 +107,22 @@ func TestSecurityPageCopy(t *testing.T) {
 	if !strings.Contains(shareSec, `href="/security"`) {
 		t.Error("index.html #share-your-computer lacks a link to /security")
 	}
+	keySec := regexp.MustCompile(`(?s)<section id="get-an-api-key".*?</section>`).FindString(index)
+	if !strings.Contains(keySec, `href="/security#community-rules"`) {
+		t.Error("index.html #get-an-api-key lacks a link to /security#community-rules")
+	}
+	messenger := readChat(t, "messenger.html")
+	if !strings.Contains(messenger, `href="/security#community-rules"`) {
+		t.Error("messenger.html quick-start lacks a link to /security#community-rules")
+	}
+	for _, want := range []string{
+		"Community Rules &amp; Acceptable Use",
+		"prior written authorization",
+		"Your activity is your responsibility",
+		"#381",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("security.html Community Rules lacks %q", want)
+		}
+	}
 }

@@ -19,9 +19,10 @@ import (
 // internal/engine's tests): /v1/models, /version or /props, and the OpenAI chat. It answers none of
 // Ollama's paths, and records every request.
 type openAIEngine struct {
-	srv  *httptest.Server
-	mu   sync.Mutex
-	hits []string
+	srv    *httptest.Server
+	mu     sync.Mutex
+	hits   []string
+	render http.HandlerFunc // answers POST /tokenize, set before the agent runs; nil: 404
 }
 
 func newOpenAIEngine(t *testing.T, kind string) *openAIEngine {
@@ -46,6 +47,13 @@ func newOpenAIEngine(t *testing.T, kind string) *openAIEngine {
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen4-35b-a3b-unlocked","object":"model","owned_by":"strata","context_length":131072}]}`)
 		})
 	}
+	m.HandleFunc("POST /tokenize", func(w http.ResponseWriter, r *http.Request) {
+		if e.render == nil {
+			http.NotFound(w, r)
+			return
+		}
+		e.render(w, r)
+	})
 	m.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "application/json")
