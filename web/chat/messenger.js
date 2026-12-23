@@ -3346,6 +3346,8 @@
       updateVoiceStage();
     }
 
+    let optionsOpenVoice = DEFAULT_TTS_VOICE;
+
     function applyIdentitySettings(announce) {
       state.identity.assistantName = ui.assistantName ? ui.assistantName.value.trim().slice(0, 60) : "";
       state.identity.userName = ui.userName ? ui.userName.value.trim().slice(0, 60) : "";
@@ -3355,6 +3357,7 @@
       if (ui.ttsVoice && ui.ttsVoice.value) {
         state.ttsVoice = ui.ttsVoice.value;
       }
+      optionsOpenVoice = state.ttsVoice || DEFAULT_TTS_VOICE;
       if (state.identity.remembered) {
         saveStoredIdentity(state.identity);
       } else {
@@ -6283,8 +6286,6 @@
         setTimeout(() => { ui.roomCopy.textContent = "Copy invite link"; }, 1800);
       }).catch(() => {});
     });
-    let optionsOpenVoice = DEFAULT_TTS_VOICE;
-
     function setOptionsTab(tabName) {
       if (!ui.optionsPanel) {
         return;
@@ -6491,10 +6492,7 @@
       });
     }
     if (ui.identityApply) {
-      ui.identityApply.addEventListener("click", () => {
-        applyIdentitySettings(true);
-        optionsOpenVoice = state.ttsVoice || DEFAULT_TTS_VOICE;
-      });
+      ui.identityApply.addEventListener("click", () => applyIdentitySettings(true));
     }
     if (ui.identityReset) {
       ui.identityReset.addEventListener("click", () => {

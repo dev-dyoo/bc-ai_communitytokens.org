@@ -215,18 +215,28 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	// 5. Verify Welcoming Companion example loads cleanly and Win95 dialog UX (#388):
 	//    Apply & Close closes Options, #identity-badge re-opens on Identity tab, Cancel reverts unsaved
 	//    edits, Escape and [x] close Options, and developer key paste has a working Back button.
-	p.eval("select Welcoming Companion template", `(() => {
+	// Load example applies the example's voice (bm_george) and updates the Cancel baseline so closing
+	// with Cancel afterwards keeps bm_george rather than reverting to a prior voice.
+	p.eval("switch voice to bf_emma then Load example", `(() => {
+		const voice = document.querySelector("#tts-voice");
+		voice.value = "bf_emma";
+		voice.dispatchEvent(new Event("change", { bubbles: true }));
 		const sel = document.querySelector("#identity-template");
 		sel.value = "welcome";
 		sel.dispatchEvent(new Event("change", { bubbles: true }));
 		return sel.value;
 	})()`)
 	p.click("#identity-load-example")
-	p.wait("Welcoming Companion loaded", `(() => {
+	p.wait("Welcoming Companion loaded with bm_george", `(() => {
 		return document.querySelector("#assistant-name").value === "Public AI Assistant" &&
+			document.querySelector("#tts-voice").value === "bm_george" &&
 			document.querySelector("#identity-anchor").value.includes("WELCOMING COMPANION v1.0") &&
 			localStorage.length === 0;
 	})()`, 5*time.Second)
+	p.click("#options-cancel")
+	p.wait("Cancel after Load example keeps bm_george", `document.querySelector("#options-panel").hidden && document.querySelector("#tts-voice").value === "bm_george"`, 5*time.Second)
+	p.click("#options-toggle")
+	p.wait("options reopened for Apply & Close", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 
 	// Apply & Close applies changes and closes #options-panel immediately.
 	p.click("#identity-apply-close")
