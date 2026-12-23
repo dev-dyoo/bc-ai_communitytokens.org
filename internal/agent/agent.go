@@ -44,7 +44,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.17"
+	Version  = "0.1.18"
 	Revision = "dev"
 )
 

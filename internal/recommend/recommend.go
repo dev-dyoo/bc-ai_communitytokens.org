@@ -3,6 +3,7 @@ package recommend
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -285,12 +286,39 @@ func FormatText(r Report) string {
 		if m.FleetGap {
 			gapTag = " [FLEET GAP]"
 		}
-		fmt.Fprintf(&b, "  - %-14s %s (%s, %d GB min, %s)%s\n",
-			m.Modality+":", m.Top.Name, m.Top.Quantization, m.Top.MinMemoryGB, m.Top.Headroom, gapTag)
-		for runner, cmd := range m.Top.RunnerCommands {
+		fmt.Fprintf(&b, "  - %-14s %s (%s, %d GB min, %s, %s)%s\n",
+			m.Modality+":", m.Top.Name, m.Top.Quantization, m.Top.MinMemoryGB, m.Top.Headroom, m.Top.Licence, gapTag)
+		if runner, cmd, ok := commandFor(r.Backends, m.Modality, m.Top.RunnerCommands); ok {
 			fmt.Fprintf(&b, "      %s: %s\n", runner, cmd)
-			break
 		}
 	}
 	return b.String()
+}
+
+// fallbackRunners orders the runner keys a pick's command is taken from when no recommended
+// backend for its modality has one.
+var fallbackRunners = []string{"ollama", "llama-server", "mlx", "vllm", "bridge"}
+
+// commandFor picks the command to print for a pick: the first backend, in the report's order
+// (primary first), that serves the modality and has a command in cmds; failing that, the first
+// key in fallbackRunners, then the rest in name order. Go's random map order never decides it.
+func commandFor(backends []BackendPick, modality string, cmds map[string]string) (runner, cmd string, ok bool) {
+	for _, be := range backends {
+		if be.RunnerKey == "" || !slices.Contains(be.Modalities, modality) {
+			continue
+		}
+		if c, found := cmds[be.RunnerKey]; found {
+			return be.RunnerKey, c, true
+		}
+	}
+	for _, k := range fallbackRunners {
+		if c, found := cmds[k]; found {
+			return k, c, true
+		}
+	}
+	rest := slices.Sorted(maps.Keys(cmds))
+	if len(rest) == 0 {
+		return "", "", false
+	}
+	return rest[0], cmds[rest[0]], true
 }
