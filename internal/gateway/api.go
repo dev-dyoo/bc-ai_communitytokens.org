@@ -161,6 +161,10 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/vouches", g.addVouch)
 	m.HandleFunc("POST /api/vouches/revoke", g.revokeVouch)
 	m.HandleFunc("GET /api/site", g.siteInfo)
+	m.HandleFunc("GET /api/constellation", g.listConstellation)
+	m.HandleFunc("POST /api/constellation/enroll", g.enrollConstellation)
+	m.HandleFunc("POST /api/constellation/heartbeat", g.heartbeatConstellation)
+	m.HandleFunc("POST /api/constellation/leave", g.leaveConstellation)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
 	m.HandleFunc("GET /install.sh", g.installScript)
@@ -182,6 +186,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.isGatewayHost(r) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			g.serveUnified(w, r)
+			return
+		}
+		if r.URL.Path == "/api/constellation" || strings.HasPrefix(r.URL.Path, "/api/constellation/") {
+			g.handleConstellationOnGatewayHost(w, r)
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")

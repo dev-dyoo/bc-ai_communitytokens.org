@@ -282,6 +282,37 @@
     },
     "isError": false
   },
+  "ct_list_gateways": {
+    "structuredContent": {
+      "enroll_url": "https://gateway.communitytokens.org/api/constellation/enroll",
+      "gateways": [
+        {
+          "calls_24h": 1,
+          "capabilities": [
+            "chat"
+          ],
+          "id": "self",
+          "models": [
+            "qwen4:35b-a3b"
+          ],
+          "name": "Vancouver Community Gateway",
+          "online_boxes": 1,
+          "open_to_members": true,
+          "public_url": "https://communitytokens.org",
+          "self": true,
+          "status": "online",
+          "tokens_24h": 165,
+          "total_boxes": 2
+        }
+      ],
+      "hub": "Vancouver Community Gateway",
+      "hub_url": "https://communitytokens.org",
+      "online_gateways": 1,
+      "total_gateways": 1,
+      "total_online_boxes": 1
+    },
+    "isError": false
+  },
   "ct_network_stats": {
     "structuredContent": {
       "boxes_online": 1,

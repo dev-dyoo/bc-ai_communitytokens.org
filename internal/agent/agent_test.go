@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,7 +67,9 @@ func waitOut(t *testing.T, out *syncBuf, s string) {
 // /api/chat. It exists only in tests. A chat whose first message is "endless" streams until its
 // caller goes away; one whose first message is "stall" sends nothing until its caller goes away,
 // as a model still reading a long prompt does; one whose first message is "crash" answers 500 with
-// Ollama's error. nativeChat describes the other words /api/chat knows.
+// Ollama's error; one whose first message is "retry-after <status> <value>" answers that status
+// with that Retry-After header, on both chat paths (retryAfterAnswer). nativeChat describes the
+// other words /api/chat knows.
 type stubEngine struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
@@ -244,6 +247,9 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 		e.aborted <- content
 		return
 	}
+	if retryAfterAnswer(w, content) {
+		return
+	}
 	if content == "crash" { // Ollama's OpenAI-compatible error for a model runner that stopped
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -296,6 +302,25 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 // index, as Ollama's API documentation shows them, in a line each when streamed. A chat whose
 // last message has the role "tool" gets "It is 11 degrees." in two words.
 // Anything else gets "tok0 tok1 tok2 ".
+// retryAfterAnswer answers a chat whose first message is "retry-after <status> <value>" with that
+// status, a Retry-After header holding value, and an engine error body, and reports whether it did.
+func retryAfterAnswer(w http.ResponseWriter, content string) bool {
+	rest, ok := strings.CutPrefix(content, "retry-after ")
+	if !ok {
+		return false
+	}
+	code, value, _ := strings.Cut(rest, " ")
+	status, err := strconv.Atoi(code)
+	if err != nil {
+		panic("retry-after needs a status: " + content)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", value)
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, `{"error":"server busy, please try again later"}`)
+	return true
+}
+
 func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	if e.plain.Load() {
 		http.NotFound(w, r)
@@ -346,6 +371,9 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	e.started <- content
+	if retryAfterAnswer(w, content) {
+		return
+	}
 	line := func(v map[string]any) []byte {
 		v["model"], v["created_at"] = req.Model, "2026-12-11T10:00:00Z"
 		b, _ := json.Marshal(v)
@@ -982,6 +1010,40 @@ func TestModelsListFiltered(t *testing.T) {
 	}
 	if strings.Contains(a.body(), "qwen2.5") || strings.Contains(a.body(), "llama") {
 		t.Fatalf("unshared models listed: %s", a.body())
+	}
+}
+
+// TestRelaysRetryAfter (#298): an engine's Retry-After in whole seconds reaches the gateway on a
+// 503 or a 429, through the /v1 passthrough (qwen2.5) and Ollama's native chat (Qwen4). A date,
+// a value that is not whole seconds, or another status leaves it out.
+func TestRelaysRetryAfter(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, _ := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen2.5:0.5b", "qwen4:35b-a3b")
+	startRun(t, env)
+	c := gw.next(t)
+	id := uint64(1)
+	for _, model := range []string{"qwen2.5:0.5b", "qwen4:35b-a3b"} {
+		for _, tc := range []struct {
+			status      int
+			value, want string
+		}{
+			{503, "600", "600"},
+			{429, "30", "30"},
+			{503, "0", "0"},
+			{503, "Wed, 23 Dec 2026 07:28:00 GMT", ""},
+			{503, "-5", ""},
+			{503, "1.5", ""},
+			{503, "12345678901", ""},
+			{500, "600", ""},
+		} {
+			a := c.do(id, "POST", "/v1/chat/completions", chatJSON(model, fmt.Sprintf("retry-after %d %s", tc.status, tc.value), false))
+			id++
+			got, has := a.head.Header["Retry-After"]
+			if a.head.Status != tc.status || got != tc.want || has != (tc.want != "") {
+				t.Errorf("%s, %d with Retry-After %q: head %+v, want Retry-After %q", model, tc.status, tc.value, a.head, tc.want)
+			}
+		}
 	}
 }
 

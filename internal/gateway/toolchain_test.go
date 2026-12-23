@@ -354,8 +354,8 @@ func TestToolListKeyed(t *testing.T) {
 		return names, tools, res.body
 	}
 	keyless, _, body := list()
-	if len(keyless) != 7 || slices.Contains(keyless, toolName) {
-		t.Fatalf("keyless list %v, want the seven directory tools", keyless)
+	if len(keyless) != 8 || slices.Contains(keyless, toolName) {
+		t.Fatalf("keyless list %v, want the eight directory tools", keyless)
 	}
 	if !strings.Contains(string(body), `"cacheScope":"public"`) {
 		t.Fatalf("keyless list %s, want cacheScope public", body)

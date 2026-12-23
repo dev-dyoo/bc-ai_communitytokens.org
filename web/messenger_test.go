@@ -1049,3 +1049,34 @@ func TestChatPersonalizationAndIdentityAnchors(t *testing.T) {
 		}
 	}
 }
+
+// TestChatWin95DialogUX verifies #388: Options opens as a classic Win95 dialog with titlebar [x],
+// property-sheet tabs, Apply & Close, OK / Cancel footer, Escape dismissal, chat-header identity
+// pill, and a Back button on developer key paste.
+func TestChatWin95DialogUX(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="options-close"`, `id="options-ok"`, `id="options-cancel"`,
+		`id="identity-apply-close"`, `id="identity-badge"`, `id="key-cancel"`,
+		`role="dialog"`, `role="tablist"`, `role="tabpanel"`, `aria-controls="options-body"`, `data-opt-tab="identity"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`function openOptions(`, `function closeOptions(`, `function setOptionsTab(`,
+		`function cancelKeyPaste(`, `e.key !== "Escape" || e.defaultPrevented`, `optionsOpenVoice`, `ui.identityApplyClose`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.options-titlebar`, `.options-close-btn`, `.options-tabs`, `.options-footer`, `.identity-badge`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

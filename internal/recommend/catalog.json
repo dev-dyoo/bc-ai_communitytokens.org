@@ -188,7 +188,7 @@
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
         "llama-server": "llama-server -hf unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL --port 8080",
-        "ollama": "ollama pull muse-glimmer:30b",
+        "ollama": "ollama pull muse-glimmer-1.5:30b",
         "vllm": "vllm serve meta-models/Muse-Glimmer-1.5-30B --quantization fp8"
       }
     },
