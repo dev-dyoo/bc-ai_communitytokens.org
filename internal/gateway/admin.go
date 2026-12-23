@@ -62,7 +62,12 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   plugins                  list approved plugins: hash, hosts, bound nodes, disabled ones marked
   pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS UTC days, today included (default 7)
-  tool-refusals            count refusals by key label and step, with every box that vouched for each key`
+  tool-refusals            count refusals by key label and step, with every box that vouched for each key
+  gateway-invite NOTE      make a one-time invite for another community gateway to enroll in the Constellation
+  gateways                 list enrolled Constellation gateways with opt-in, status, and URL
+  disable-gateway ID       disable an enrolled Constellation gateway (hides it and refuses heartbeats)
+  enable-gateway ID        re-enable a disabled Constellation gateway
+  remove-gateway ID        remove an enrolled Constellation gateway from this hub`
 
 // tokens is n with its unit.
 func tokens(n int) string {
@@ -533,7 +538,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 	case "timings":
 		return adminTimings(ctx, st, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
-		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals":
+		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals",
+		"gateway-invite", "gateways", "disable-gateway", "enable-gateway", "remove-gateway":
 		return adminTools(ctx, st, cmd, rest, out, now)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
@@ -779,6 +785,79 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 				return err
 			}
 		}
+	case "gateway-invite":
+		note := strings.TrimSpace(strings.Join(rest, " "))
+		if note == "" {
+			return fmt.Errorf("gateway-invite needs NOTE\n%s", AdminUsage)
+		}
+		code := newSecret(prefixGatewayInvite)
+		if err := st.AddGatewayInvite(ctx, hashSecret(code), clip(note), now()); err != nil {
+			return err
+		}
+		return done("%s\n", code)
+	case "gateways":
+		if err := noArgs(); err != nil {
+			return err
+		}
+		gws, err := st.ListConstellationGateways(ctx)
+		if err != nil {
+			return err
+		}
+		if err := done("ID                        STATUS    OPT-IN  URL\n"); err != nil {
+			return err
+		}
+		cur := now().UTC()
+		for _, gw := range gws {
+			status := "offline"
+			if gw.Disabled {
+				status = "disabled"
+			} else if gw.LastHeartbeatAt != nil && cur.Sub(*gw.LastHeartbeatAt) <= constellationOnlineWindow {
+				status = "online"
+			}
+			optIn := "no"
+			if gw.OptInDashboard {
+				optIn = "yes"
+			}
+			if err := done("%-24s  %-8s  %-6s  %s\n", gw.ID, status, optIn, gw.PublicURL); err != nil {
+				return err
+			}
+		}
+	case "disable-gateway":
+		a, err := args(1, "ID")
+		if err != nil {
+			return err
+		}
+		id := a[0]
+		if err := st.SetConstellationDisabled(ctx, id, true); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", id)
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s disabled\n", id)
+	case "enable-gateway":
+		a, err := args(1, "ID")
+		if err != nil {
+			return err
+		}
+		id := a[0]
+		if err := st.SetConstellationDisabled(ctx, id, false); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", id)
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s enabled\n", id)
+	case "remove-gateway":
+		a, err := args(1, "ID")
+		if err != nil {
+			return err
+		}
+		id := a[0]
+		if err := st.DeleteConstellationGateway(ctx, id); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", id)
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s removed\n", id)
 	}
 	return nil
 }
