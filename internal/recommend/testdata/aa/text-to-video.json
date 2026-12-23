@@ -1,0 +1,7 @@
+{
+  "tier": "free",
+  "data": [
+    {"id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d31", "name": "Reelwing 3 (1080p)", "slug": "reelwing-3-1080p", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000031", "name": "Reelwing"}, "elo": 1210, "ci_95": 13},
+    {"id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d32", "name": "Flickerbox 2", "slug": "flickerbox-2", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000032", "name": "Flicker"}, "elo": 1088, "ci_95": 16}
+  ]
+}

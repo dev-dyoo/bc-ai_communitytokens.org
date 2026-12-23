@@ -1,0 +1,9 @@
+{
+  "tier": "free",
+  "data": [
+    {"id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d11", "name": "Pixelmoth 3 (Quality)", "slug": "pixelmoth-3-quality", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000011", "name": "Moth Studio"}, "elo": 1190, "ci_95": 12},
+    {"id": "d77cfc0a-2fa1-4f8e-9f7f-a666b348b1e9", "name": "Sketchfast One", "slug": "sketchfast-one", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000012", "name": "Quickline"}, "elo": 1105, "ci_95": 15},
+    {"id": "d48735c9-9f0f-45b6-ad45-cc03eec252c8", "name": "Brushwind Turbo", "slug": "brushwind-turbo", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000013", "name": "Brushwind"}, "elo": 1010, "ci_95": 9},
+    {"id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d12", "name": "Sketchfast One Pro", "slug": "sketchfast-one-pro", "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000012", "name": "Quickline"}, "elo": 1150, "ci_95": 14}
+  ]
+}

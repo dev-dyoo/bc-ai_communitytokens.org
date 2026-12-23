@@ -1,0 +1,41 @@
+{
+  "tier": "free",
+  "intelligence_index_version": 5.1,
+  "pagination": {"page": 1, "page_size": 4, "total_pages": 3, "has_more": true},
+  "data": [
+    {
+      "id": "79f4d93a-79c0-45cb-a5b0-7435a23ed35a",
+      "name": "Lumen Spark 1.5 (Xhigh)",
+      "slug": "lumen-spark-1-5",
+      "release_date": "2026-11-02",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000001", "name": "Lumen Labs", "color": "#123456"},
+      "evaluations": {"artificial_analysis_intelligence_index": 41.5, "artificial_analysis_coding_index": null},
+      "pricing": {"price_1m_input_tokens": null, "price_1m_output_tokens": null},
+      "performance": {"median_output_tokens_per_second": null}
+    },
+    {
+      "id": "d3592abd-9b12-48be-abef-69e77074771c",
+      "name": "Corvid 35B A3B (Non-reasoning)",
+      "slug": "corvid-35b-a3b-non-reasoning",
+      "release_date": "2026-10-14",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000002", "name": "Corvid Works"},
+      "evaluations": {"artificial_analysis_intelligence_index": 36, "artificial_analysis_coding_index": null},
+      "pricing": {},
+      "performance": {}
+    },
+    {
+      "id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d01",
+      "name": "Heron 120B (High)",
+      "slug": "heron-120b",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000003", "name": "Heronry"},
+      "evaluations": {"artificial_analysis_intelligence_index": 58.2}
+    },
+    {
+      "id": "6a1d0c2e-5b7f-4c3a-8e9d-0f1a2b3c4d02",
+      "name": "Kestrel 12B (Non-reasoning)",
+      "slug": "kestrel-12b",
+      "model_creator": {"id": "0b6e2c1a-1111-4a5e-9c1d-000000000004", "name": "Kestrel AI"},
+      "evaluations": {"artificial_analysis_intelligence_index": null}
+    }
+  ]
+}
