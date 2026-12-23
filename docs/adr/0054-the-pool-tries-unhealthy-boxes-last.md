@@ -28,7 +28,7 @@ to it.
   - A call **served** answered 2xx.
   - A call **failed through the box** when the answer was a 5xx, when the box
     reported an error, timed out or dropped its connection, or when it
-    answered 404, 405 or 415 for a model and an endpoint it advertised.
+    answered 404 or 405 for a model and an endpoint it advertised.
   - A chat was **abandoned** when the caller left it (499) after a long wait
     with no answer. "Abandoned chats" below has the rule.
   - Any other cancel counts on neither side and is reported apart. Other 4xx
@@ -48,6 +48,12 @@ to it.
   when the card has the endpoint and the model's name fits it, or when the
   endpoint is the card's only one. A chat sent to an image model is the
   caller's mistake.
+- **A 415 is no verdict**, on any endpoint. A Whisper server answers it for an
+  audio file it cannot decode, a chat can carry an image the engine cannot
+  read, and image, speech and video bodies reach the engine as the caller
+  wrote them. A box whose endpoint answers every call with 415 therefore keeps
+  a clean record. The pool still rests it for 5 minutes after each one, as
+  before.
 - **Failures the pool covered.** When a box's relay fails and another box
   answers, the ledger holds one row, the answering box's. The gateway notes
   the failure in a new table, `relay_failures`: time, box and model. A ledger
@@ -60,7 +66,9 @@ to it.
   wait runs from the box's slot, so time in the queue is not the box's. A
   stream that has sent only reasoning has not begun to answer. Image, audio
   and video calls never count, nor does a chat sent to an image, audio, video
-  or embedding model. The request's `stream` flag and the slot's time are lost
+  or embedding model. A caller who stays connected and stops reading ends the
+  call themselves when a write to them times out after 30 seconds, and that
+  says nothing about the box. The request's `stream` flag and the slot's time are lost
   once a call ends with no answer, so the gateway judges it when it writes the
   row, in `usage.abandoned`. Rows from before the column count as not
   abandoned.
@@ -90,11 +98,19 @@ to it.
   | `healthWaitLine` | 60 seconds, for a chat in one body | The caller sees nothing until the whole answer is written, so the line leaves room for a long answer on a modest box. A streamed chat uses `healthWordLine`. The 14 calls in #391 each ended at 180 seconds, the client's own limit. |
   | `healthEvery` | 15 seconds | The pool reads the ledger at most once in this time. |
 
-- **The order.** A box and model past a line sorts after every ordinary
-  candidate, ahead of ADR 0016's rules on fit, free slots and load, which then
-  order each part. It stays a candidate: it serves when it is the only one
-  able to, and when every ordinary box is busy the call goes to it at once
-  and joins no queue. Cooldowns work as before, so a box in a cooldown is
+- **The order.** ADR 0016's rule on fit comes first: for `auto` on an image,
+  audio or video endpoint, a box whose model fits goes ahead of one whose
+  model does not, whatever their records. A box with the wrong kind of model
+  can answer 400, which reaches the caller. Among boxes that fit alike, a box
+  and model past a line sorts after every ordinary one, and ADR 0016's rules
+  on free slots and load then order each part. It stays a candidate: it serves
+  when it is the only one able to, and when every ordinary box is busy the
+  call goes to it at once and joins no queue.
+- **When every box is busy**, the call queues by fit and load alone, as before
+  this change, so a record makes no caller wait in a longer queue. The cost: a
+  box that goes last can still draw a queued call when its queue is the
+  shorter, and a slow or stuck one then keeps that caller waiting.
+- **What stays the same.** Cooldowns work as before, so a box in a cooldown is
   still tried after one that goes last and is not resting. A call to a box's
   own host is unchanged.
 - **The way back.** Results older than the window count for nothing, so the
@@ -107,8 +123,14 @@ to it.
   public figure changes. New failures count as usual. The mark goes with the
   box's row when its name is released.
 - **The cost.** One pool call in 15 seconds reads the record, by the time
-  index, while the others order by the copy before it. When the read fails,
-  the pool orders as ADR 0016 says and logs one line for that read.
+  index, while the others order by the copy before it. The read holds the
+  store's one connection (`SetMaxOpenConns(1)`), so every other store call,
+  the key check of each request among them, waits until it ends. Measured on an
+  Apple laptop, the read took 6 ms with 3,000 calls in the window, about 65 ms
+  with 30,000 and about 820 ms with 300,000. The 500 rows in #391 span about
+  three days, so today's cost is small. Revisit this as traffic nears tens of
+  thousands of calls a day. When the read fails, the pool orders as ADR 0016
+  says and logs one line for that read.
 - **The switch.** `admin health-order off` gives every box normal turns within
   15 seconds, with no deploy. It is the `health_order` setting (ADR 0009), on
   while unset.
@@ -133,8 +155,6 @@ to it.
   counts as a failure.
 - `usage` grows by two integers a row and `boxes` by one. `relay_failures` grows by one small row
   for each covered failure, and nothing prunes it.
-- On a test database with 30,000 calls in the window, the read took about
-  55 ms on an Apple laptop.
 
 ## Options turned down
 

@@ -272,8 +272,9 @@ box was created. The figures are the operator's, as the timings are (ADR
 - `CALLS` is every call, with the failed tries the pool covered on another
   box. Those have no ledger row.
 - `FAULTS` is the calls that failed through the box, out of those it served or
-  failed: a 5xx, a relay that broke, or a 404, 405 or 415 for a model and
-  endpoint it advertised.
+  failed: a 5xx, a relay that broke, or a 404 or 405 for a model and endpoint
+  it advertised. A 415 counts under `OTHER`, since the caller's file can cause
+  it.
 - `ABANDONED` is the chats the caller left with no answer word and no tool
   call, after 15 s for a stream or 60 s for an answer in one body, counted
   from the box's slot. Its total adds them to the served and failed calls.

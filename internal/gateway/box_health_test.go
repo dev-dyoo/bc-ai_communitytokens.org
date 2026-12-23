@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql" //nolint:depguard // the fault column is read through a connection of its own, as the admin command's process does
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -393,7 +394,7 @@ func TestCoveredRelayFailureCounts(t *testing.T) {
 
 // TestLedgerNamesTheFault (#391): a row's box_fault says whether the call failed through the box,
 // on the box's host and in the pool. An engine's 503 with Retry-After is a planned rest (#298), and
-// a 404, 405 or 415 counts for a model and an endpoint the box advertised together.
+// a 404 or 405 counts for a model and an endpoint the box advertised together. A 415 never counts.
 func TestLedgerNamesTheFault(t *testing.T) {
 	for _, route := range []string{"box", "pool"} {
 		t.Run(route, func(t *testing.T) {
@@ -427,6 +428,8 @@ func TestLedgerNamesTheFault(t *testing.T) {
 				{answer{0, ""}, pathChatCompletions, healthModel, "502 true"},
 				{answer{404, ""}, pathChatCompletions, healthModel, "404 true"},
 				{answer{404, ""}, pathChatCompletions, "flux", "404 false"}, // an image model asked to chat
+				{answer{405, ""}, pathChatCompletions, healthModel, "405 true"},
+				{answer{415, ""}, pathChatCompletions, healthModel, "415 false"}, // an image the engine cannot read
 				{answer{400, ""}, pathChatCompletions, healthModel, "400 false"},
 				{answer{429, "30"}, pathChatCompletions, healthModel, "429 false"},
 				{answer{404, ""}, pathImagesGenerations, healthModel, "404 false"}, // an endpoint the card leaves out
@@ -446,6 +449,123 @@ func TestLedgerNamesTheFault(t *testing.T) {
 				t.Errorf("rows\n got %q\nwant %q", got, want)
 			}
 		})
+	}
+}
+
+// TestUndecodableAudioIsNoFault (#391): a Whisper server answers 415 for an audio file it cannot
+// decode, which is the caller's file. A 404 for the endpoint its box advertised still counts.
+func TestUndecodableAudioIsNoFault(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock(), quietHub)
+	card := unifiedCard("host", []string{"whisper-1"}, []string{"transcriptions"})
+	en := e.enroll("box-one", card, "")
+	var status atomic.Int32
+	serveFakeAgent(t, e.connectCard("box-one", en.token, true, &card), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return int(status.Load()), map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"detail":"Failed to decode audio"}`)}
+	})
+	key := issueConsumerKey(t, e)
+	var want []string
+	for _, tc := range []struct {
+		status int32
+		row    string
+	}{{415, "box-one 415 false"}, {404, "box-one 404 true"}} {
+		status.Store(tc.status)
+		ct, body := multipartUpload(t, "whisper-1")
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, pathAudioTranscriptions, bytes.NewReader(body))
+		r.Host = "box-one.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", ct)
+		e.serve(r).want(t, int(tc.status))
+		want = append(want, tc.row)
+	}
+	if got := e.faultRows(); !slices.Equal(got, want) {
+		t.Errorf("rows %q, want %q", got, want)
+	}
+}
+
+// TestAutoFitComesBeforeHealth (#391): for "auto" on a media endpoint a box whose model fits goes
+// ahead of one whose model does not, even when it goes last among the boxes that fit. The other
+// box's 400 would reach the caller.
+func TestAutoFitComesBeforeHealth(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock(), quietHub)
+	connect := func(name, model string, status int) {
+		card := unifiedCard("host-"+name, []string{model}, []string{"chat", "images"})
+		en := e.enroll(name, card, "")
+		serveFakeAgent(t, e.connectCard(name, en.token, true, &card), func(proto.Frame) (int, map[string]string, [][]byte) {
+			return status, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"data":[{"b64_json":"AA=="}]}`)}
+		})
+	}
+	connect("box-bad", "flux", 200)
+	connect("box-chat", healthModel, 400)
+	p := &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}
+	u := fault(502, true)
+	u.Model = "flux"
+	p.seed(6, u)
+	for i := range 2 {
+		if r := p.post(t.Context(), "", pathImagesGenerations, "auto"); r.status != 200 || r.hdr.Get("X-CT-Box") != "box-bad" {
+			t.Errorf("call %d: %d from %q, want 200 from box-bad, the one box with an image model", i, r.status, r.hdr.Get("X-CT-Box"))
+		}
+	}
+	connect("box-good", "sdxl", 200)
+	for i := range 3 {
+		if r := p.post(t.Context(), "", pathImagesGenerations, "auto"); r.status != 200 || r.hdr.Get("X-CT-Box") != "box-good" {
+			t.Errorf("call %d with a second image box: %d from %q, want 200 from box-good", i, r.status, r.hdr.Get("X-CT-Box"))
+		}
+	}
+}
+
+// TestQueuedCallJoinsTheShorterQueue (#391): when every box is busy, a call queues by load alone, so
+// it waits no longer behind a box's record than it did before there was one.
+func TestQueuedCallJoinsTheShorterQueue(t *testing.T) {
+	p := newHealthPool(t, func(c *proto.Card) { c.Slots = 1 })
+	p.seed(6, fault(502, true))
+	entered, gate := make(chan struct{}, 8), make(chan struct{})
+	hold := healthAnswer(func(*fakeAgent, proto.Frame) int { entered <- struct{}{}; <-gate; return 200 })
+	p.bad.Store(hold)
+	p.good.Store(hold)
+	var wg sync.WaitGroup
+	send := func(box string) { wg.Go(func() { p.post(t.Context(), box, pathChatCompletions, healthModel) }) }
+	for _, box := range []string{"box-bad", "box-good", "box-good", "box-good"} {
+		send(box)
+	}
+	waitFor(t, "both boxes busy, two calls queued on box-good", func() bool { return len(entered) == 2 && p.hub.Queue("box-good") == 2 })
+	send("")
+	waitFor(t, "the pool call to queue", func() bool { return p.hub.Queue("box-good")+p.hub.Queue("box-bad") == 3 })
+	if n := p.hub.Queue("box-bad"); n != 1 {
+		t.Errorf("box-bad's queue holds %d calls and box-good's %d, want the pool call on box-bad, the shorter", n, p.hub.Queue("box-good"))
+	}
+	close(gate)
+	wg.Wait()
+}
+
+// stalledWriter is a caller who stops reading: each write waits out WriteTimeout and fails, and the
+// server then cancels the request's context, as net/http does after a failed write.
+type stalledWriter struct {
+	*httptest.ResponseRecorder
+	clock  *fakeClock
+	cancel context.CancelFunc
+}
+
+func (s *stalledWriter) Write([]byte) (int, error) {
+	s.clock.set(s.clock.Now().Add(30 * time.Second))
+	s.cancel()
+	return 0, errors.New("i/o timeout")
+}
+
+// TestStalledReaderIsNoAbandonment (#391): a caller who stops reading a stream ends the call
+// themselves, however long the write waited, so the row says nothing against the box.
+func TestStalledReaderIsNoAbandonment(t *testing.T) {
+	p, a := oneBox(t)
+	serveFakeAgent(t, a, func(f proto.Frame) (int, map[string]string, [][]byte) {
+		return 200, map[string]string{"Content-Type": "text/event-stream"}, [][]byte{sseData(`{"reasoning":"Hmm"}`)}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, pathChatCompletions, strings.NewReader(chatBody(healthModel, "q", true)))
+	r.Host = "box-one.communitytokens.org"
+	r.Header.Set("Authorization", "Bearer "+p.key)
+	p.gw.ServeHTTP(&stalledWriter{httptest.NewRecorder(), p.clock, cancel}, r)
+	if got := p.faultRows(); !slices.Equal(got, []string{"box-one 499 false"}) || p.abandonedRows() != 0 {
+		t.Errorf("rows %q with %d abandoned, want one 499 and none abandoned", got, p.abandonedRows())
 	}
 }
 

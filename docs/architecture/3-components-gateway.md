@@ -241,14 +241,14 @@ The hub keeps the latest `loaded` frame of each box's open connection in memory,
 
 The boxes that can serve a pool call are ordered by these rules, in turn (`unifiedCandidates`, `internal/gateway/unified.go`; ADR 0016 and ADR 0054):
 
-1. A box and model with a poor record goes after every ordinary one. The record is the last 24 hours, and it needs at least 6 calls. It is poor when more than one served or failed call in three failed through the box; when more than half of the served, failed and abandoned calls failed or were abandoned; or when the median first answer word of its streamed chats came later than 15 s after the slot was granted. A chat is abandoned when the caller leaves with no word and no tool call, 15 s after the slot for a stream or 60 s for an answer in one body. Bad requests, 429 and other cancels count on neither side, and image, audio and video models are judged on failures alone. `admin box-health-reset BOX` starts a box's record afresh.
-2. For `auto` on an image, audio or video endpoint, a model whose name fits the endpoint goes first.
+1. For `auto` on an image, audio or video endpoint, a model whose name fits the endpoint goes first.
+2. A box and model with a poor record goes after every ordinary one. The record is the last 24 hours, and it needs at least 6 calls. It is poor when more than one served or failed call in three failed through the box; when more than half of the served, failed and abandoned calls failed or were abandoned; or when the median first answer word of its streamed chats came later than 15 s after the slot was granted. A chat is abandoned when the caller leaves with no word and no tool call, 15 s after the slot for a stream or 60 s for an answer in one body. Bad requests, 415, 429 and other cancels count on neither side, and image, audio and video models are judged on failures alone. `admin box-health-reset BOX` starts a box's record afresh.
 3. A box with a free slot goes ahead of a full one, then the one with fewer calls running and waiting, then the one with more free slots.
 4. Equal boxes take turns.
 
-Boxes in a cooldown come after all the others. The router first tries each box without waiting for a slot, so an idle box that goes last takes the call when every other box is busy. When all are busy, the call queues on the first in the order. A call to a box's own host skips these rules.
+Boxes in a cooldown come after all the others. The router first tries each box without waiting for a slot, so an idle box that goes last takes the call when every other box is busy. When all are busy, the call queues on the first in the order without rule 2, so a record sends no caller to a longer queue. A call to a box's own host skips these rules.
 
-The router reads the records at most once in 15 s, through the time index, and orders by the copy it holds. When the read fails, or after `admin health-order off`, rule 1 is left out (`internal/gateway/box_health.go`, `internal/store/health.go`).
+The router reads the records at most once in 15 s, through the time index, and orders by the copy it holds. When the read fails, or after `admin health-order off`, rule 2 is left out (`internal/gateway/box_health.go`, `internal/store/health.go`).
 
 ## Database tables
 

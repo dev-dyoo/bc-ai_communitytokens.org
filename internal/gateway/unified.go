@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -402,6 +403,9 @@ type unifiedCandidate struct {
 	box   string
 	model string
 	snap  boxSnapshot
+	// queueRank is the candidate's place by fit and load alone, which orders the busy boxes a call
+	// may queue on.
+	queueRank int
 }
 
 // callerAccess holds one caller's trust across the candidate boxes of one request, so keyTrustOf
@@ -690,34 +694,22 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		cands = append(cands[offset:], cands[:offset]...)
 	}
 
-	capRE, goLast := capModelRE[reqCap], g.goLast(sctx)
-	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
-		// A box and model past a health line comes after every ordinary one, busy or free, and stays
-		// a candidate: Pass 1 of the dispatch reaches it while the others are busy (ADR 0054).
-		aLast, bLast := goLast[boxModel{a.box, a.model}], goLast[boxModel{b.box, b.model}]
-		if aLast != bLast {
-			if bLast {
-				return -1
-			}
-			return 1
+	// byFit puts a box whose model fits the endpoint first when "auto" picked the model.
+	capRE := capModelRE[reqCap]
+	byFit := func(a, b unifiedCandidate) int {
+		if reqModel != unifiedModelAuto || capRE == nil {
+			return 0
 		}
-		if reqModel == unifiedModelAuto && capRE != nil {
-			aMatch := capRE.MatchString(a.model)
-			bMatch := capRE.MatchString(b.model)
-			if aMatch != bMatch {
-				if aMatch {
-					return -1
-				}
-				return 1
-			}
+		return trueFirst(capRE.MatchString(a.model), capRE.MatchString(b.model))
+	}
+	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
+		if c := byFit(a, b); c != 0 {
+			return c
 		}
 		aFree := a.snap.running < max(a.snap.slots, 1)
 		bFree := b.snap.running < max(b.snap.slots, 1)
-		if aFree != bFree {
-			if aFree {
-				return -1
-			}
-			return 1
+		if c := trueFirst(aFree, bFree); c != 0 {
+			return c
 		}
 		aLoad := a.snap.running + a.snap.queue
 		bLoad := b.snap.running + b.snap.queue
@@ -731,7 +723,28 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		}
 		return 0
 	})
+	for i := range cands {
+		cands[i].queueRank = i
+	}
+	// Then a box and model past a health line goes after every ordinary one that fits as well, busy or
+	// free (ADR 0054). It stays a candidate: Pass 1 of the dispatch reaches it while the others are
+	// busy, and Pass 2 queues by queueRank, the order without this rule.
+	goLast := g.goLast(sctx)
+	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
+		return cmp.Or(byFit(a, b), trueFirst(!goLast[boxModel{a.box, a.model}], !goLast[boxModel{b.box, b.model}]))
+	})
 	return cands, skippedVouched, skippedTools, nil
+}
+
+// trueFirst compares two answers for a sort that puts true ahead of false.
+func trueFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
 }
 
 type failedUnifiedAttempt struct {
@@ -955,7 +968,9 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		}
 
 		// Pass 2: every live candidate in this group was busy; queue on the least-loaded one
-		// (and fail over if it drops or rejects the request).
+		// (and fail over if it drops or rejects the request). A box's health record plays no part
+		// here, so it makes no caller wait in a longer queue.
+		slices.SortStableFunc(busy, func(a, b prepared) int { return a.cand.queueRank - b.cand.queueRank })
 		for i, prep := range busy {
 			if ctx.Err() != nil {
 				return false, false

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,11 +149,13 @@ func (p *Proxy) leftBlame(box, model string, req proto.Frame, slotAt time.Time, 
 	return blameAbandoned
 }
 
-// answerFault reports whether an answer's status is the box's failure: a 5xx, or a 404, 405 or 415
-// for a model and endpoint it advertised. A 503 with Retry-After is a planned rest (#298), which
-// the pool honours, and no failure.
+// answerFault reports whether an answer's status is the box's failure: a 5xx, or a 404 or 405 for a
+// model and endpoint it advertised. A 503 with Retry-After is a planned rest (#298), which the pool
+// honours, and no failure. A 415 is no verdict on any endpoint: the caller's content can cause it,
+// such as an audio file a Whisper server cannot decode or an image in a chat, and image, speech and
+// video bodies reach the engine as the caller wrote them.
 func (p *Proxy) answerFault(box, model, path string, status int, header map[string]string) bool {
-	if isUnsupportedCapStatus(status) {
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 		return advertises(p.hub.capabilities(box), model, capabilityForPath(path))
 	}
 	return status >= 500 && retryAfterOf(status, header) == ""

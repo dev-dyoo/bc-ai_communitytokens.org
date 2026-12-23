@@ -630,8 +630,21 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 	// left is the blame when the caller leaves. An answer in one body has come whole by now, since Do
 	// waits for the first body frame; a stream has begun to answer at its first word or tool call.
 	left := func() blame { return p.leftBlame(box, model, req, s.slotAt, !m.sse || m.answered) }
-	if out(nil) != nil {
-		return statusOf(context.Canceled), m, false, left()
+	// send is out with the blame when the write fails. A caller who stops reading ends the call
+	// themselves, so a failed write says nothing about the box unless the caller had gone before it.
+	// The context is read first, since net/http cancels it after a failed write.
+	send := func(b []byte) (ok bool, why blame) {
+		gone := ctx.Err() != nil
+		if out(b) == nil {
+			return true, blameNone
+		}
+		if gone {
+			return false, left()
+		}
+		return false, blameNone
+	}
+	if ok, why := send(nil); !ok {
+		return statusOf(context.Canceled), m, false, why
 	}
 	for {
 		chunk, err := s.Next(ctx)
@@ -650,8 +663,8 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 			return statusOf(err), m, false, why
 		}
 		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
-		if out(chunk) != nil {
-			return statusOf(context.Canceled), m, false, left()
+		if ok, why := send(chunk); !ok {
+			return statusOf(context.Canceled), m, false, why
 		}
 	}
 }

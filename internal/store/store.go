@@ -166,7 +166,8 @@ var addedColumns = [][3]string{
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
 	{"boxes", "switched_off", "INTEGER NOT NULL DEFAULT 0"},        // 1 while the steward has the box switched off (box-off); box-on sets 0
-	// A relayed call's per-hop marks (Hops), for admin timings alone; NULL when unknown.
+	// A relayed call's per-hop marks (Hops), for admin timings (HopTimings) and the boxes' health
+	// record (BoxHealth) alone; NULL when unknown.
 	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival
 	{"usage", "sent_ms", "INTEGER"},                    // the request frame went to the agent
 	{"usage", "first_byte_ms", "INTEGER"},              // the first body frame came back
@@ -340,8 +341,9 @@ type Usage struct {
 	Abandoned        bool  // the caller left a chat after a long wait with no answer; for the operator alone (BoxHealth)
 }
 
-// Hops are one relayed call's per-hop timings, counts of milliseconds for the operator alone
-// (admin timings), each nil when unknown. The gateway's marks count from the call's arrival on
+// Hops are one relayed call's per-hop timings, counts of milliseconds each nil when unknown. No
+// public view reads them: admin timings does (HopTimings), and so does the health record behind
+// admin box-health and the pool's order (BoxHealth). The gateway's marks count from the call's arrival on
 // the gateway's clock. The agent's count from when its req frame arrived, on the agent's clock,
 // so the two clocks need not agree; an agent older than these marks sends none.
 type Hops struct {
