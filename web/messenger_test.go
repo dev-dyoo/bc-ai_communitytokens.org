@@ -964,3 +964,45 @@ func TestChatRememberSessionKey(t *testing.T) {
 		}
 	}
 }
+
+// TestChatVoiceAndSimpleMode verifies the messenger defaults to George (bm_george) for Kokoro TTS,
+// hides extra media buttons behind Advanced mode, and provides Text and hands-free Voice modes.
+func TestChatVoiceAndSimpleMode(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="tts-voice"`, `value="bm_george" selected`, `George (British male)`,
+		`id="chat-mode-text"`, `id="chat-mode-voice"`,
+		`id="advanced-toggle"`, `id="advanced-mode-check"`,
+		`id="compose-advanced" class="compose-advanced" hidden`,
+		`id="voice-stage" class="voice-stage" role="region" aria-label="Hands-free voice chat" hidden`,
+		`id="voice-talk-btn"`, `id="voice-pause-btn"`, `id="voice-to-text-btn"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`const DEFAULT_TTS_VOICE = "bm_george";`,
+		`function selectedVoice(`,
+		`function speechPlainText(`,
+		`function setAdvancedMode(`,
+		`function setInteractionMode(`,
+		`function startHandsFreeListening(`,
+		`function stopHandsFree(`,
+		`voice: selectedVoice(p)`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	if strings.Contains(js, `voice: "alloy"`) {
+		t.Error(`messenger.js should not hardcode voice: "alloy"`)
+	}
+	for _, want := range []string{
+		`.chat-mode-switch`, `.compose-advanced`, `.voice-stage`, `.voice-talk-btn`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

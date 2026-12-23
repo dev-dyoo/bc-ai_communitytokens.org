@@ -17,7 +17,7 @@ import (
 )
 
 // Frame is one message on the agent connection. T is one of:
-// hello welcome req head body end error cancel ping pong loaded.
+// hello welcome req head body end error cancel ping pong loaded notice.
 type Frame struct {
 	T      string            `json:"t"`
 	ID     uint64            `json:"id,omitempty"`
@@ -32,6 +32,23 @@ type Frame struct {
 	// Loaded names the shared models the engine has loaded, in card order; loaded only, and empty
 	// when none is. The gateway keeps it in memory to route "auto" and shows it on no page.
 	Loaded []string `json:"loaded,omitempty"`
+	// Notice carries a gateway-to-agent update or operator message on "welcome" (advisory) or on a
+	// dedicated "notice" frame (live broadcast or unsupported-version refusal before closing).
+	Notice *Notice `json:"notice,omitempty"`
+}
+
+// Notice is a gateway-to-agent message explaining an available update, an unsupported agent
+// version, or another operator notice so box providers and supervisors know why a node cannot
+// serve and how to update.
+type Notice struct {
+	Level          string `json:"level"`                     // "info", "advisory", or "required"
+	Code           string `json:"code,omitempty"`            // e.g. "update_available", "unsupported_version", "gateway_notice"
+	CurrentVersion string `json:"current_version,omitempty"` // agent version reported in hello
+	MinVersion     string `json:"min_version,omitempty"`     // minimum supported version when enforced
+	LatestVersion  string `json:"latest_version,omitempty"`  // newest published agent version
+	Message        string `json:"message"`                   // human-readable explanation
+	UpdateCommand  string `json:"update_command,omitempty"`  // recommended command to update
+	DocsURL        string `json:"docs_url,omitempty"`        // optional release or update link
 }
 
 // Timing is the agent's own clock on one call, carried on its end frame: milliseconds from when
@@ -132,12 +149,17 @@ type Card struct {
 }
 
 type Hardware struct {
-	Chip     string
-	MemoryGB int
-	GPU      string
-	GPUCores int
-	OS       string
-	Arch     string
+	Chip               string
+	MemoryGB           int
+	GPU                string
+	GPUCores           int
+	OS                 string
+	Arch               string
+	MemoryArchitecture string `json:"memory_architecture,omitempty"` // "unified" or "discrete"
+	GPUVendor          string `json:"gpu_vendor,omitempty"`          // "apple", "nvidia", "amd", "intel"
+	GPUCount           int    `json:"gpu_count,omitempty"`           // number of detected GPUs
+	GPUVRAMGB          int    `json:"gpu_vram_gb,omitempty"`         // total discrete GPU VRAM in GB
+	GPUAllocatableGB   int    `json:"gpu_allocatable_gb,omitempty"`  // usable GPU memory budget in GB
 }
 
 type EngineInfo struct {

@@ -64,6 +64,12 @@ type Hub struct {
 	VideoTotal   time.Duration // longest /v1/videos request, counted from when it is relayed (0 falls back to Total)
 	SendTimeout  time.Duration // deadline for each frame written to an agent
 	CardEvery    time.Duration // a hello after a connection's first replaces the box's card at most this often
+	// Version policy for connecting agents (ADR 0044). Empty MinAgentVersion accepts every version.
+	MinAgentVersion     string
+	LatestAgentVersion  string
+	LatestAgentRevision string
+	UpdateReason        string
+	UpdateURL           string
 	// After fires after d on the hub's clock. It drives the queue wait and the heartbeat, so tests
 	// can pair it with the now func passed to NewHub.
 	After func(d time.Duration) <-chan time.Time
@@ -516,8 +522,21 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		_ = ac.ws.Close(websocket.StatusPolicyViolation, "expected hello with a card")
 		return
 	}
+	notice, closeReason, unsupported := h.evaluateAgentVersion(hello.Card.AgentVersion)
+	if unsupported {
+		if versionAtLeast(hello.Card.AgentVersion, noticeFrameSince) && notice != nil {
+			_ = h.send(ctx, ac, proto.Frame{T: "notice", Notice: notice})
+		}
+		_ = ac.ws.Close(websocket.StatusPolicyViolation, closeReason)
+		h.logf("box %s: refused unsupported ct-agent %q (min %s)", box.Name, hello.Card.AgentVersion, h.MinAgentVersion)
+		return
+	}
 	h.setCard(ctx, box.Name, hello.Card, true)
-	if err := h.send(ctx, ac, proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}); err != nil {
+	welcome := proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}
+	if notice != nil {
+		welcome.Notice = notice
+	}
+	if err := h.send(ctx, ac, welcome); err != nil {
 		return
 	}
 	connected := h.now()

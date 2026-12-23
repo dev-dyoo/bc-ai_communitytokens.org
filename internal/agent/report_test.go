@@ -259,8 +259,14 @@ func TestRunReportsEngineLost(t *testing.T) {
 	if call["outcome"] != "failed" || call["error"] != "engine unavailable" || call["status"] != nil {
 		t.Errorf("failed call %v", call)
 	}
-	if lost := ofType(t, evs, "engine_lost"); len(lost) != 1 || lost[0]["engine_url"] != front.srv.URL {
-		t.Errorf("engine_lost lines %v", lost)
+	// callEnded writes call before engine_lost, so wait for engine_lost before checking it or
+	// bringing the engine back.
+	lost := waitType(t, evs, "engine_lost", 1)
+	if lost["engine_url"] != front.srv.URL {
+		t.Errorf("engine_lost %v", lost)
+	}
+	if allLost := ofType(t, evs, "engine_lost"); len(allLost) != 1 {
+		t.Errorf("engine_lost lines %v", allLost)
 	}
 
 	front.down.Store(false)

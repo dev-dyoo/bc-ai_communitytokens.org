@@ -73,6 +73,7 @@ func main() {
 
 type serveConfig struct {
 	db, listen, internalListen, dl, domain, origin, donate, receiptKey string
+	minAgentVersion, latestAgentVersion, updateReason                  string
 }
 
 // receiptKeyFile is the receipt key's file name beside the database when --receipt-key is unset.
@@ -94,6 +95,10 @@ func parseServe(args []string) (serveConfig, error) {
 		"https://donate.stripe.com/...; unset, the page shows none")
 	fs.StringVar(&c.receiptKey, "receipt-key", "", "the gateway's Ed25519 receipt key, made with mode 0600 when absent\n"+
 		"(default "+receiptKeyFile+" beside --db)")
+	fs.StringVar(&c.minAgentVersion, "min-agent-version", "", "oldest ct-agent MAJOR.MINOR.PATCH accepted; unset accepts every version")
+	fs.StringVar(&c.latestAgentVersion, "latest-agent-version", "", "latest published ct-agent MAJOR.MINOR.PATCH for advisory update notices\n"+
+		"(default: this gateway's stamped release version)")
+	fs.StringVar(&c.updateReason, "update-reason", "", "optional explanation included in required or advisory agent update notices")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -113,6 +118,16 @@ func parseServe(args []string) (serveConfig, error) {
 // dashboard and the messenger, for c on st. The node hub signs receipts with key.
 func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.PrivateKey) (*gateway.Hub, *gateway.NodeHub, *gateway.Gateway, error) {
 	hub := gateway.NewHub(ctx, st, time.Now)
+	hub.MinAgentVersion = c.minAgentVersion
+	hub.LatestAgentVersion = c.latestAgentVersion
+	if hub.LatestAgentVersion == "" && version != "dev" {
+		hub.LatestAgentVersion = version
+	}
+	if revision != "" && revision != "dev" {
+		hub.LatestAgentRevision = revision
+	}
+	hub.UpdateReason = c.updateReason
+	hub.UpdateURL = c.origin
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = c.domain
 	gw := gateway.NewGateway(hub, proxy)

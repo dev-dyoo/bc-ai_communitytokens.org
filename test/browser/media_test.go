@@ -819,7 +819,12 @@ func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 			!!cap && cap.textContent.includes("box-image");
 	})()`, 15*time.Second)
 
-	// 4. One-tap Image button mode (#mode-image) -> sends directly to box-image without /image.
+	// 4. Advanced mode hides extra media buttons by default; opening Advanced reveals #mode-image.
+	if !p.check("advanced hidden by default", `document.querySelector("#compose-advanced").hidden === true && document.querySelector("#voice-stage").hidden === true`) {
+		t.Error("expected #compose-advanced and #voice-stage hidden by default")
+	}
+	p.click("#advanced-toggle")
+	p.wait("advanced tools shown", `document.querySelector("#compose-advanced").hidden === false`, 5*time.Second)
 	p.click("#mode-image")
 	p.wait("image mode active", `document.querySelector("#mode-image").getAttribute("aria-pressed") === "true"`, 5*time.Second)
 	p.send("Neon Vancouver skyline", true)

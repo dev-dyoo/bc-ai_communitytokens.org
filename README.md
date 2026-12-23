@@ -38,6 +38,10 @@
 
 ---
 
+## Why
+
+Community Tokens puts people in control of the intelligence they use. Members share the models on their own computers, and the network brings their judgement and those models together.
+
 ## How Public AI works
 
 <table>
@@ -172,7 +176,7 @@ go run ./cmd/ct-gateway serve \
 | `internal/badges` | Retro 88x31 badge and modality-sticker definitions and award rules |
 | `internal/hw` | Hardware detection for box cards |
 | `web/` | Retro Windows-98 site: landing page, dashboard, messenger, BrowserNode.exe, HeroProfile.exe, showcase, badges, leaderboard, donate |
-| `examples/` | Multi-node agent examples: portfolio builder, photo catalog, community chronicles, CivicBrief (Vancouver council votes from the City's open data, every roll call kept), Modelfiles |
+| `examples/` | Multi-node agent examples: portfolio builder, photo catalog, community chronicles, `FieldGuide.exe` (`examples/field-guide.py`, Pacific Northwest illustrated public art field guide from City of Vancouver Open Data), `ResilienceKit.exe` (`examples/resilience-kit.py`), CivicBrief (Vancouver council votes from the City's open data, every roll call kept), Modelfiles |
 | `deploy/` | Production deploy script, `install.sh`, Caddyfile and systemd units |
 | `docs/` | Architecture guides, ADRs (`docs/adr/`), `operations.md` and `repo-settings.md` |
 | `test/` | Integration, end-to-end and headless Chrome browser tests |
@@ -222,7 +226,7 @@ go run ./cmd/ct-gateway serve \
 - **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Protects original visual assets under `web/img/`, `web/chat/img/` and `tools/art/`, including April's mascots, pixel badges, stickers and banners.
 - **Third-party components:** Go modules, web fonts (`web/fonts/OFL-*.txt`) and vendored `@mlc-ai/web-llm` (`web/vendor/LICENSE-web-llm.txt`, Apache-2.0) keep their own licences.
 - **Partner logos:** the logos under `web/img/partners/` belong to their owners and sit outside both licences ([ADR 0027](docs/adr/0027-partner-logos-sit-outside-the-artwork-licence.md)).
-- **City of Vancouver data:** the council voting records under `test/integration/testdata/civic-brief/` are under the [Open Government Licence - Vancouver](https://opendata.vancouver.ca/pages/licence/) (see that folder's `README.md`).
+- **City of Vancouver data:** the council voting records under `test/integration/testdata/civic-brief/` and public art records fetched by `examples/field-guide.py` are under the [Open Government Licence - Vancouver](https://opendata.vancouver.ca/pages/licence/) (see `test/integration/testdata/civic-brief/README.md`).
 
 ---
 

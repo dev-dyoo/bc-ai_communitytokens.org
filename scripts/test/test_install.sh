@@ -317,5 +317,17 @@ for cut in $((size / 4)) $((size / 2)) $((size * 3 / 4)) $((size - last)); do
 	expect "install.sh cut to ${cut} of ${size} bytes downloads and runs nothing" untouched
 done
 
+# One-command update mode: --update refreshes the binary without running enroll or run, and keeps
+# the installed binary untouched if the download is tampered.
+newhome
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+expect "--update installs the agent without enrolling" installed linux-amd64
+expect "--update runs version check and skips enroll/run" ran "linux-amd64 version"
+printf '#!/bin/sh\nexit 0\n' >"${dl}/ct-agent-linux-amd64"
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+stage
+expect "--update refuses a tampered download" failed_with "does not match"
+expect "--update keeps the installed agent after a tampered download" installed linux-amd64
+
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

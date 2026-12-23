@@ -29,9 +29,9 @@ type Showcase struct {
 	HTML       string
 }
 
-// UpsertShowcase inserts or updates s and keeps at most maxRows most recent showcases in SQLite.
-// If another owner_id already owns s.ID, returns ErrShowcaseOwner without modifying the database.
-func (s *Store) UpsertShowcase(ctx context.Context, sc Showcase, maxRows int) error {
+// UpsertShowcase inserts or updates sc in SQLite, keeping every published showcase.
+// If another owner_id already owns sc.ID, returns ErrShowcaseOwner without modifying the database.
+func (s *Store) UpsertShowcase(ctx context.Context, sc Showcase) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -67,15 +67,6 @@ ON CONFLICT(id) DO UPDATE SET
 		sc.UpdatedAt.UnixNano(), sc.HTML)
 	if err != nil {
 		return err
-	}
-	if maxRows > 0 {
-		_, err = tx.ExecContext(ctx, `
-DELETE FROM showcases WHERE id NOT IN (
-  SELECT id FROM showcases ORDER BY updated_at DESC LIMIT ?
-)`, maxRows)
-		if err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }

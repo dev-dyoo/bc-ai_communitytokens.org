@@ -330,7 +330,8 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 |---|---|---|---|
 | `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models, agent version | `internal/agent/agent.go:1169`, `:1347` |
 | `hello` (later) | agent to gateway | `card` with the shared models a rescan found; sent after a rescan (a `--rescan-every` tick, every 30 s by default) when the set changed, at least 10 s after the last card | `internal/agent/agent.go` (`serve`, `rescan`) |
-| `welcome` | gateway to agent | `h: {"box": <name>}`; the agent reads only `t` | `internal/agent/agent.go:1350-1358` |
+| `welcome` | gateway to agent | `h: {"box": <name>}` and optional `notice` for an advisory update message | `internal/agent/agent.go` |
+| `notice` | gateway to agent | `notice`: advisory or required update notice (`level`, `code`, `current_version`, `min_version`, `latest_version`, `message`, `update_command`, `docs_url`), delivered live or before closing an unsupported agent | `internal/agent/agent.go`; `internal/gateway/notice.go` |
 | `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1437-1453`; `internal/gateway/proxy.go:404-405` |
 | `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}`, with the engine's `Retry-After` when the status is 503 or 429 and the value is whole seconds (`proto.RetryAfter`) | `internal/agent/agent.go:2461-2470`; `internal/agent/ollama_native.go:906`, `:924-927`; `internal/proto/frame.go:305-316` |
 | `body` | agent to gateway | `id`, `b` | `internal/agent/agent.go:1816`; `internal/agent/ollama_native.go:976` |
@@ -355,6 +356,8 @@ The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the ag
 | `status` | none | `--config` | Prints the box, agent version, server, API address, sharing summary, engine, box status on the gateway and file permission warnings | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `stop` | none | `--config` | Reads the lock file's holder PID and sends `SIGTERM`, so a running `ct-agent run` drains (on Windows it ends the process), and waits up to 5 s for the lock to go | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
 | `service <install\|remove>` | exactly 1 (`install` or `remove`) | `--config` | Writes or removes an opt-in macOS launchd plist or Linux systemd user unit and prints the load/enable hint | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
+| `update` | none | `--server`, `--check`, `--no-restart`, `--json`, `--config` | Checks `/dl/SHA256SUMS`, downloads and verifies the platform binary and its executable header, swaps atomically (with Windows `.old` rollback), stops a running standalone agent and prints any user service restart command | `GET /dl/SHA256SUMS`, `GET /dl/ct-agent-<os>-<arch>` | `cmd/ct-agent/main.go`; `internal/agent/update.go` |
+| `recommend` | none | `--modality`, `--json`, `--config` | Profiles this enrolled compute provider's hardware offline, classifies OS and memory architecture, and recommends inference backends and open-weights multimodal or single-modality models | none | `cmd/ct-agent/main.go`; `internal/agent/recommend.go`; `internal/recommend/` |
 | `uninstall` | none | `--yes`, `--config` | Stops a running agent, removes any installed user service unit, deletes local files under `~/.communitytokens` and prints what stays public on the network | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
 | `version`, `--version` | | | Prints `ct-agent <Version> (<Revision>)` | none | `cmd/ct-agent/main.go:91-93` |
 | `help`, `-h`, `-help`, `--help` | | | Prints the usage text to standard output | none | `cmd/ct-agent/main.go:88-90` |
@@ -373,7 +376,7 @@ The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the ag
 | `--no-save-token` | enroll | off | Saves `config.json` without the box token, with `token_from_supervisor: true`, and prints the token once on standard output, on its own line, as `ct-box-token: <token>`, for the program that ran enroll to keep (ADR 0021) | `cmd/ct-agent/main.go:138-141`; `internal/agent/agent.go:98`, `:832-834`, `:841-845` |
 | `--token-stdin` | enroll, run | off | Reads the box token from the first line of standard input, trimmed. `run` serves with it in place of a saved token; `enroll` sends it as `box_token`, the proof of possession for a taken name. The token stays in memory: the agent writes it to no file and prints it nowhere (ADR 0021) | `cmd/ct-agent/main.go:133-134`, `:214-219`; `cmd/ct-agent/secret.go:33-46`; `internal/agent/agent.go:803-804`, `:1082-1085` |
 | `--token-fd N` | enroll, run | unset | As `--token-stdin`, from the first line of inherited descriptor `N`, which the agent then closes. On Windows `N` is the value of an inherited handle. Descriptors 1 and 2 (on Windows, the standard output and error handles) exit 2; a descriptor or handle that is not open exits 1. macOS, Linux and Windows; another system exits 1 and names `--token-stdin` | `cmd/ct-agent/main.go:135-136`, `:195-197`, `:220-221`; `cmd/ct-agent/secret_fd_unix.go`; `cmd/ct-agent/secret_fd_windows.go`; `cmd/ct-agent/secret_fd_other.go` |
-| `--json` | enroll, configure | off | Writes the command's result, or an error line with a stable code, as JSON lines on standard output, and the human lines on standard error; asks nothing, as with no terminal. [Reports for a program that runs ct-agent](#reports-for-a-program-that-runs-ct-agent) has the lines | `cmd/ct-agent/main.go`; `internal/agent/event/event.go` |
+| `--json` | enroll, configure, update | off | Writes the command's result, or an error line with a stable code, as JSON lines on standard output, and the human lines on standard error; asks nothing, as with no terminal. [Reports for a program that runs ct-agent](#reports-for-a-program-that-runs-ct-agent) has the lines | `cmd/ct-agent/main.go`; `internal/agent/event/event.go` |
 | `--events json` | run | off | Writes one JSON line per event on standard output, and the human lines on standard error; any other value exits 2 | `cmd/ct-agent/main.go`; `internal/agent/event/event.go` |
 | `-h`, `-help`, `--help` after a command | enroll, run, status | | Prints that command's usage to standard output, exit 0 | `cmd/ct-agent/main.go:102-104`, `:154-156` |
 
@@ -415,6 +418,7 @@ A list is written as `[]` when empty. An optional field is left out when it has 
 | `confirm` | `confirm_code` (`XXX-XXX`, for the producer to type on the page), `expires_at` (10 minutes after redeem) |
 | `enrolled` | `box`, `server`, `api`, `config`, and with `--no-save-token` `box_token`, which the line carries in place of the `ct-box-token: ` line (ADR 0021) |
 | `configured` | `box`, `config` |
+| `updated` | `current_version`, optional `new_version`, `binary_path`, `sha256`, `updated`, `up_to_date`, optional `check_only`, optional `restarted`, optional `service` |
 | `error` | `error` (a code below), `message` (the text a person reads); the last line of a command that failed, `run` included |
 
 ### Events of run
@@ -425,6 +429,7 @@ A list is written as `[]` when empty. An optional field is left out when it has 
 | `engine_detected` | `run` read the engine at start or after a new enrollment, or a call reached the engine again after `engine_lost` | `engine` (`name`, optional `version`, `url`), `models` (the shared models the engine has), `capabilities` (the endpoints on the card) |
 | `engine_lost` | a call could not reach the engine; written once until a call reaches it again | `engine_url`, `reason` |
 | `connected` | the gateway welcomed the agent: the box is online | `box`, `api`, `models` |
+| `update_notice` | the gateway sent an advisory or required update message, or an operator notice | `level` (`info`, `advisory`, or `required`), optional `code` (`update_available`, `unsupported_version`), optional `current_version`, optional `min_version`, optional `latest_version`, `message`, optional `update_command`, optional `docs_url` |
 | `disconnected` | the connection ended, or could not open | `reason`, `was_connected`, `token_refused` (`run` reads `config.json` again first), `retry_in_ms` |
 | `call` | one relayed call ended | `endpoint` (such as `/v1/chat/completions`), optional `model`, optional `status` (the HTTP status sent back), `outcome` (`completed`: the engine's answer went back; `refused`: the agent answered itself, as for a model not shared or a call during a drain; `failed`: an error frame, with optional `error`, such as `engine unavailable`; `cancelled`: the gateway or a stop ended it first), optional `tokens_in` and `tokens_out` (the engine's counts, left out when it reported none), `duration_ms` |
 | `shutting_down` | `run` began to stop | `mode` (`drain` after SIGTERM or Ctrl-Break, `abort` otherwise), `in_flight` |
@@ -444,6 +449,7 @@ A list is written as `[]` when empty. An optional field is left out when it has 
 | `gateway_refused` | the gateway answered with an error, such as an unknown enrollment code |
 | `token_refused` | the gateway no longer accepts the box token |
 | `box_disabled` | the operator disabled the box |
+| `unsupported_version` | the gateway requires a newer `ct-agent` version and sent the reason and update command |
 | `confirm_timeout` | nobody pressed Confirm within 10 minutes |
 | `locked` | another run serves another box from this configuration |
 | `stopped` | a signal stopped the command before it finished |

@@ -104,28 +104,6 @@
   </div>
 </section>
 
-<section id="community-showcase" class="window" aria-labelledby="home-showcase-title">
-  <div class="titlebar">
-    <h2 id="home-showcase-title">CommunityShowcase.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityShowcase.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityShowcase.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityShowcase.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body home-showcase-body">
-    <div class="home-showcase-bar">
-      <p class="home-showcase-lede">Live community builds, photo archives, and creative experiments powered by volunteer Hero Boxes on the network, rendered in a script-free sandbox.</p>
-      <div class="home-showcase-cta">
-        <a class="button go" href="/showcase">Explore Showcase</a>
-        <a class="button" href="/leaderboard">Meet Hero Boxes</a>
-      </div>
-    </div>
-    <p id="home-showcase-status" class="home-showcase-status" role="status">Loading featured community builds...</p>
-    <div id="home-showcase-list" class="home-showcase-grid"></div>
-  </div>
-</section>
-
 <section id="how-it-works" class="window" aria-labelledby="how-title">
   <div class="titlebar">
     <h2 id="how-title">How it works</h2>
@@ -307,6 +285,21 @@
         <button type="button" id="share-another">Share another computer</button>
       </div>
     </div>
+
+    <div class="panel" id="update-agent">
+      <h3>Already running a box? Update in one command</h3>
+      <p class="hint">Downloads the latest <code>ct-agent</code>, checks <code>SHA256SUMS</code>, runs a version check, swaps the binary atomically, and restarts any active user service.</p>
+      <p class="label">macOS and Linux (works on any existing box)</p>
+      <div class="copyable">
+        <code id="update-command" class="code"></code>
+        <button type="button" class="copy" data-copy="update-command" aria-label="Copy the one-command update">Copy</button>
+      </div>
+      <p class="label">Built-in self-update (ct-agent 0.1.14+)</p>
+      <div class="copyable">
+        <code id="update-cli" class="code">~/.communitytokens/bin/ct-agent update</code>
+        <button type="button" class="copy" data-copy="update-cli" aria-label="Copy the ct-agent update command">Copy</button>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -394,6 +387,28 @@
         </div>
       </div>
     </div>
+  </div>
+</section>
+
+<section id="community-showcase" class="window" aria-labelledby="home-showcase-title">
+  <div class="titlebar">
+    <h2 id="home-showcase-title">CommunityShowcase.exe</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize CommunityShowcase.exe"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize CommunityShowcase.exe"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close CommunityShowcase.exe"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body home-showcase-body">
+    <div class="home-showcase-bar">
+      <p class="home-showcase-lede">Live community builds, photo archives, and creative experiments powered by volunteer Hero Boxes on the network, rendered in a script-free sandbox.</p>
+      <div class="home-showcase-cta">
+        <a class="button go" href="/showcase">Explore Showcase</a>
+        <a class="button" href="/leaderboard">Meet Hero Boxes</a>
+      </div>
+    </div>
+    <p id="home-showcase-status" class="home-showcase-status" role="status">Loading featured community builds...</p>
+    <div id="home-showcase-list" class="home-showcase-grid"></div>
   </div>
 </section>
 

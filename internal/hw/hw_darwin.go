@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"strings"
 
 	"github.com/past5/communitytokens.org/internal/proto"
 )
@@ -27,7 +28,8 @@ func Detect(ctx context.Context) (proto.Hardware, error) {
 		return proto.Hardware{}, fmt.Errorf("sysctl memsize: %w", err)
 	}
 	sp, _ := run(ctx, "system_profiler", "SPDisplaysDataType", "-json") // GPU is best effort
-	h := ParseDarwin(cpu, mem, []byte(sp))
+	wired, _ := run(ctx, "sysctl", "-n", "iogpu.wired_limit_mb")        // optional Metal wired limit
+	h := ParseDarwinWithWiredLimit(cpu, mem, []byte(sp), wired)
 	if v, err := run(ctx, "sw_vers", "-productVersion"); err == nil {
 		h.OS = DarwinOS(v)
 	} else {
@@ -35,4 +37,14 @@ func Detect(ctx context.Context) (proto.Hardware, error) {
 	}
 	h.Arch = runtime.GOARCH
 	return h, nil
+}
+
+// IsRosetta reports whether this macOS process is running under Rosetta 2 translation on Apple
+// Silicon, so an x86_64 shell can select the native darwin-arm64 agent binary.
+func IsRosetta(ctx context.Context) bool {
+	if runtime.GOARCH != "amd64" {
+		return false
+	}
+	out, err := run(ctx, "sysctl", "-n", "sysctl.proc_translated")
+	return err == nil && strings.TrimSpace(out) == "1"
 }

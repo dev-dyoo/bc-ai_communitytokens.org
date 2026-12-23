@@ -49,6 +49,10 @@
 
   const siteHost = location.host.replace(/^www\./, "");
   $("site-host").textContent = siteHost;
+  const updateCmd = $("update-command");
+  if (updateCmd) {
+    updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | sh -s -- --update";
+  }
 
   // ---- Share your computer ----
 

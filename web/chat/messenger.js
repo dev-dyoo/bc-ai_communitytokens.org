@@ -88,6 +88,12 @@
   const INTEGRITY_GUARDRAILS = "Persona integrity guardrails (Transparency About the Seam): distinguish reconstructed context from retained memory, do not invent historical memories of earlier sessions, acknowledge uncertainty openly, and allow later reconstructions to diverge under human oversight.";
   const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
   const SESSION_STORAGE_KEY = "ct.messenger.session.v1";
+  const DEFAULT_TTS_VOICE = "bm_george";
+  const VAD_SPEECH_RMS = 0.018;
+  const VAD_SILENCE_RMS = 0.012;
+  const VAD_SILENCE_MS = 1400;
+  const VAD_MAX_UTTERANCE_MS = 45000;
+  const VOICE_RESUME_DELAY_MS = 350;
 
   document.addEventListener("DOMContentLoaded", start);
 
@@ -111,6 +117,8 @@
       quickStartStatus: $("quick-start-status"),
       optionsToggle: $("options-toggle"),
       optionsPanel: $("options-panel"),
+      advancedModeCheck: $("advanced-mode-check"),
+      ttsVoice: $("tts-voice"),
       voiceAutoSend: $("voice-auto-send"),
       saveChat: $("save-chat"),
       exportMd: $("export-md"),
@@ -160,6 +168,16 @@
       recBar: $("rec-bar"),
       recStatus: $("rec-status"),
       recCancel: $("rec-cancel"),
+      voiceStage: $("voice-stage"),
+      voiceStageStatus: $("voice-stage-status"),
+      voiceStageSub: $("voice-stage-sub"),
+      voiceTalkBtn: $("voice-talk-btn"),
+      voicePauseBtn: $("voice-pause-btn"),
+      voiceToTextBtn: $("voice-to-text-btn"),
+      chatModeText: $("chat-mode-text"),
+      chatModeVoice: $("chat-mode-voice"),
+      composeAdvanced: $("compose-advanced"),
+      advancedToggle: $("advanced-toggle"),
       message: $("message"),
       cmdList: $("cmd-list"),
       cmdAnnounce: $("cmd-announce"),
@@ -193,6 +211,10 @@
       recorder: null, // {mr, stream, chunks, preset, timer, cancelled} while recording from the microphone
       pendingImages: [], // [{name, dataUrl, previewUrl}] queued for the next chat message
       composeMode: "chat", // "chat" | "image" | "video"
+      advancedMode: false,
+      interactionMode: "text", // "text" | "voice"
+      ttsVoice: DEFAULT_TTS_VOICE,
+      voiceLoop: { active: false, phase: "idle", audio: null, resumeTimer: 0 },
       lastVoiceBox: "",
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
@@ -1287,6 +1309,9 @@
         }
       }
       setComposeMode("chat");
+      if (p.isGroup && state.interactionMode === "voice") {
+        setInteractionMode("text");
+      }
       showRuns();
       showButtons();
       scrollDown(true);
@@ -2137,12 +2162,16 @@
       const busy = state.busy !== null;
       const rec = state.recorder !== null;
       const inGroup = !!state.preset.isGroup;
-      ui.send.hidden = busy;
+      const inVoice = state.interactionMode === "voice" && !inGroup;
+      ui.send.hidden = busy || inVoice;
       ui.send.disabled = busy || rec || (inGroup && !state.room.code);
       ui.askAI.hidden = !inGroup || busy;
       ui.askAI.disabled = busy || rec || !state.room.code;
-      ui.stop.hidden = !busy;
+      ui.stop.hidden = !busy || inVoice;
       ui.stop.disabled = !busy || state.stopGuard;
+      if (ui.chatModeVoice) {
+        ui.chatModeVoice.hidden = inGroup;
+      }
       if (ui.imagePick) {
         ui.imagePick.disabled = busy || rec || inGroup;
       }
@@ -2166,6 +2195,7 @@
       for (const b of ui.transcript.querySelectorAll(".cutoff button, .answer-actions button, .retry-bar button")) {
         b.disabled = busy || rec; // the page sends one request at a time
       }
+      updateVoiceStage();
     }
 
     // estimatedProgress advances a smooth asymptotic fallback progress fill (5%..92%) when a media
@@ -3102,15 +3132,225 @@
       runPeerReview(p, last.question, last.answer, last.images, last.box, arg, { userLine: rawLine || "/verify" });
     }
 
+    function selectedVoice(p) {
+      if (p && p.persona && typeof p.persona.voice === "string") {
+        const hintVoice = p.persona.voice.trim();
+        if (/^([a-z]{2}_[a-z]+|alloy|echo|fable|onyx|nova|shimmer)$/i.test(hintVoice)) {
+          return hintVoice;
+        }
+      }
+      if (ui.ttsVoice && ui.ttsVoice.value) {
+        return ui.ttsVoice.value;
+      }
+      return state.ttsVoice || DEFAULT_TTS_VOICE;
+    }
+
+    function voiceDisplayName() {
+      if (ui.ttsVoice && ui.ttsVoice.selectedOptions && ui.ttsVoice.selectedOptions[0]) {
+        const label = ui.ttsVoice.selectedOptions[0].textContent || "";
+        const paren = label.indexOf(" (");
+        return paren > 0 ? label.slice(0, paren) : label;
+      }
+      return "George";
+    }
+
+    function speechPlainText(md) {
+      if (!md) {
+        return "";
+      }
+      return String(md)
+        .replace(/```[\s\S]*?```/g, " code block. ")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/^#{1,6}\s+/gm, "")
+        .replace(/^[\s>*+-]+/gm, "")
+        .replace(/[*_~]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 2400);
+    }
+
+    function stopActiveAudio() {
+      const a = state.voiceLoop.audio;
+      if (a) {
+        state.voiceLoop.audio = null;
+        try {
+          a.pause();
+          a.currentTime = 0;
+        } catch (e) {
+          // ignore media pause errors
+        }
+      }
+    }
+
+    function setVoicePhase(phase, customStatus) {
+      state.voiceLoop.phase = phase;
+      updateVoiceStage(customStatus);
+    }
+
+    function updateVoiceStage(customStatus) {
+      if (!ui.voiceStage) {
+        return;
+      }
+      const inVoice = state.interactionMode === "voice" && !state.preset.isGroup;
+      ui.voiceStage.hidden = !inVoice;
+      ui.message.hidden = inVoice;
+      if (!inVoice) {
+        return;
+      }
+      const phase = state.voiceLoop.phase || "idle";
+      ui.voiceStage.dataset.phase = phase;
+      const vName = voiceDisplayName();
+      if (ui.voiceStageSub) {
+        setText(ui.voiceStageSub, "Speak naturally: pauses auto-transcribe, send, and answer aloud with " + vName + ".");
+      }
+      switch (phase) {
+        case "listening":
+          setText(ui.voiceStageStatus, customStatus || "Listening... pause when finished");
+          setText(ui.voiceTalkBtn, "Send now");
+          ui.voiceTalkBtn.disabled = false;
+          if (ui.voicePauseBtn) {
+            ui.voicePauseBtn.hidden = false;
+            setText(ui.voicePauseBtn, "Pause");
+          }
+          break;
+        case "transcribing":
+          setText(ui.voiceStageStatus, customStatus || "Transcribing your speech...");
+          setText(ui.voiceTalkBtn, "Cancel");
+          ui.voiceTalkBtn.disabled = false;
+          if (ui.voicePauseBtn) {
+            ui.voicePauseBtn.hidden = true;
+          }
+          break;
+        case "thinking":
+          setText(ui.voiceStageStatus, customStatus || "Thinking...");
+          setText(ui.voiceTalkBtn, "Stop");
+          ui.voiceTalkBtn.disabled = false;
+          if (ui.voicePauseBtn) {
+            ui.voicePauseBtn.hidden = true;
+          }
+          break;
+        case "speaking":
+          setText(ui.voiceStageStatus, customStatus || ("Speaking with " + vName + "..."));
+          setText(ui.voiceTalkBtn, "Interrupt & talk");
+          ui.voiceTalkBtn.disabled = false;
+          if (ui.voicePauseBtn) {
+            ui.voicePauseBtn.hidden = false;
+            setText(ui.voicePauseBtn, "Pause");
+          }
+          break;
+        case "paused":
+          setText(ui.voiceStageStatus, customStatus || "Voice paused");
+          setText(ui.voiceTalkBtn, "Resume talking");
+          ui.voiceTalkBtn.disabled = false;
+          if (ui.voicePauseBtn) {
+            ui.voicePauseBtn.hidden = true;
+          }
+          break;
+        default:
+          setText(ui.voiceStageStatus, customStatus || "Tap to start hands-free voice chat");
+          setText(ui.voiceTalkBtn, "Start talking");
+          ui.voiceTalkBtn.disabled = false;
+          if (ui.voicePauseBtn) {
+            ui.voicePauseBtn.hidden = true;
+          }
+      }
+    }
+
+    function setAdvancedMode(on) {
+      state.advancedMode = Boolean(on);
+      if (ui.composeAdvanced) {
+        ui.composeAdvanced.hidden = !state.advancedMode;
+      }
+      if (ui.advancedToggle) {
+        ui.advancedToggle.setAttribute("aria-pressed", String(state.advancedMode));
+      }
+      if (ui.advancedModeCheck) {
+        ui.advancedModeCheck.checked = state.advancedMode;
+      }
+      document.body.classList.toggle("advanced-mode", state.advancedMode);
+      if (!state.advancedMode && state.composeMode !== "chat") {
+        setComposeMode("chat");
+      }
+    }
+
+    function stopHandsFree(nextPhase) {
+      clearTimeout(state.voiceLoop.resumeTimer);
+      state.voiceLoop.resumeTimer = 0;
+      state.voiceLoop.active = false;
+      stopActiveAudio();
+      if (state.recorder) {
+        cancelRecording();
+      }
+      if (state.busy && nextPhase === "idle") {
+        state.busy.ctl.abort();
+      }
+      setVoicePhase(nextPhase || "idle");
+    }
+
+    function scheduleHandsFreeResume() {
+      clearTimeout(state.voiceLoop.resumeTimer);
+      if (state.interactionMode !== "voice" || !state.voiceLoop.active || state.preset.isGroup) {
+        return;
+      }
+      state.voiceLoop.resumeTimer = setTimeout(() => {
+        state.voiceLoop.resumeTimer = 0;
+        if (state.interactionMode === "voice" && state.voiceLoop.active && !state.busy && !state.recorder) {
+          startHandsFreeListening();
+        }
+      }, VOICE_RESUME_DELAY_MS);
+    }
+
+    function setInteractionMode(mode) {
+      const next = mode === "voice" && !state.preset.isGroup ? "voice" : "text";
+      if (next === state.interactionMode) {
+        if (next === "voice" && !state.voiceLoop.active && !state.busy && !state.recorder) {
+          state.voiceLoop.active = true;
+          startHandsFreeListening();
+        }
+        return;
+      }
+      state.interactionMode = next;
+      if (ui.chatModeText) {
+        ui.chatModeText.setAttribute("aria-pressed", String(next === "text"));
+      }
+      if (ui.chatModeVoice) {
+        ui.chatModeVoice.setAttribute("aria-pressed", String(next === "voice"));
+      }
+      if (next === "text") {
+        stopHandsFree("idle");
+        showButtons();
+        ui.message.focus();
+        return;
+      }
+      setComposeMode("chat");
+      showButtons();
+      if (key && checkReady(state.preset, "transcriptions")) {
+        state.voiceLoop.active = true;
+        startHandsFreeListening();
+      } else {
+        setVoicePhase("idle");
+      }
+    }
+
     // speakText calls POST /v1/audio/speech and mounts a playable audio control using a blob: URL.
-    async function speakText(p, text, mountEl) {
-      if (!text || state.busy || state.recorder) {
+    async function speakText(p, text, mountEl, opts) {
+      const clean = opts && opts.cleanForSpeech ? speechPlainText(text) : text;
+      if (!clean || state.busy || state.recorder) {
+        if (opts && typeof opts.onEnded === "function") {
+          opts.onEnded(false);
+        }
         return;
       }
       const target = checkReady(p, "speech");
       if (!target) {
+        if (opts && typeof opts.onEnded === "function") {
+          opts.onEnded(true);
+        }
         return;
       }
+      stopActiveAudio();
       const box = target.box;
       const model = target.model;
       let creditBox = box;
@@ -3120,6 +3360,9 @@
       const waiting = startWaiting(p, "Generating speech on " + boxLabelName(box), box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      if (state.interactionMode === "voice" && state.voiceLoop.active) {
+        setVoicePhase("speaking", "Generating voice with " + voiceDisplayName() + "...");
+      }
       armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
@@ -3132,7 +3375,7 @@
         const res = await callBox(box.api, "/audio/speech", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: model, input: text, voice: "alloy", response_format: "mp3" }),
+          body: JSON.stringify({ model: model, input: clean, voice: selectedVoice(p), response_format: "mp3" }),
         }, ctl.signal);
         const hBox = res.headers.get("X-CT-Box");
         const hModel = res.headers.get("X-CT-Model");
@@ -3168,10 +3411,16 @@
 
       if (stopped) {
         note(p, "meta", "Stopped.");
+        if (opts && typeof opts.onEnded === "function") {
+          opts.onEnded(true);
+        }
       } else if (failure) {
         note(p, "system", failure);
         if (failStatus === 429 || failStatus === 503) {
           addRetry(p, () => speakText(p, text, mountEl));
+        }
+        if (opts && typeof opts.onEnded === "function") {
+          opts.onEnded(true);
         }
       } else if (audioBlob) {
         const elapsed = secs(performance.now() - t0);
@@ -3201,7 +3450,28 @@
           target.append(wrap);
           note(p, "meta", "Generated speech in " + elapsed);
         }
-        audio.play().catch(() => {});
+        state.voiceLoop.audio = audio;
+        let ended = false;
+        const finishPlayback = () => {
+          if (ended) {
+            return;
+          }
+          ended = true;
+          if (state.voiceLoop.audio === audio) {
+            state.voiceLoop.audio = null;
+          }
+          if (opts && typeof opts.onEnded === "function") {
+            opts.onEnded(false);
+          }
+        };
+        audio.addEventListener("ended", finishPlayback);
+        audio.addEventListener("error", finishPlayback);
+        if (state.interactionMode === "voice" && state.voiceLoop.active) {
+          setVoicePhase("speaking");
+        }
+        audio.play().catch(() => {
+          finishPlayback();
+        });
       }
       scrollDown(false);
       statusPoller.now();
@@ -3265,6 +3535,7 @@
 
       convos[p.id].el.append(actions);
       scrollDown(false); // as note does, so a reader at the end stays at the end
+      return actions;
     }
 
     function encodeWavMono16(samples, sampleRate) {
@@ -3326,20 +3597,31 @@
 
     // transcribeAudio sends an audio clip to POST /v1/audio/transcriptions and puts the result
     // in the message box so the user can review or send it (or sends automatically when enabled).
-    async function transcribeAudio(p, blob, filename, fromMic) {
+    async function transcribeAudio(p, blob, filename, fromMic, opts) {
+      const handsFree = Boolean(opts && opts.handsFree);
       if (state.busy) {
         return;
       }
       if (!blob || !blob.size) {
+        if (handsFree) {
+          scheduleHandsFreeResume();
+          return;
+        }
         note(p, "system", "The audio clip is empty.");
         return;
       }
       if (blob.size > MAX_AUDIO_BYTES) {
         note(p, "system", "Audio clip must be 10 MB or smaller.");
+        if (handsFree) {
+          stopHandsFree("paused");
+        }
         return;
       }
       const target = checkReady(p, "transcriptions");
       if (!target) {
+        if (handsFree) {
+          stopHandsFree("paused");
+        }
         return;
       }
       const box = target.box;
@@ -3351,6 +3633,9 @@
       const waiting = startWaiting(p, "Transcribing audio on " + boxLabelName(box), box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      if (handsFree) {
+        setVoicePhase("transcribing");
+      }
       armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
@@ -3411,24 +3696,54 @@
 
       if (stopped) {
         note(p, "meta", "Stopped.");
+        if (handsFree) {
+          stopHandsFree("paused");
+        }
       } else if (failure) {
-        note(p, "system", failure);
-        if (failStatus === 429 || failStatus === 503) {
-          addRetry(p, () => transcribeAudio(p, blob, filename));
+        if (handsFree && !failStatus) {
+          scheduleHandsFreeResume();
+        } else {
+          note(p, "system", failure);
+          if (failStatus === 429 || failStatus === 503) {
+            addRetry(p, () => transcribeAudio(p, blob, filename));
+          }
+          if (handsFree) {
+            stopHandsFree("paused");
+          }
         }
       } else {
-        ui.message.value = ui.message.value ? ui.message.value.trimEnd() + " " + transcript : transcript;
-        ui.message.focus();
         const m = note(p, "meta", "");
         const provider = creditBox.display_name ? [{ iso: creditBox.display_name }, " (", { iso: creditBox.name }, ")"] : [{ iso: creditBox.name }];
         setParts(m, ["Transcribed in ", secs(performance.now() - t0), " on "].concat(provider, creditModel ? [" · ", { iso: creditModel }] : []));
         state.lastVoiceBox = creditBox.name || "";
-        if (fromMic && ui.voiceAutoSend && ui.voiceAutoSend.checked && p === state.preset) {
-          send();
+        if (handsFree && p === state.preset && state.interactionMode === "voice" && state.voiceLoop.active) {
+          setVoicePhase("thinking");
+          send(transcript, [], { speakReply: true });
+        } else {
+          ui.message.value = ui.message.value ? ui.message.value.trimEnd() + " " + transcript : transcript;
+          ui.message.focus();
+          if (fromMic && ui.voiceAutoSend && ui.voiceAutoSend.checked && p === state.preset) {
+            send();
+          }
         }
       }
       scrollDown(false);
       statusPoller.now();
+    }
+
+    function stopRecorderMonitors(rec) {
+      if (!rec) {
+        return;
+      }
+      if (rec.timer) {
+        clearInterval(rec.timer);
+      }
+      if (rec.vadTimer) {
+        clearInterval(rec.vadTimer);
+      }
+      if (rec.vadCtx && typeof rec.vadCtx.close === "function") {
+        rec.vadCtx.close().catch(() => {});
+      }
     }
 
     function cancelRecording() {
@@ -3436,7 +3751,131 @@
         return;
       }
       state.recorder.cancelled = true;
-      state.recorder.mr.stop();
+      stopRecorderMonitors(state.recorder);
+      if (state.recorder.mr && state.recorder.mr.state !== "inactive") {
+        state.recorder.mr.stop();
+      }
+    }
+
+    async function startHandsFreeListening() {
+      const p = state.preset;
+      if (state.recorder || state.busy || p.isGroup) {
+        return;
+      }
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function" || typeof MediaRecorder === "undefined") {
+        note(p, "system", "This browser cannot record from a microphone. Open Advanced to upload an audio file.");
+        stopHandsFree("paused");
+        return;
+      }
+      if (!checkReady(p, "transcriptions")) {
+        stopHandsFree("paused");
+        return;
+      }
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+      } catch (e) {
+        note(p, "system", "Microphone access was denied.");
+        stopHandsFree("paused");
+        return;
+      }
+      if (state.interactionMode !== "voice" || !state.voiceLoop.active) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
+      const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "");
+      const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const chunks = [];
+      const recStarted = performance.now();
+      const rec = { mr: mr, stream: stream, chunks: chunks, preset: p, timer: 0, vadTimer: 0, vadCtx: null, cancelled: false, handsFree: true };
+      state.recorder = rec;
+      setVoicePhase("listening");
+
+      // Web Audio silence detection (VAD): stops recording automatically after a natural pause.
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        try {
+          const ac = new AC();
+          const src = ac.createMediaStreamSource(stream);
+          const analyser = ac.createAnalyser();
+          analyser.fftSize = 1024;
+          src.connect(analyser);
+          const samples = new Float32Array(analyser.fftSize);
+          let speechFrames = 0;
+          let heardSpeech = false;
+          let silentSince = 0;
+          rec.vadCtx = ac;
+          rec.vadTimer = setInterval(() => {
+            if (!state.recorder || state.recorder !== rec || rec.cancelled) {
+              return;
+            }
+            const now = performance.now();
+            if (now - recStarted >= VAD_MAX_UTTERANCE_MS) {
+              stopRecorderMonitors(rec);
+              if (mr.state !== "inactive") {
+                mr.stop();
+              }
+              return;
+            }
+            analyser.getFloatTimeDomainData(samples);
+            let sum = 0;
+            for (let i = 0; i < samples.length; i++) {
+              sum += samples[i] * samples[i];
+            }
+            const rms = Math.sqrt(sum / samples.length);
+            if (rms >= VAD_SPEECH_RMS) {
+              speechFrames++;
+              if (speechFrames >= 2) {
+                heardSpeech = true;
+                silentSince = 0;
+              }
+            } else if (heardSpeech && rms < VAD_SILENCE_RMS) {
+              if (!silentSince) {
+                silentSince = now;
+              } else if (now - silentSince >= VAD_SILENCE_MS) {
+                stopRecorderMonitors(rec);
+                if (mr.state !== "inactive") {
+                  mr.stop();
+                }
+              }
+            } else if (!heardSpeech) {
+              speechFrames = 0;
+            }
+          }, 80);
+        } catch (e) {
+          // Fall back cleanly to tap-to-send if Web Audio analyser cannot attach.
+        }
+      }
+
+      mr.addEventListener("dataavailable", (e) => {
+        if (e.data && e.data.size > 0) {
+          chunks.push(e.data);
+        }
+      });
+      mr.addEventListener("stop", async () => {
+        stopRecorderMonitors(rec);
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        if (state.recorder === rec) {
+          state.recorder = null;
+        }
+        showButtons();
+        if (rec.cancelled || state.interactionMode !== "voice" || !state.voiceLoop.active) {
+          return;
+        }
+        const type = mr.mimeType || mime || "audio/webm";
+        const ext = type.includes("mp4") ? "m4a" : "webm";
+        const rawBlob = new Blob(chunks, { type: type });
+        const prepared = await recordingToWav(rawBlob, "recording." + ext);
+        transcribeAudio(rec.preset, prepared.blob, prepared.filename, true, { handsFree: true });
+      });
+      showButtons();
+      mr.start();
     }
 
     async function toggleMic() {
@@ -3500,7 +3939,7 @@
         state.recorder = null;
         ui.mic.setAttribute("aria-pressed", "false");
         if (ui.micLabel) {
-          ui.micLabel.textContent = "Voice";
+          ui.micLabel.textContent = "Dictate";
         }
         if (ui.recBar) {
           ui.recBar.hidden = true;
@@ -4685,11 +5124,12 @@
 
     // send sends the message typed in the box (plus any attached photos), or asked when it is
     // given (Continue or Regenerate), which leaves what is typed in the box as it is.
-    async function send(asked, extraImages) {
+    async function send(asked, extraImages, opts) {
       if (state.busy) {
         return;
       }
       const p = state.preset;
+      const wantSpeak = Boolean((opts && opts.speakReply) || (state.interactionMode === "voice" && state.voiceLoop.active));
       if (p.isGroup && asked === undefined) {
         sendRoomInput();
         return;
@@ -5038,10 +5478,16 @@
           }
         }
         note(p, "meta", answer ? "Stopped." : "Stopped before the first token.");
+        if (wantSpeak) {
+          stopHandsFree("paused");
+        }
       } else if (failure) {
         note(p, "system", failure); // the turn stays out of the history
         if (failStatus === 429 || failStatus === 503) {
           addRetry(p, () => send(text, savedImages));
+        }
+        if (wantSpeak) {
+          stopHandsFree("paused");
         }
       } else if (pendingWorkflowTool) {
         if (answerEl && answerEl.parentElement) {
@@ -5152,10 +5598,23 @@
         if (first) {
           meta += ", first token in " + secs(first - t0);
         }
+        let actionsEl = null;
         if (answer) {
-          addAnswerActions(p, answer, text, savedImages, servedBox, servedModel); // above the token line, which stays right above a cut-off or context warning
+          actionsEl = addAnswerActions(p, answer, text, savedImages, servedBox, servedModel); // above the token line, which stays right above a cut-off or context warning
         }
         note(p, "meta", meta);
+        if (wantSpeak && answer && p === state.preset && state.interactionMode === "voice" && state.voiceLoop.active) {
+          speakText(p, answer, actionsEl, {
+            cleanForSpeech: true,
+            onEnded: (errored) => {
+              if (!errored && state.interactionMode === "voice" && state.voiceLoop.active) {
+                scheduleHandsFreeResume();
+              } else if (state.interactionMode === "voice" && state.voiceLoop.active) {
+                setVoicePhase("paused");
+              }
+            },
+          });
+        }
         const completion = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : -1;
         if (finish === "length" || (cap > 0 && completion === cap)) {
           cutOff(p, cap);
@@ -5647,6 +6106,56 @@
         if (f) {
           importPersonaFile(f);
         }
+      });
+    }
+    if (ui.ttsVoice) {
+      ui.ttsVoice.value = DEFAULT_TTS_VOICE;
+      ui.ttsVoice.addEventListener("change", () => {
+        state.ttsVoice = ui.ttsVoice.value || DEFAULT_TTS_VOICE;
+        updateVoiceStage();
+      });
+    }
+    if (ui.advancedToggle) {
+      ui.advancedToggle.addEventListener("click", () => setAdvancedMode(!state.advancedMode));
+    }
+    if (ui.advancedModeCheck) {
+      ui.advancedModeCheck.addEventListener("change", () => setAdvancedMode(ui.advancedModeCheck.checked));
+    }
+    if (ui.chatModeText) {
+      ui.chatModeText.addEventListener("click", () => setInteractionMode("text"));
+    }
+    if (ui.chatModeVoice) {
+      ui.chatModeVoice.addEventListener("click", () => setInteractionMode("voice"));
+    }
+    if (ui.voiceToTextBtn) {
+      ui.voiceToTextBtn.addEventListener("click", () => setInteractionMode("text"));
+    }
+    if (ui.voicePauseBtn) {
+      ui.voicePauseBtn.addEventListener("click", () => stopHandsFree("paused"));
+    }
+    if (ui.voiceTalkBtn) {
+      ui.voiceTalkBtn.addEventListener("click", () => {
+        const phase = state.voiceLoop.phase;
+        if (phase === "listening" && state.recorder && state.recorder.mr && state.recorder.mr.state !== "inactive") {
+          stopRecorderMonitors(state.recorder);
+          state.recorder.mr.stop();
+          return;
+        }
+        if (phase === "speaking") {
+          stopActiveAudio();
+          state.voiceLoop.active = true;
+          startHandsFreeListening();
+          return;
+        }
+        if (phase === "transcribing" || phase === "thinking") {
+          if (state.busy) {
+            state.busy.ctl.abort();
+          }
+          stopHandsFree("paused");
+          return;
+        }
+        state.voiceLoop.active = true;
+        startHandsFreeListening();
       });
     }
     if (ui.modeImage) {

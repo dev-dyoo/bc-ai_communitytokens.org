@@ -25,9 +25,27 @@ func TestParseDarwin(t *testing.T) {
 		read(t, "darwin-spdisplays.json"))
 	got.OS = DarwinOS(string(read(t, "darwin-swvers.txt")))
 	got.Arch = strings.TrimSpace(string(read(t, "darwin-uname-m.txt")))
-	want := proto.Hardware{Chip: "Apple M4 Pro", MemoryGB: 48, GPU: "Apple M4 Pro", GPUCores: 20, OS: "macOS 15.7.4", Arch: "arm64"}
+	want := proto.Hardware{
+		Chip:               "Apple M4 Pro",
+		MemoryGB:           48,
+		GPU:                "Apple M4 Pro",
+		GPUCores:           20,
+		OS:                 "macOS 15.7.4",
+		Arch:               "arm64",
+		MemoryArchitecture: "unified",
+		GPUVendor:          "apple",
+		GPUCount:           1,
+		GPUAllocatableGB:   36,
+	}
 	if got != want {
 		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
+
+func TestParseDarwinWithWiredLimit(t *testing.T) {
+	got := ParseDarwinWithWiredLimit("Apple M2 Max", "34359738368", read(t, "darwin-spdisplays.json"), "28672\n")
+	if got.MemoryGB != 32 || got.MemoryArchitecture != "unified" || got.GPUVendor != "apple" || got.GPUAllocatableGB != 28 {
+		t.Fatalf("got %+v", got)
 	}
 }
 
@@ -42,7 +60,16 @@ func TestParseLinux(t *testing.T) {
 	cpu := "processor\t: 0\nmodel name\t: AMD Ryzen 9 7950X 16-Core Processor\n"
 	mem := "MemTotal:       65768204 kB\nMemFree: 1 kB\n"
 	got := ParseLinux(cpu, mem, "NVIDIA GeForce RTX 4090, 24564 MiB\n")
-	want := proto.Hardware{Chip: "AMD Ryzen 9 7950X 16-Core Processor", MemoryGB: 63, GPU: "NVIDIA GeForce RTX 4090 (24 GB)"}
+	want := proto.Hardware{
+		Chip:               "AMD Ryzen 9 7950X 16-Core Processor",
+		MemoryGB:           63,
+		GPU:                "NVIDIA GeForce RTX 4090 (24 GB)",
+		MemoryArchitecture: "discrete",
+		GPUVendor:          "nvidia",
+		GPUCount:           1,
+		GPUVRAMGB:          24,
+		GPUAllocatableGB:   24,
+	}
 	if got != want {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
@@ -62,9 +89,14 @@ func TestParseLinuxMultiGPU(t *testing.T) {
 	}, "\n") + "\n"
 	got := ParseLinux(cpu, mem, smi)
 	want := proto.Hardware{
-		Chip:     "AMD Ryzen Threadripper PRO 3945WX 12-Cores",
-		MemoryGB: 63,
-		GPU:      "2× NVIDIA V100-SXM2-16GB (16 GB), Quadro M2000 (4 GB)",
+		Chip:               "AMD Ryzen Threadripper PRO 3945WX 12-Cores",
+		MemoryGB:           63,
+		GPU:                "2× NVIDIA V100-SXM2-16GB (16 GB), Quadro M2000 (4 GB)",
+		MemoryArchitecture: "discrete",
+		GPUVendor:          "nvidia",
+		GPUCount:           3,
+		GPUVRAMGB:          36,
+		GPUAllocatableGB:   36,
 	}
 	if got != want {
 		t.Fatalf("got %+v want %+v", got, want)
@@ -77,7 +109,16 @@ func TestParseLinuxMultiGPU(t *testing.T) {
 
 func TestParseWindows(t *testing.T) {
 	got := ParseWindows(" AMD Ryzen 9 7950X 16-Core Processor  ", 68_719_476_736, "NVIDIA GeForce RTX 5090, 32607 MiB\n")
-	want := proto.Hardware{Chip: "AMD Ryzen 9 7950X 16-Core Processor", MemoryGB: 64, GPU: "NVIDIA GeForce RTX 5090 (32 GB)"}
+	want := proto.Hardware{
+		Chip:               "AMD Ryzen 9 7950X 16-Core Processor",
+		MemoryGB:           64,
+		GPU:                "NVIDIA GeForce RTX 5090 (32 GB)",
+		MemoryArchitecture: "discrete",
+		GPUVendor:          "nvidia",
+		GPUCount:           1,
+		GPUVRAMGB:          32,
+		GPUAllocatableGB:   32,
+	}
 	if got != want {
 		t.Fatalf("got %+v want %+v", got, want)
 	}

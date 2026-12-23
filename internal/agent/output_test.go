@@ -35,8 +35,8 @@ func TestHumanOutputUnchanged(t *testing.T) {
 		if a := c.do(1, "GET", "/v1/models", ""); a.head.Status != 200 {
 			t.Fatalf("model list: %+v", a)
 		}
-		_ = c.ws.Close(4000, "replaced by a test")
 		gw.refuse.Store(1)
+		_ = c.ws.Close(4000, "replaced by a test")
 		gw.next(t)
 		waitFor(t, "the second connected line", func() bool { return strings.Count(out.String(), "connected: ") == 2 })
 		if err := stop(); err != nil {

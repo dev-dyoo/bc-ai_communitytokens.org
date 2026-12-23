@@ -55,8 +55,22 @@
       <div id="options-panel" class="options-panel" hidden>
         <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab; saved files stay on your device, hold the conversation, and leave out your API key. The ledger records token counts only.</p>
         <div class="options-row">
+          <label class="options-check"><input id="advanced-mode-check" type="checkbox"> Show advanced compose buttons</label>
+          <label class="options-voice" for="tts-voice"><span>Voice:</span>
+            <select id="tts-voice">
+              <option value="bm_george" selected>George (British male)</option>
+              <option value="bm_lewis">Lewis (British male)</option>
+              <option value="bm_daniel">Daniel (British male)</option>
+              <option value="bm_fable">Fable (British male)</option>
+              <option value="bf_emma">Emma (British female)</option>
+              <option value="bf_alice">Alice (British female)</option>
+              <option value="af_heart">Heart (American female)</option>
+              <option value="am_michael">Michael (American male)</option>
+              <option value="alloy">Alloy (default)</option>
+            </select>
+          </label>
           <label class="options-check"><input id="voice-auto-send" type="checkbox"> Auto-send voice after transcription</label>
-          <p class="options-tip">Tip: ask in plain English to create an image or video, or use the Image, Video, Photo, and Voice buttons below.</p>
+          <p class="options-tip">Tip: switch between Text and Voice below, or open Advanced for photo, image, video, and audio file tools.</p>
         </div>
         <div class="options-files">
           <span class="options-files-label">Portable files:</span>
@@ -180,31 +194,47 @@
               <span id="rec-status">Recording voice · 0 s</span>
               <button id="rec-cancel" class="btn btn-sm" type="button">Cancel</button>
             </div>
-            <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Ask anything, say 'create image' or 'create video', or paste a photo."></textarea>
+            <div id="voice-stage" class="voice-stage" role="region" aria-label="Hands-free voice chat" hidden>
+              <p id="voice-stage-status" class="voice-stage-status" role="status">Tap to start hands-free voice chat</p>
+              <div class="voice-stage-controls">
+                <button id="voice-talk-btn" class="btn btn-go voice-talk-btn" type="button">Start talking</button>
+                <button id="voice-pause-btn" class="btn btn-sm" type="button" hidden>Pause</button>
+                <button id="voice-to-text-btn" class="btn btn-sm" type="button">Back to text</button>
+              </div>
+              <p id="voice-stage-sub" class="voice-stage-sub">Speak naturally: pauses auto-transcribe, send, and answer aloud with George.</p>
+            </div>
+            <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Ask anything, or switch to Voice for hands-free talking."></textarea>
+            <input id="image-file" type="file" accept="image/*" multiple aria-label="Attach an image for vision chat" hidden>
+            <input id="audio-file" type="file" accept="audio/*" aria-label="Choose an audio file to transcribe" hidden>
             <div class="compose-bar">
               <div class="compose-media">
-                <button id="image-pick" class="btn btn-sm btn-media" type="button" title="Attach or drop a photo for vision chat">
-                  <svg class="media-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                    <rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                    <circle cx="5.5" cy="6" r="1.25" fill="currentColor"/>
-                    <path d="M2.5 12l3.5-3.5 2.5 2.2 2.2-2.2 2.8 3.5H2.5z" fill="currentColor"/>
-                  </svg>
-                  <span>Photo</span>
-                </button>
-                <input id="image-file" type="file" accept="image/*" multiple aria-label="Attach an image for vision chat" hidden>
-                <button id="mode-image" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate an image with the community pool">Image</button>
-                <button id="mode-video" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate a video with a community video box">Video</button>
-                <button id="mic" class="btn btn-sm btn-mic" type="button" aria-pressed="false" aria-label="Record voice message" title="Voice input (transcribe with community audio box)">
-                  <svg class="mic-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                    <rect x="6" y="1" width="4" height="8" rx="2" fill="currentColor"/>
-                    <path d="M4 7v1a4 4 0 0 0 8 0V7h-1.5v1a2.5 2.5 0 0 1-5 0V7H4zm3.25 5.9V14H5v1.5h6V14H8.75v-1.1h-1.5z" fill="currentColor"/>
-                  </svg>
-                  <span id="mic-label">Voice</span>
-                </button>
-                <button id="audio-pick" class="btn btn-sm" type="button">Audio file</button>
-                <input id="audio-file" type="file" accept="audio/*" aria-label="Choose an audio file to transcribe" hidden>
+                <div class="chat-mode-switch" role="group" aria-label="Chat mode">
+                  <button id="chat-mode-text" class="btn btn-sm btn-mode" type="button" aria-pressed="true">Text</button>
+                  <button id="chat-mode-voice" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Hands-free voice chat: talk, auto-send, and hear answers aloud">Voice</button>
+                </div>
+                <div id="compose-advanced" class="compose-advanced" hidden>
+                  <button id="image-pick" class="btn btn-sm btn-media" type="button" title="Attach or drop a photo for vision chat">
+                    <svg class="media-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                      <rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                      <circle cx="5.5" cy="6" r="1.25" fill="currentColor"/>
+                      <path d="M2.5 12l3.5-3.5 2.5 2.2 2.2-2.2 2.8 3.5H2.5z" fill="currentColor"/>
+                    </svg>
+                    <span>Photo</span>
+                  </button>
+                  <button id="mode-image" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate an image with the community pool">Image</button>
+                  <button id="mode-video" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate a video with a community video box">Video</button>
+                  <button id="mic" class="btn btn-sm btn-mic" type="button" aria-pressed="false" aria-label="Record voice message" title="Voice input (transcribe with community audio box)">
+                    <svg class="mic-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                      <rect x="6" y="1" width="4" height="8" rx="2" fill="currentColor"/>
+                      <path d="M4 7v1a4 4 0 0 0 8 0V7h-1.5v1a2.5 2.5 0 0 1-5 0V7H4zm3.25 5.9V14H5v1.5h6V14H8.75v-1.1h-1.5z" fill="currentColor"/>
+                    </svg>
+                    <span id="mic-label">Dictate</span>
+                  </button>
+                  <button id="audio-pick" class="btn btn-sm" type="button">Audio file</button>
+                </div>
               </div>
               <div class="compose-actions">
+                <button id="advanced-toggle" class="btn btn-sm" type="button" aria-pressed="false" title="Show advanced photo, image, video, and audio controls">Advanced</button>
                 <button id="ask-ai" class="btn btn-sm" type="button" hidden>Ask AI</button>
                 <button id="send" class="btn btn-go compose-submit" type="button" title="Send message (Enter)">Send</button>
                 <button id="stop" class="btn btn-stop compose-submit" type="button" disabled hidden title="Stop response">Stop</button>

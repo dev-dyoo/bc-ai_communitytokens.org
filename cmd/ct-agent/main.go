@@ -8,6 +8,8 @@
 //	ct-agent status [--config PATH]
 //	ct-agent stop [--config PATH]
 //	ct-agent service <install|remove> [--config PATH]
+//	ct-agent update [--server URL] [--check] [--no-restart] [--json] [--config PATH]
+//	ct-agent recommend [--modality NAME] [--json] [--config PATH]
 //	ct-agent uninstall [--yes] [--config PATH]
 package main
 
@@ -47,6 +49,9 @@ Usage:
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent stop                                        stop a running ct-agent for this configuration
   ct-agent service <install|remove>                    write or remove an opt-in launchd or systemd user unit
+  ct-agent update [--server URL] [--check] [--no-restart] [--json]
+                                                       download, verify and install the latest ct-agent binary
+  ct-agent recommend [--modality NAME] [--json]        classify this compute provider's hardware and recommend backends and models
   ct-agent uninstall [--yes]                           stop the agent and remove local files under ~/.communitytokens
   ct-agent version
 
@@ -93,6 +98,12 @@ var stdin io.Reader
 // never closes. Tests stand in for it.
 var drainRequest <-chan struct{}
 
+// updateAgent updates the ct-agent binary; tests stand in for it.
+var updateAgent = agent.Update
+
+// recommendAgent profiles this compute provider's hardware; tests stand in for it.
+var recommendAgent = agent.Recommend
+
 var synopsis = map[string]string{
 	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
 		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]",
@@ -102,6 +113,8 @@ var synopsis = map[string]string{
 	"status":    "ct-agent status [--config PATH]",
 	"stop":      "ct-agent stop [--config PATH]",
 	"service":   "ct-agent service <install|remove> [--config PATH]",
+	"update":    "ct-agent update [--server URL] [--check] [--no-restart] [--json] [--config PATH]",
+	"recommend": "ct-agent recommend [--modality NAME] [--json] [--config PATH]",
 	"uninstall": "ct-agent uninstall [--yes] [--config PATH]",
 }
 
@@ -141,7 +154,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
-	case "enroll", "configure", "run", "status", "stop", "service", "uninstall":
+	case "enroll", "configure", "run", "status", "stop", "service", "update", "recommend", "uninstall":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -157,6 +170,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var models []string
 	if cmd == "enroll" {
 		fs.StringVar(server, "server", agent.DefaultServer, "the gateway's `URL`")
+	}
+	if cmd == "update" {
+		fs.StringVar(server, "server", "", "the gateway's `URL` (defaults to config.json server or "+agent.DefaultServer+")")
 	}
 	if cmd == "enroll" || cmd == "configure" {
 		fs.StringVar(engineURL, "engine", "", "local loopback `port or URL` on 127.0.0.1 or ::1 (for example 8080 or http://127.0.0.1:8080)")
@@ -191,9 +207,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			"on a line that starts with \"ct-box-token: \", for a supervisor to keep")
 	}
 	jsonOut, eventsFormat := new(bool), new(string)
-	if cmd == "enroll" || cmd == "configure" {
+	if cmd == "enroll" || cmd == "configure" || cmd == "update" || cmd == "recommend" {
 		fs.BoolVar(jsonOut, "json", false, "write the result, or an error with a stable code, as JSON lines on standard output "+
 			"and the human lines on standard error, for a program that runs ct-agent; ask nothing")
+	}
+	modality := new(string)
+	if cmd == "recommend" {
+		fs.StringVar(modality, "modality", "all", "filter recommendations to all or one modality (multimodal, chat, coding, images, speech, transcriptions, videos)")
+	}
+	checkOnly, noRestart := new(bool), new(bool)
+	if cmd == "update" {
+		fs.BoolVar(checkOnly, "check", false, "check whether a newer ct-agent is available without installing it")
+		fs.BoolVar(noRestart, "no-restart", false, "replace the binary without restarting a running user service or stopping ct-agent run")
 	}
 	if cmd == "run" {
 		fs.StringVar(eventsFormat, "events", "", "`json`: one JSON line per event on standard output, and the human lines on "+
@@ -299,7 +324,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if msg != "" {
 		return usageError(msg)
 	}
-	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "uninstall": 0}[cmd]
+	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "update": 0, "recommend": 0, "uninstall": 0}[cmd]
 	if len(pos) != want {
 		return failed(2, &event.Failure{Code: event.CodeUsage, Message: "Usage: " + synopsis[cmd]},
 			func() { _, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd]) })
@@ -388,6 +413,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		} else {
 			err = agent.ServiceRemove(env)
 		}
+	case "update":
+		err = updateAgent(ctx, env, agent.UpdateOptions{
+			Server:    *server,
+			CheckOnly: *checkOnly,
+			NoRestart: *noRestart,
+		})
+	case "recommend":
+		// recommend writes its JSON report directly to stdout when --json is passed.
+		env.Out = stdout
+		err = recommendAgent(ctx, env, agent.RecommendOptions{
+			Modality: *modality,
+			JSON:     *jsonOut,
+		})
 	case "uninstall":
 		if !*yes {
 			if stdin != nil {

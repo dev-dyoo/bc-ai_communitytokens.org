@@ -1,0 +1,296 @@
+package recommend
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/proto"
+)
+
+// Options tunes Recommend for a single modality or live fleet coverage.
+type Options struct {
+	Modality    string         // "" or "all", or one of ValidModalities
+	FleetSupply map[string]int // optional online box counts by capability ("chat", "images", "speech", "transcriptions", "videos")
+	Catalog     *Catalog       // optional catalog override; nil uses DefaultCatalog()
+}
+
+// ModelPick is one ranked model recommendation that fits the classified hardware.
+type ModelPick struct {
+	ID                  string            `json:"id"`
+	Name                string            `json:"name"`
+	Creator             string            `json:"creator"`
+	Licence             string            `json:"licence"`
+	Architecture        string            `json:"architecture"`
+	ParamsTotalB        float64           `json:"params_total_b"`
+	ParamsActiveB       float64           `json:"params_active_b"`
+	Quantization        string            `json:"quantization"`
+	MinMemoryGB         int               `json:"min_memory_gb"`
+	RecommendedMemoryGB int               `json:"recommended_memory_gb"`
+	Headroom            string            `json:"headroom"` // "comfortable" or "tight"
+	ScoreboardMetric    string            `json:"scoreboard_metric"`
+	ScoreboardURL       string            `json:"scoreboard_url"`
+	RunnerCommands      map[string]string `json:"runner_commands"`
+	Reason              string            `json:"reason"`
+	FleetGap            bool              `json:"fleet_gap,omitempty"`
+	score               int
+}
+
+// ModalityRecommendation groups the ranked fitting picks for one modality.
+type ModalityRecommendation struct {
+	Modality   string      `json:"modality"`
+	FleetGap   bool        `json:"fleet_gap,omitempty"`
+	OnlineNow  *int        `json:"online_now,omitempty"`
+	Top        *ModelPick  `json:"top,omitempty"`
+	Alternates []ModelPick `json:"alternates,omitempty"`
+}
+
+// Report is the complete hardware profile, classification, backend selection and model
+// recommendations for a compute provider's computer.
+type Report struct {
+	CatalogSource    string                   `json:"catalog_source"`
+	CatalogSourceURL string                   `json:"catalog_source_url"`
+	CatalogFetchedAt string                   `json:"catalog_fetched_at"`
+	CatalogWarning   string                   `json:"catalog_warning,omitempty"`
+	Hardware         proto.Hardware           `json:"hardware"`
+	Classification   MachineClass             `json:"classification"`
+	Backends         []BackendPick            `json:"backends"`
+	BestMultimodal   *ModelPick               `json:"best_multimodal,omitempty"`
+	RecommendedFocus string                   `json:"recommended_focus"`
+	Modalities       []ModalityRecommendation `json:"modalities"`
+}
+
+// Recommend profiles h, classifies the computer, selects inference backends and picks the strongest
+// fitting open-weights multimodal and specific-modality models from the Artificial Analysis catalog.
+func Recommend(h proto.Hardware, opts Options) (Report, error) {
+	var cat Catalog
+	if opts.Catalog != nil {
+		if err := ValidateCatalog(*opts.Catalog); err != nil {
+			return Report{}, err
+		}
+		cat = *opts.Catalog
+	} else {
+		var err error
+		cat, err = DefaultCatalog()
+		if err != nil {
+			return Report{}, err
+		}
+	}
+
+	modFilter := strings.ToLower(strings.TrimSpace(opts.Modality))
+	if modFilter == "" || modFilter == "all" {
+		modFilter = ""
+	} else if !slices.Contains(ValidModalities, modFilter) {
+		return Report{}, fmt.Errorf("unknown modality %q (choose all or one of: %s)", opts.Modality, strings.Join(ValidModalities, ", "))
+	}
+
+	class := Classify(h)
+	backends := RecommendBackends(class)
+
+	targetModalities := ValidModalities
+	if modFilter != "" {
+		targetModalities = []string{modFilter}
+	}
+
+	var modRecs []ModalityRecommendation
+	var bestMultimodal *ModelPick
+	for _, mod := range targetModalities {
+		rec := recommendForModality(class, cat, mod, opts.FleetSupply)
+		if mod == "multimodal" && rec.Top != nil {
+			cp := *rec.Top
+			bestMultimodal = &cp
+		}
+		if rec.Top != nil {
+			modRecs = append(modRecs, rec)
+		}
+	}
+
+	// Sort modalities with fleet gaps ahead when fleet supply was supplied, keeping canonical order otherwise.
+	if len(opts.FleetSupply) > 0 && modFilter == "" {
+		slices.SortStableFunc(modRecs, func(a, b ModalityRecommendation) int {
+			if a.FleetGap != b.FleetGap {
+				if a.FleetGap {
+					return -1
+				}
+				return 1
+			}
+			return 0
+		})
+	}
+
+	return Report{
+		CatalogSource:    cat.Source,
+		CatalogSourceURL: cat.SourceURL,
+		CatalogFetchedAt: cat.FetchedAt,
+		CatalogWarning:   cat.StaleWarning(time.Now()),
+		Hardware:         h,
+		Classification:   class,
+		Backends:         backends,
+		BestMultimodal:   bestMultimodal,
+		RecommendedFocus: buildRecommendedFocus(class, modRecs, bestMultimodal),
+		Modalities:       modRecs,
+	}, nil
+}
+
+func capabilityForModality(mod string) string {
+	switch mod {
+	case "multimodal", "chat", "coding":
+		return proto.CapChat
+	case "images":
+		return proto.CapImages
+	case "speech":
+		return proto.CapSpeech
+	case "transcriptions":
+		return proto.CapTranscriptions
+	case "videos":
+		return proto.CapVideos
+	default:
+		return mod
+	}
+}
+
+func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map[string]int) ModalityRecommendation {
+	rec := ModalityRecommendation{Modality: mod}
+	capName := capabilityForModality(mod)
+	if fleet != nil {
+		n := fleet[capName]
+		rec.OnlineNow = &n
+		if n == 0 {
+			rec.FleetGap = true
+		}
+	}
+
+	var picks []ModelPick
+	for _, m := range cat.Models {
+		if !slices.Contains(m.Modalities, mod) {
+			continue
+		}
+		if !slices.Contains(m.SupportedVendors, class.GPUVendor) {
+			continue
+		}
+		if m.MinMemoryGB > class.UsableGPUMemoryGB {
+			continue
+		}
+		headroom := "tight"
+		score := m.QualityTier * 10
+		if m.RecommendedMemoryGB <= class.UsableGPUMemoryGB {
+			headroom = "comfortable"
+			score += 35
+		}
+		// Prefer MoE architectures on unified memory for fast token generation under large total parameter counts.
+		if class.MemoryArchitecture == "unified" && m.Architecture == "moe" {
+			score += 20
+		}
+		// Prefer compact active parameter counts on entry/mid discrete GPUs to stay within the 3-second TTFT target.
+		if class.MemoryArchitecture == "discrete" && class.UsableGPUMemoryGB <= 14 && m.ParamsActiveB <= 9 {
+			score += 10
+		}
+
+		reason := fmt.Sprintf("Fits %d GB usable budget (%s headroom, %s %s); ranked on %s (%s).",
+			class.UsableGPUMemoryGB, headroom, m.Quantization, m.Architecture, m.ScoreboardMetric, cat.FetchedAt)
+		if rec.FleetGap {
+			reason += fmt.Sprintf(" Fills an active network gap: 0 online %s boxes right now.", capName)
+		}
+
+		picks = append(picks, ModelPick{
+			ID:                  m.ID,
+			Name:                m.Name,
+			Creator:             m.Creator,
+			Licence:             m.Licence,
+			Architecture:        m.Architecture,
+			ParamsTotalB:        m.ParamsTotalB,
+			ParamsActiveB:       m.ParamsActiveB,
+			Quantization:        m.Quantization,
+			MinMemoryGB:         m.MinMemoryGB,
+			RecommendedMemoryGB: m.RecommendedMemoryGB,
+			Headroom:            headroom,
+			ScoreboardMetric:    m.ScoreboardMetric,
+			ScoreboardURL:       m.ScoreboardURL,
+			RunnerCommands:      m.RunnerCommands,
+			Reason:              reason,
+			FleetGap:            rec.FleetGap,
+			score:               score,
+		})
+	}
+
+	slices.SortStableFunc(picks, func(a, b ModelPick) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.RecommendedMemoryGB, a.RecommendedMemoryGB); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+
+	if len(picks) > 0 {
+		top := picks[0]
+		rec.Top = &top
+		if len(picks) > 1 {
+			limit := min(len(picks), 3)
+			rec.Alternates = picks[1:limit]
+		}
+	}
+	return rec
+}
+
+func buildRecommendedFocus(class MachineClass, mods []ModalityRecommendation, bestMM *ModelPick) string {
+	for _, m := range mods {
+		if m.FleetGap && m.Top != nil {
+			return fmt.Sprintf("High impact gap: serve %s (%s) on this %s machine to cover an underserved modality.",
+				m.Top.Name, m.Modality, class.Tier)
+		}
+	}
+	if class.Tier == TierCPUOnly {
+		return "CPU-only host: prioritize lightweight speech (Kokoro 82M), Whisper transcription or compact 4B chat."
+	}
+	if bestMM != nil {
+		return fmt.Sprintf("Best overall fit: run %s (%s, %d GB min) on %s for strong multimodal and chat coverage.",
+			bestMM.Name, bestMM.Quantization, bestMM.MinMemoryGB, class.Summary)
+	}
+	return "Serve a specialized single-modality model matched to this machine's usable memory budget."
+}
+
+// FormatText formats a Report for terminal output.
+func FormatText(r Report) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Hardware profile & classification\n")
+	fmt.Fprintf(&b, "  System: %s\n", r.Classification.Summary)
+	if r.Classification.Chip != "" {
+		fmt.Fprintf(&b, "  Chip:   %s\n", r.Classification.Chip)
+	}
+	if r.Classification.GPU != "" {
+		fmt.Fprintf(&b, "  GPU:    %s\n", r.Classification.GPU)
+	}
+	fmt.Fprintf(&b, "  Focus:  %s\n", r.RecommendedFocus)
+
+	fmt.Fprintf(&b, "\nRecommended inference backends\n")
+	for _, be := range r.Backends {
+		fmt.Fprintf(&b, "  - [%s] %s (%s): %s\n", be.Role, be.Name, strings.Join(be.Modalities, ", "), be.Reason)
+	}
+
+	fmt.Fprintf(&b, "\nRecommended models (%s snapshot %s)\n", r.CatalogSource, r.CatalogFetchedAt)
+	if r.BestMultimodal != nil {
+		fmt.Fprintf(&b, "  * Best multimodal: %s [%s, %d GB min / %d GB rec, %s]\n",
+			r.BestMultimodal.Name, r.BestMultimodal.Quantization, r.BestMultimodal.MinMemoryGB,
+			r.BestMultimodal.RecommendedMemoryGB, r.BestMultimodal.Licence)
+	}
+	for _, m := range r.Modalities {
+		if m.Top == nil {
+			continue
+		}
+		gapTag := ""
+		if m.FleetGap {
+			gapTag = " [FLEET GAP]"
+		}
+		fmt.Fprintf(&b, "  - %-14s %s (%s, %d GB min, %s)%s\n",
+			m.Modality+":", m.Top.Name, m.Top.Quantization, m.Top.MinMemoryGB, m.Top.Headroom, gapTag)
+		for runner, cmd := range m.Top.RunnerCommands {
+			fmt.Fprintf(&b, "      %s: %s\n", runner, cmd)
+			break
+		}
+	}
+	return b.String()
+}

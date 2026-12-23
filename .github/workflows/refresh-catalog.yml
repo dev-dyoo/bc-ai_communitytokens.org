@@ -1,0 +1,93 @@
+# Refresh Model Catalog: pulls open-weights rankings from Artificial Analysis API v2
+# (https://artificialanalysis.ai/api/v2), merges verified scores into
+# internal/recommend/catalog.json, runs the recommender test suite, and opens or updates a pull
+# request with the diff and any newly detected unmapped frontier open-weights leaders.
+#
+# Requires the repository secret ARTIFICIAL_ANALYSIS_API_KEY (free tier at
+# https://artificialanalysis.ai). When the secret is absent, the workflow exits cleanly with a
+# notice in the job summary rather than failing scheduled runs.
+name: refresh-catalog
+
+on:
+  schedule:
+    # Mondays at 11:23 UTC (03:23 Vancouver PST / 04:23 PDT).
+    - cron: "23 11 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-catalog
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-refresh-catalog-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: ${{ runner.os }}-refresh-catalog-
+
+      - name: refresh catalog from Artificial Analysis API v2
+        id: refresh
+        env:
+          ARTIFICIAL_ANALYSIS_API_KEY: ${{ secrets.ARTIFICIAL_ANALYSIS_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ARTIFICIAL_ANALYSIS_API_KEY:-}" ]]; then
+            echo "ARTIFICIAL_ANALYSIS_API_KEY is not configured; skipping catalog refresh." | tee -a "${GITHUB_STEP_SUMMARY}"
+            echo "changed=false" >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          go run ./cmd/ct-catalog-refresh \
+            --catalog internal/recommend/catalog.json \
+            --report-out /tmp/refresh-summary.md
+          cat /tmp/refresh-summary.md >>"${GITHUB_STEP_SUMMARY}"
+          go test -race -count=1 ./internal/recommend/... ./cmd/ct-profile ./cmd/ct-catalog-refresh
+          if git diff --quiet -- internal/recommend/catalog.json; then
+            echo "changed=false" >>"${GITHUB_OUTPUT}"
+          else
+            echo "changed=true" >>"${GITHUB_OUTPUT}"
+          fi
+
+      - name: open or update pull request
+        if: ${{ steps.refresh.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="chore/refresh-model-catalog"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "${branch}"
+          git add internal/recommend/catalog.json
+          git commit -m "chore(recommend): refresh Artificial Analysis model catalog"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force-with-lease origin "${branch}"
+          existing=$(gh pr list --head "${branch}" --state open --json number --jq '.[0].number // ""')
+          if [[ -n "${existing}" ]]; then
+            gh pr edit "${existing}" --body-file /tmp/refresh-summary.md
+          else
+            gh pr create \
+              --base main \
+              --head "${branch}" \
+              --title "chore(recommend): refresh Artificial Analysis model catalog" \
+              --body-file /tmp/refresh-summary.md
+          fi

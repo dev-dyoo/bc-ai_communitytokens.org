@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	maxShowcaseItems   = 6
 	maxShowcaseHTML    = 4 << 20 // 4 MiB self-contained HTML bundle (with embedded images)
 	maxShowcaseBody    = 5 << 20 // JSON envelope around HTML
 	showcaseMinGap     = 5 * time.Second
@@ -151,7 +150,7 @@ func (g *Gateway) listShowcase(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// postShowcase publishes or updates an ephemeral multi-node community portfolio (POST /api/showcase).
+// postShowcase publishes or updates a multi-node community portfolio (POST /api/showcase).
 // Requires an active enrolled box owner key or a peer-vouched consumer API key.
 func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context())
@@ -267,7 +266,7 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:  now,
 		HTML:       html,
 	}
-	if err := g.st.UpsertShowcase(sctx, sc, maxShowcaseItems); errors.Is(err, store.ErrShowcaseOwner) {
+	if err := g.st.UpsertShowcase(sctx, sc); errors.Is(err, store.ErrShowcaseOwner) {
 		writeError(w, http.StatusForbidden, "that showcase slug belongs to another publisher")
 		return
 	} else if err != nil {

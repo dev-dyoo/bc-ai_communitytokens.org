@@ -168,6 +168,32 @@ type Configured struct {
 	Config string `json:"config"`
 }
 
+// Updated is update's result.
+type Updated struct {
+	CurrentVersion string `json:"current_version,omitempty"`
+	NewVersion     string `json:"new_version,omitempty"`
+	BinaryPath     string `json:"binary_path,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	Updated        bool   `json:"updated"`
+	UpToDate       bool   `json:"up_to_date"`
+	CheckOnly      bool   `json:"check_only,omitempty"`
+	Restarted      bool   `json:"restarted,omitempty"`
+	Service        string `json:"service,omitempty"`
+}
+
+// UpdateNotice: the gateway sent an advisory or required update message, or an operator notice.
+// When Level is "required", run stops with CodeUnsupportedVersion instead of reconnecting in a loop.
+type UpdateNotice struct {
+	Level          string `json:"level"`
+	Code           string `json:"code,omitempty"`
+	CurrentVersion string `json:"current_version,omitempty"`
+	MinVersion     string `json:"min_version,omitempty"`
+	LatestVersion  string `json:"latest_version,omitempty"`
+	Message        string `json:"message"`
+	UpdateCommand  string `json:"update_command,omitempty"`
+	DocsURL        string `json:"docs_url,omitempty"`
+}
+
 // Failure is the last line of a command that failed: Code is a stable code (Code*), Message the
 // text a person reads.
 type Failure struct {
@@ -186,6 +212,8 @@ func (*Stopped) Type() string        { return "stopped" }
 func (*Confirm) Type() string        { return "confirm" }
 func (*Enrolled) Type() string       { return "enrolled" }
 func (*Configured) Type() string     { return "configured" }
+func (*Updated) Type() string        { return "updated" }
+func (*UpdateNotice) Type() string   { return "update_notice" }
 func (*Failure) Type() string        { return "error" }
 
 func (*Starting) Text() string       { return "" }
@@ -245,6 +273,49 @@ func (e *Configured) Text() string {
 	return "Updated " + e.Config + ".\nStart or restart ct-agent run to publish the updated card."
 }
 
+func (e *Updated) Text() string {
+	switch {
+	case e.UpToDate:
+		if e.CurrentVersion != "" {
+			return e.CurrentVersion + " is already up to date."
+		}
+		return "ct-agent is already up to date."
+	case e.CheckOnly:
+		if e.NewVersion != "" {
+			return fmt.Sprintf("Update available: %s -> %s (SHA-256 %s). Run ct-agent update to install.", e.CurrentVersion, e.NewVersion, e.SHA256)
+		}
+		return fmt.Sprintf("Update available for %s (SHA-256 %s). Run ct-agent update to install.", e.CurrentVersion, e.SHA256)
+	case e.Updated:
+		var s string
+		if e.NewVersion != "" {
+			s = fmt.Sprintf("Updated %s -> %s at %s.", e.CurrentVersion, e.NewVersion, e.BinaryPath)
+		} else {
+			s = fmt.Sprintf("Updated ct-agent at %s (previous version: %s, SHA-256 %s).", e.BinaryPath, e.CurrentVersion, e.SHA256)
+		}
+		if e.Restarted && e.Service != "" {
+			s += fmt.Sprintf("\nRestarted %s service.", e.Service)
+		}
+		return s
+	default:
+		return "ct-agent update finished."
+	}
+}
+
+func (e *UpdateNotice) Text() string {
+	prefix := "gateway notice"
+	switch e.Level {
+	case "required":
+		prefix = "update required"
+	case "advisory":
+		prefix = "update available"
+	}
+	s := prefix + ": " + e.Message
+	if e.UpdateCommand != "" && !strings.Contains(e.Message, e.UpdateCommand) {
+		s += "\nupdate with: " + e.UpdateCommand
+	}
+	return s
+}
+
 func (e *Failure) Text() string { return "ct-agent: " + e.Message }
 
 // The error codes of Failure. A code keeps its meaning; a later release may add codes.
@@ -259,6 +330,7 @@ const (
 	CodeGatewayRefused     = "gateway_refused"     // the gateway answered with an error
 	CodeTokenRefused       = "token_refused"       // the gateway no longer accepts the box token
 	CodeBoxDisabled        = "box_disabled"        // the operator disabled the box
+	CodeUnsupportedVersion = "unsupported_version" // the gateway requires a newer ct-agent version
 	CodeConfirmTimeout     = "confirm_timeout"     // nobody pressed Confirm within 10 minutes
 	CodeLocked             = "locked"              // another run serves another box from this configuration
 	CodeStopped            = "stopped"             // a signal stopped the command before it finished

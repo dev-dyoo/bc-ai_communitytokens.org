@@ -405,6 +405,55 @@ class TestEndToEndMultimodalAndPeerVerification(unittest.TestCase):
         self.assertFalse(pool.calls[0]["ok"])
         self.assertEqual(pool.available_chat_boxes(), ["clean"])
 
+    def test_print_fridge_poster_and_measured_distributed_compute_strip(self) -> None:
+        base_state = {
+            "generated_at": "2026-12-22T18:00:00Z",
+            "wall_seconds": 5.0,
+            "calls": [
+                {"stage": "author", "ok": True, "node": "box-a", "model": "qwen4", "latency_s": 12.0, "prompt_tokens": 100, "completion_tokens": 50},
+                {"stage": "verify", "ok": True, "node": "box-b", "model": "gemma4", "latency_s": 8.0, "prompt_tokens": 80, "completion_tokens": 40},
+            ],
+            "box_accuracy": [
+                {"box": "box-a", "models": ["qwen4"], "stages": ["author"], "calls_ok": 1, "calls_failed": 0, "avg_latency_s": 12.0, "authored_attempts": 1, "code_gate_passed": 1, "code_gate_rate_pct": 100.0, "peer_reviewed_authored": 1, "peer_passed_authored": 1, "peer_accuracy_pct": 100.0, "avg_grounding": 5.0, "avg_safety": 5.0, "translations_authored": 0, "translations_passed": 0, "translation_accuracy_pct": None, "peer_reviews_total": 0, "peer_reviews_valid": 0, "verifier_agreement_pct": None},
+                {"box": "box-b", "models": ["gemma4"], "stages": ["verify"], "calls_ok": 1, "calls_failed": 0, "avg_latency_s": 8.0, "authored_attempts": 0, "code_gate_passed": 0, "code_gate_rate_pct": None, "peer_reviewed_authored": 0, "peer_passed_authored": 0, "peer_accuracy_pct": None, "avg_grounding": None, "avg_safety": None, "translations_authored": 0, "translations_passed": 0, "translation_accuracy_pct": None, "peer_reviews_total": 1, "peer_reviews_valid": 1, "verifier_agreement_pct": None},
+            ],
+            "modules": [
+                {
+                    "slug": "wildfire-smoke",
+                    "title": "Wildfire Smoke",
+                    "category": "Wildfire Smoke & Air Quality",
+                    "agency": "CDC",
+                    "duration_s": 60.0,
+                    "status": "verified",
+                    "author_box": "box-a",
+                    "author_model": "qwen4",
+                    "card": VALID_CARD,
+                    "peer_reviews": [],
+                }
+            ],
+        }
+        html_text = rk.render_html(base_state)
+        self.assertNotIn("<script", html_text.lower())
+        self.assertIn("@media print", html_text)
+        self.assertIn("@page{size:letter portrait;margin:10mm}", html_text)
+        self.assertIn("break-inside:avoid", html_text)
+        self.assertIn("break-after:page", html_text)
+        self.assertIn(".title-sub,.no-print,.jump-bar{display:none !important}", html_text)
+        self.assertIn("Measured Distributed Compute", html_text)
+        self.assertIn("Wall clock: <strong>5.0s</strong>", html_text)
+        self.assertIn("Box compute: <strong>20.0s</strong>", html_text)
+        self.assertIn("Measured speedup: <strong>4.0x</strong>", html_text)
+        self.assertIn("Volunteer boxes: <strong>2</strong>", html_text)
+        self.assertIn("Peer-verified: <strong>1/1</strong>", html_text)
+
+        # Without wall_seconds recorded, speedup and wall clock must be omitted (zero fake figures).
+        no_wall = dict(base_state)
+        no_wall.pop("wall_seconds")
+        html_no_wall = rk.render_html(no_wall)
+        self.assertNotIn("Measured speedup:", html_no_wall)
+        self.assertNotIn("Wall clock:", html_no_wall)
+        self.assertIn("Box compute: <strong>20.0s</strong>", html_no_wall)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -44,7 +44,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.14"
+	Version  = "0.1.17"
 	Revision = "dev"
 )
 
@@ -1556,6 +1556,7 @@ type runner struct {
 	// returned.
 	stopping   bool
 	engineDown atomic.Bool // a call found the engine gone, and none has reached it since
+	lastNotice string      // avoids repeating the same advisory notice across reconnects
 }
 
 // say prints one timestamped status line.
@@ -1848,6 +1849,12 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 				return never, errTokenRefused // loop reads the configuration once more before it gives up
 			case http.StatusForbidden:
 				return never, event.WithCode(event.CodeBoxDisabled, &fatalError{"the operator has disabled " + r.cfg.Box})
+			case http.StatusUpgradeRequired:
+				msg := strings.TrimSpace(readUpgradeBody(resp))
+				if msg == "" {
+					msg = "this ct-agent version (" + Version + ") is no longer supported; run ct-agent update"
+				}
+				return never, event.WithCode(event.CodeUnsupportedVersion, &fatalError{msg})
 			}
 			return never, fmt.Errorf("the gateway answered %d", resp.StatusCode)
 		}
@@ -1867,12 +1874,60 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return never, err
 	}
+	if w.T == "notice" && w.Notice != nil {
+		return never, r.handleNotice(w.Notice)
+	}
 	if w.T != "welcome" {
 		return never, fmt.Errorf("the gateway answered hello with %q", w.T)
 	}
 	welcomedAt := r.env.Now()
 	r.report(&event.Connected{Box: r.cfg.Box, API: apiAddress(r.server, r.cfg.Box), Models: modelNames(card.Models)})
+	if w.Notice != nil {
+		if fatalErr := r.handleNotice(w.Notice); fatalErr != nil {
+			return welcomedAt, fatalErr
+		}
+	}
 	return welcomedAt, r.serve(ctx, ws, codec)
+}
+
+func readUpgradeBody(resp *http.Response) string {
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return string(b)
+}
+
+func (r *runner) handleNotice(n *proto.Notice) error {
+	if n == nil {
+		return nil
+	}
+	required := strings.EqualFold(n.Level, "required") || n.Code == "unsupported_version"
+	key := n.Level + "|" + n.Code + "|" + n.MinVersion + "|" + n.LatestVersion + "|" + n.Message
+	if required || key != r.lastNotice {
+		r.lastNotice = key
+		r.report(&event.UpdateNotice{
+			Level:          n.Level,
+			Code:           n.Code,
+			CurrentVersion: n.CurrentVersion,
+			MinVersion:     n.MinVersion,
+			LatestVersion:  n.LatestVersion,
+			Message:        n.Message,
+			UpdateCommand:  n.UpdateCommand,
+			DocsURL:        n.DocsURL,
+		})
+	}
+	if !required {
+		return nil
+	}
+	msg := strings.TrimSpace(n.Message)
+	if msg == "" {
+		msg = "this ct-agent version (" + Version + ") is no longer supported"
+	}
+	if n.UpdateCommand != "" && !strings.Contains(msg, n.UpdateCommand) {
+		msg += " (update with: " + n.UpdateCommand + ")"
+	}
+	return event.WithCode(event.CodeUnsupportedVersion, &fatalError{msg})
 }
 
 // serve reads the gateway's frames until the connection ends or ctx does: it answers pings, relays
@@ -2070,8 +2125,15 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			if cancel != nil {
 				cancel()
 			}
+		case "notice":
+			if fatalErr := r.handleNotice(f.Notice); fatalErr != nil {
+				err = fatalErr
+				_ = ws.Close(websocket.StatusNormalClosure, "update required")
+				goto done
+			}
 		}
 	}
+done:
 	cancelReqs()
 	reqs.Wait()
 	close(stop)

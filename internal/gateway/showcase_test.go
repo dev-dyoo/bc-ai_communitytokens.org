@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -180,5 +181,49 @@ func TestShowcaseFlexibleNodesAndBackwardCompat(t *testing.T) {
 	get("/api/showcase").want(t, http.StatusOK).decode(t, &list)
 	if len(list) != 2 || len(list[1].Nodes) != 3 || list[1].Nodes[1].Box != "apr" {
 		t.Fatalf("listed showcases after reload = %+v", list)
+	}
+}
+
+func TestShowcaseNeverEvictsBuilds(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	sev := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")
+
+	post := func(body string) apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/showcase", strings.NewReader(body))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+sev.ownerKey)
+		return e.serve(r)
+	}
+	get := func(path string) apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		r.Host = "communitytokens.org"
+		return e.serve(r)
+	}
+
+	const total = 205
+	for i := 1; i <= total; i++ {
+		if i > 1 {
+			fc.Advance(showcaseMinGap)
+		}
+		body := fmt.Sprintf(
+			`{"slug":"build-%03d","title":"Build %03d","nodes":[{"box":"sev","model":"qwen4","role":"code"}],"html":"<h1>Build %03d</h1>"}`,
+			i, i, i,
+		)
+		post(body).want(t, http.StatusOK)
+	}
+
+	var list []showcaseMeta
+	get("/api/showcase").want(t, http.StatusOK).decode(t, &list)
+	if len(list) != total {
+		t.Fatalf("len(/api/showcase) = %d, want %d (oldest builds were evicted)", len(list), total)
+	}
+	if list[0].ID != "build-205" || list[total-1].ID != "build-001" {
+		t.Fatalf("showcase order = [%s .. %s], want [build-205 .. build-001]", list[0].ID, list[total-1].ID)
+	}
+	prev := get("/api/showcase/build-001/preview").want(t, http.StatusOK)
+	if !strings.Contains(string(prev.body), "<h1>Build 001</h1>") {
+		t.Errorf("oldest build preview body = %q", prev.body)
 	}
 }

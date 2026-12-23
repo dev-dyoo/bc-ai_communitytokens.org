@@ -1973,6 +1973,43 @@ def compute_stage_summary(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def compute_distributed_metrics(state: dict[str, Any]) -> dict[str, Any]:
+    """Compute strictly measured distributed timing and box metrics from saved state."""
+    modules = state.get("modules") or []
+    calls = state.get("calls") or []
+    stages = state.get("stage_summary") or []
+    accuracy = state.get("box_accuracy") or []
+
+    ok_calls = [c for c in calls if isinstance(c, dict) and c.get("ok")]
+    if ok_calls:
+        compute_s = round(sum(float(c.get("latency_s") or 0.0) for c in ok_calls), 2)
+    else:
+        compute_s = round(sum(float(st.get("seconds") or 0.0) for st in stages if isinstance(st, dict)), 2)
+
+    wall_raw = state.get("wall_seconds")
+    wall_s = round(float(wall_raw), 2) if isinstance(wall_raw, (int, float)) and float(wall_raw) > 0 else None
+    speedup = round(compute_s / wall_s, 1) if (wall_s and compute_s > 0) else None
+
+    if accuracy:
+        box_count = len(accuracy)
+    else:
+        box_count = len({str(c.get("node") or "") for c in ok_calls if c.get("node") and c.get("node") != "unknown"})
+
+    verified_count = sum(1 for m in modules if m.get("status") in ("verified", "verified_same_box"))
+    toks = [c[k] for c in ok_calls for k in ("prompt_tokens", "completion_tokens") if isinstance(c.get(k), int)]
+    total_tokens = sum(toks) if toks else None
+
+    return {
+        "wall_s": wall_s,
+        "compute_s": compute_s if compute_s > 0 else None,
+        "speedup": speedup,
+        "box_count": box_count,
+        "verified_count": verified_count,
+        "module_count": len(modules),
+        "total_tokens": total_tokens,
+    }
+
+
 # ---------------------------------------------------------------------------------------------
 # Self-contained offline + printable Win98 Showcase HTML (zero <script>, < 4 MiB)
 # ---------------------------------------------------------------------------------------------
@@ -1994,6 +2031,11 @@ body{margin:0;padding:16px;background:#008080;color:#14181f;font:13.5px/1.5 Taho
 .safety-bar{background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d;padding:9px 12px;margin-bottom:12px;font-weight:700;font-size:12.5px}
 .notice{background:#ffffe1;border:2px solid #808000;padding:9px 12px;margin-bottom:12px;font-size:12.5px}
 .notice p{margin:3px 0}
+.compute-strip{background:#f0f6fc;border:2px solid #1d4ed8;padding:9px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;font-size:12.5px}
+.compute-strip-title{font-weight:700;color:#0f2942;text-transform:uppercase;letter-spacing:.4px;font-size:11.5px}
+.compute-strip-items{display:flex;flex-wrap:wrap;gap:6px 14px;color:#1e293b}
+.compute-chip{white-space:nowrap}
+.compute-chip strong{color:#0f2942}
 .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:10px 0 4px}
 .kpi{background:#fff;border:2px solid #808080;border-right-color:#fff;border-bottom-color:#fff;padding:8px 10px}
 .kpi-val{font-size:20px;font-weight:700;color:#0f2942}
@@ -2051,15 +2093,40 @@ details summary{cursor:pointer;font-weight:700;color:#000080;font-size:12.5px;pa
 .footer{color:#fff;font-size:11.5px;text-align:center;padding:8px}
 a{color:#000080}
 @media print{
-  body{background:#fff;padding:0;color:#000;font-size:10.5pt}
-  .win{background:#fff;border:1px solid #000;box-shadow:none}
-  .titlebar,.hero{background:#fff;color:#000;border:1px solid #000}
-  .hero p{color:#222}
-  .no-print,.jump-bar{display:none}
-  .poster-card{border:1.5px solid #000;box-shadow:none;page-break-inside:avoid;margin-bottom:14px}
-  .poster-banner{background:#111 !important;color:#fff !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .strip-3{grid-template-columns:repeat(3,1fr)}
-  .footer{color:#000}
+  @page{size:letter portrait;margin:10mm}
+  body{background:#fff;padding:0;color:#000;font-size:9.5pt;line-height:1.32}
+  .wrap{max-width:none;margin:0}
+  .win{background:#fff;border:1px solid #000;box-shadow:none;margin-bottom:10px}
+  .win-body{padding:8px}
+  .titlebar,.hero{background:#fff;color:#000;border:1px solid #000;padding:8px 10px}
+  .title-sub,.no-print,.jump-bar{display:none !important}
+  .hero h1{font-size:15pt;color:#000}
+  .hero p{color:#111;font-size:9.5pt}
+  .safety-bar{background:#fff;color:#000;border:2px solid #000;padding:6px 8px;margin-bottom:8px;break-inside:avoid;page-break-inside:avoid}
+  .notice,.compute-strip{background:#fff;color:#000;border:1px solid #000;padding:6px 8px;margin-bottom:8px;break-inside:avoid;page-break-inside:avoid}
+  .kpi-grid{gap:5px;margin:6px 0 2px}
+  .kpi{background:#fff;border:1px solid #000;padding:4px 6px}
+  .kpi-val{font-size:13pt;color:#000}
+  .kpi-lbl{color:#111}
+  .poster-card{border:1.5px solid #000;box-shadow:none;background:#fff;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always;margin-bottom:0}
+  .poster-card:last-child{break-after:auto;page-break-after:auto}
+  .poster-banner{background:#111 !important;color:#fff !important;padding:8px 12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .poster-banner h4{font-size:13pt}
+  .poster-body{padding:9px 11px}
+  .poster-summary{font-size:9.5pt;color:#000;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #000}
+  .strip-3{grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 8px}
+  .panel{border:1px solid #000;break-inside:avoid;page-break-inside:avoid}
+  .panel-bar{background:#222 !important;color:#fff !important;padding:4px 7px;font-size:8.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .panel-art{background:#fff;border-bottom:1px solid #000;max-height:155px}
+  .panel-content{padding:6px 8px}
+  .panel-title{font-size:9.5pt;color:#000}
+  .panel-content ul{font-size:8.8pt;color:#000;padding-left:14px}
+  .panel-foot{background:#fff;border-top:1px solid #666;color:#111;font-size:7.8pt;padding:3px 7px}
+  .extras-grid{grid-template-columns:1fr 1fr;gap:8px;margin:6px 0;break-inside:avoid;page-break-inside:avoid}
+  .supplies,.donot{background:#fff;color:#000;border:1.25px solid #000;padding:6px 8px;font-size:8.8pt;break-inside:avoid;page-break-inside:avoid}
+  .supplies h5,.donot h5,.donot ul,.supply-list li::before{color:#000}
+  .quote{background:#fff;color:#111;border-left:3px solid #000;padding:4px 8px;font-size:8.5pt}
+  .footer{color:#000;font-size:8.5pt;padding:6px}
 }
 """
 
@@ -2197,6 +2264,30 @@ def render_html(state: dict[str, Any]) -> str:
         f'<a class="jump-pill" href="#card-{esc(m.get("slug"))}">{esc((m.get("card") or {}).get("title") or m.get("title"))}</a>'
         for m in modules
     )
+    dist = compute_distributed_metrics(state)
+    strip_chips: list[str] = []
+    if dist["wall_s"] is not None:
+        strip_chips.append(f'<span class="compute-chip">Wall clock: <strong>{dist["wall_s"]:.1f}s</strong></span>')
+    if dist["compute_s"] is not None:
+        strip_chips.append(f'<span class="compute-chip">Box compute: <strong>{dist["compute_s"]:.1f}s</strong></span>')
+    if dist["speedup"] is not None:
+        strip_chips.append(f'<span class="compute-chip">Measured speedup: <strong>{dist["speedup"]:.1f}x</strong></span>')
+    if dist["box_count"] > 0:
+        strip_chips.append(f'<span class="compute-chip">Volunteer boxes: <strong>{dist["box_count"]}</strong></span>')
+    if dist["module_count"] > 0:
+        strip_chips.append(
+            f'<span class="compute-chip">Peer-verified: <strong>{dist["verified_count"]}/{dist["module_count"]}</strong></span>'
+        )
+    if dist["total_tokens"] is not None:
+        strip_chips.append(f'<span class="compute-chip">Reported tokens: <strong>{dist["total_tokens"]:,}</strong></span>')
+    compute_strip_html = (
+        '<div class="compute-strip" aria-label="Measured Distributed Compute">'
+        '<span class="compute-strip-title">Measured Distributed Compute</span>'
+        f'<div class="compute-strip-items">{"".join(strip_chips)}</div>'
+        "</div>"
+        if strip_chips
+        else ""
+    )
 
     parts: list[str] = [
         "<!doctype html>",
@@ -2219,6 +2310,7 @@ def render_html(state: dict[str, Any]) -> str:
         "<p><strong>Provenance &amp; Safety Separation:</strong> Every checklist item is extracted strictly from verbatim Whisper transcripts of public-domain CDC audio (17 U.S.C. 105), gated by deterministic code checks, and audited by independent community boxes. Illustrated poster panels are clearly marked as AI-generated visual aids separate from public-agency facts.</p>",
         f'<p><strong>Active Modalities:</strong> {esc(", ".join(active_modalities) or "None yet")} · <strong>100% Offline &amp; Printable:</strong> Zero scripts or external network calls. Press Print to save or hang on a fridge or community board.</p>',
         "</div>",
+        compute_strip_html,
         '<div class="kpi-grid">',
         f'<div class="kpi"><div class="kpi-val">{verified_count}/{len(modules)}</div><div class="kpi-lbl">Guides Peer-Verified ({held_count} held)</div></div>',
         f'<div class="kpi"><div class="kpi-val">{img_done}</div><div class="kpi-lbl">Illustrated Poster Panels</div></div>',
@@ -2453,17 +2545,19 @@ def build_showcase_payload(state: dict[str, Any], html_text: str, slug: str) -> 
     modules = state.get("modules") or []
     accuracy = state.get("box_accuracy") or []
     verified = sum(1 for m in modules if m.get("status") in ("verified", "verified_same_box"))
+    valid_box_re = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
     nodes = [
         {
-            "box": r["box"],
-            "model": (r["models"][0] if r.get("models") else ""),
+            "box": str(r["box"]).lower(),
+            "model": (r["models"][0] if r.get("models") else "")[:64],
             "role": ",".join((r.get("stages") or [])[:2])[:24],
         }
-        for r in accuracy[:24]
-    ]
+        for r in accuracy
+        if 3 <= len(str(r.get("box") or "")) <= 32 and valid_box_re.match(str(r.get("box") or "").lower())
+    ][:24]
     return {
-        "id": slug,
-        "title": "ResilienceKit.exe — Peer-Verified Emergency Preparedness",
+        "slug": slug.strip().lower(),
+        "title": "ResilienceKit.exe: Peer-Verified Emergency Preparedness",
         "summary": (
             f"Multimodal offline community resilience kit from {len(modules)} CDC public-domain audio briefings "
             f"({verified} peer-verified across {len(accuracy)} community boxes)."
@@ -2597,6 +2691,7 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": 1,
             "created_at": now_iso(),
             "generated_at": now_iso(),
+            "wall_seconds": 0.0,
             "pool_snapshot": {},
             "stateful_boxes": [],
             "calls": [],
@@ -2632,6 +2727,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     pool.calls = list(state.get("calls") or [])
     pool.stateful = set(state.get("stateful_boxes") or [])
+    t_compute_start = time.perf_counter()
     state["pool_snapshot"] = pool.probe()
 
     def checkpoint() -> None:
@@ -2845,6 +2941,9 @@ def main(argv: list[str] | None = None) -> int:
             checkpoint()
 
     # S7: Final render & optional showcase publish
+    if wanted_stages & {"transcribe", "author", "translate", "image", "video", "speech"}:
+        prev_wall = float(state.get("wall_seconds") or 0.0)
+        state["wall_seconds"] = round(prev_wall + (time.perf_counter() - t_compute_start), 2)
     state["calls"] = list(pool.calls)
     state["stateful_boxes"] = sorted(pool.stateful)
     jp, hp, pp = write_outputs(out_dir, state, args.slug)
