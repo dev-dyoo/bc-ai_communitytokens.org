@@ -51,6 +51,8 @@ func TestChatBidi(t *testing.T) {
 			body = []any{card}
 		case "/api/browser-nodes":
 			body = []any{}
+		case "/api/constellation":
+			body = map[string]any{"total_gateways": 1, "online_gateways": 1, "total_online_boxes": 0, "gateways": []any{}}
 		case "/_/site", "/api/site":
 			body = map[string]any{"donate_url": "", "gateway_name": served.Load()}
 		default:

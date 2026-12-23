@@ -121,6 +121,27 @@ CREATE TABLE IF NOT EXISTS tool_refusals (
 CREATE TABLE IF NOT EXISTS nsfc_refusals (
   key_id TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS nsfc_refusals_key ON nsfc_refusals(key_id, at);
+CREATE TABLE IF NOT EXISTS gateway_invites (
+  code TEXT PRIMARY KEY,
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  used_at INTEGER,
+  gateway_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS constellation_gateways (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  public_url TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '',
+  public_key TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  opt_in_dashboard INTEGER NOT NULL DEFAULT 0 CHECK (opt_in_dashboard IN (0,1)),
+  open_to_members INTEGER NOT NULL DEFAULT 1 CHECK (open_to_members IN (0,1)),
+  disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)),
+  enrolled_at INTEGER NOT NULL,
+  last_heartbeat_at INTEGER,
+  heartbeat_json TEXT NOT NULL DEFAULT '',
+  heartbeat_sig TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS constellation_gateways_token_hash ON constellation_gateways(token_hash);
 `
 
 // addedColumns are the columns added after the first schema, as (table, column, definition).

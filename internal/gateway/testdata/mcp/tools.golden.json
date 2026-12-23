@@ -131,6 +131,21 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
+    "description": "List the Constellation of opted-in community gateways enrolled at this hub, with status, region, online box counts, capabilities, shared models, and public URLs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "ct_list_gateways"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
     "description": "Live Community Tokens network statistics: online/total boxes, shared memory and GPU cores, calls, tokens, equivalent media tokens, and recent throughput.",
     "inputSchema": {
       "additionalProperties": false,

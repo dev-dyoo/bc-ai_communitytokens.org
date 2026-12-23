@@ -212,18 +212,93 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 			document.querySelector("#chat-name").textContent === "Creative Assistant";
 	})()`, 5*time.Second)
 
-	// 5. Verify Welcoming Companion example loads cleanly.
-	p.eval("select Welcoming Companion template", `(() => {
+	// 5. Verify Welcoming Companion example loads cleanly and Win95 dialog UX (#388):
+	//    Apply & Close closes Options, #identity-badge re-opens on Identity tab, Cancel reverts unsaved
+	//    edits, Escape and [x] close Options, and developer key paste has a working Back button.
+	// Load example applies the example's voice (bm_george) and updates the Cancel baseline so closing
+	// with Cancel afterwards keeps bm_george rather than reverting to a prior voice.
+	p.eval("switch voice to bf_emma then Load example", `(() => {
+		const voice = document.querySelector("#tts-voice");
+		voice.value = "bf_emma";
+		voice.dispatchEvent(new Event("change", { bubbles: true }));
 		const sel = document.querySelector("#identity-template");
 		sel.value = "welcome";
 		sel.dispatchEvent(new Event("change", { bubbles: true }));
 		return sel.value;
 	})()`)
 	p.click("#identity-load-example")
-	p.wait("Welcoming Companion loaded", `(() => {
+	p.wait("Welcoming Companion loaded with bm_george", `(() => {
 		return document.querySelector("#assistant-name").value === "Public AI Assistant" &&
+			document.querySelector("#tts-voice").value === "bm_george" &&
 			document.querySelector("#identity-anchor").value.includes("WELCOMING COMPANION v1.0") &&
 			localStorage.length === 0;
 	})()`, 5*time.Second)
+	p.click("#options-cancel")
+	p.wait("Cancel after Load example keeps bm_george", `document.querySelector("#options-panel").hidden && document.querySelector("#tts-voice").value === "bm_george"`, 5*time.Second)
+	p.click("#options-toggle")
+	p.wait("options reopened for Apply & Close", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
+
+	// Apply & Close applies changes and closes #options-panel immediately.
+	p.click("#identity-apply-close")
+	p.wait("options panel closed after Apply & Close", `document.querySelector("#options-panel").hidden && !document.querySelector("#identity-badge").hidden`, 5*time.Second)
+
+	// Clicking the chat-header #identity-badge re-opens Options directly on the Identity tab with tabpanel aria-labelledby wired.
+	p.click("#identity-badge")
+	p.wait("options opened on Identity tab via badge", `(() => {
+		const panel = document.querySelector("#options-panel");
+		const tab = document.querySelector('.options-tab[data-opt-tab="identity"]');
+		const body = document.querySelector('#options-body[role="tabpanel"]');
+		return !panel.hidden && tab && tab.getAttribute("aria-selected") === "true" &&
+			body && body.getAttribute("aria-labelledby") === "opt-tab-identity";
+	})()`, 5*time.Second)
+
+	// Unsaved name + voice change + Cancel reverts both field value and voice selection and closes Options.
+	p.eval("type unsaved name and switch voice", `(() => {
+		document.querySelector("#assistant-name").value = "Unsaved Draft";
+		const voice = document.querySelector("#tts-voice");
+		voice.value = "bf_emma";
+		voice.dispatchEvent(new Event("change", { bubbles: true }));
+		return "typed";
+	})()`)
+	p.click("#options-cancel")
+	p.wait("Cancel closed panel and reverted unsaved name and voice", `document.querySelector("#options-panel").hidden && document.querySelector("#assistant-name").value === "Public AI Assistant" && document.querySelector("#tts-voice").value === "bm_george"`, 5*time.Second)
+
+	// Re-open, edit name, click OK -> applies & closes.
+	p.click("#identity-badge")
+	p.wait("options re-opened for OK test", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.eval("type confirmed name", `(() => {
+		document.querySelector("#assistant-name").value = "Cedar Guide";
+		return "typed";
+	})()`)
+	p.click("#options-ok")
+	p.wait("OK applied name and closed panel", `document.querySelector("#options-panel").hidden && document.querySelector("#chat-name").textContent === "Cedar Guide"`, 5*time.Second)
+
+	// Re-open and close with titlebar [x].
+	p.click("#options-toggle")
+	p.wait("options opened for close button", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.click("#options-close")
+	p.wait("titlebar close button dismissed Options", `document.querySelector("#options-panel").hidden`, 5*time.Second)
+
+	// Re-open Options, open slash-command list in #message, press Escape once -> closes ONLY #cmd-list; second Escape closes Options.
+	p.click("#options-toggle")
+	p.wait("options opened for Escape test", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.eval("open cmd-list while Options open and press Escape on #message", `(() => {
+		const msg = document.querySelector("#message");
+		msg.value = "/";
+		msg.dispatchEvent(new Event("input", { bubbles: true }));
+		return document.querySelector("#cmd-list").hidden ? "closed" : "open";
+	})()`)
+	p.wait("cmd-list open alongside Options", `!document.querySelector("#cmd-list").hidden && !document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.eval("first Escape on #message closes cmd-list only", `(() => {
+		document.querySelector("#message").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		return "esc1";
+	})()`)
+	p.wait("first Escape closed cmd-list and kept Options open", `document.querySelector("#cmd-list").hidden && !document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.eval("second Escape closes Options", `(() => {
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		return "esc2";
+	})()`)
+	p.wait("Escape dismissed Options", `document.querySelector("#options-panel").hidden`, 5*time.Second)
+
 	checkChatPage(t, p)
 }

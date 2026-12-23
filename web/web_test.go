@@ -1196,6 +1196,34 @@ func TestDashboardMascotBanter(t *testing.T) {
 	}
 }
 
+// TestDashboardConstellation verifies the Constellation of Gateways Win95 window on /dashboard,
+// its /api/constellation polling, bidi isolation, and safe external links.
+func TestDashboardConstellation(t *testing.T) {
+	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "style.css")
+	for _, want := range []string{
+		`id="constellation-window"`, `id="constellation-title"`, `Constellation of Gateways`,
+		`id="constellation-summary"`, `id="constellation-list"`, `gateway.communitytokens.org`,
+	} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`"/api/constellation"`, `renderConstellation(`, `safeGatewayURL(`,
+		`constellationPoller.start()`, `rel = "noopener noreferrer"`,
+		`gw.capabilities.join(", ") : "–"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.constellation-grid`, `.constellation-card`, `.constellation-pill`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
+	}
+}
+
 // TestVouchFriction covers what a first-time user and a box owner meet on the way to a vouch: the
 // key page's private field is a note, so "label" means only the public label; the examples a new
 // key copies name an open box when one is online; the vouch window tells a key holder where to get

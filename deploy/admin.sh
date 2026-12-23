@@ -32,6 +32,8 @@
 #   deploy/admin.sh tool-calls [DAYS]             (plugin tool calls by tool, node and status; 7 days by default)
 #   deploy/admin.sh tool-refusals                 (refusals by key label and step, with the boxes that vouched for each key)
 #   deploy/admin.sh vouch node NODE [BY]          (vouch and revoke-vouch take box, key or node)
+#   deploy/admin.sh gateway-invite NOTE           (one-time invite for an external community gateway to enroll in the Constellation)
+#   deploy/admin.sh gateways | disable-gateway ID | enable-gateway ID | remove-gateway ID
 #
 # SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from deploy/aws/infra.env, the key
 # ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts, no agent

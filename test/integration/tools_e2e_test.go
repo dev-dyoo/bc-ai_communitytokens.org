@@ -348,10 +348,10 @@ func TestToolsEndToEnd(t *testing.T) {
 
 	echo := map[string]any{"do": "echo", "text": resultMarker, "note": argMarker}
 
-	// A keyless client sees the seven directory tools and cannot call a plugin tool.
+	// A keyless client sees the eight directory tools and cannot call a plugin tool.
 	anon := keyedClient(t, srv.URL, "")
-	if n, names := listCount(t, anon); n != 7 || slices.Contains(names, "test_echo") {
-		t.Fatalf("a keyless client lists %d tools %v, want the 7 directory tools", n, names)
+	if n, names := listCount(t, anon); n != 8 || slices.Contains(names, "test_echo") {
+		t.Fatalf("a keyless client lists %d tools %v, want the 8 directory tools", n, names)
 	}
 	if _, _, err := callText(t, anon, "test_echo", echo); err == nil {
 		t.Fatal("a keyless call to test_echo succeeded, want an unknown-tool error")
@@ -372,8 +372,8 @@ func TestToolsEndToEnd(t *testing.T) {
 		t.Fatalf("POST /api/keys = %d %s", resp.StatusCode, body)
 	}
 	user := keyedClient(t, srv.URL, issued.Key)
-	if n, _ := listCount(t, user); n != 9 {
-		t.Fatalf("an unvouched key lists %d tools, want 9", n)
+	if n, _ := listCount(t, user); n != 10 {
+		t.Fatalf("an unvouched key lists %d tools, want 10", n)
 	}
 	wantText(t, user, "test_echo", echo, toolRefused, true)
 
