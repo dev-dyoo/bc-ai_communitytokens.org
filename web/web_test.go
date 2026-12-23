@@ -1211,6 +1211,7 @@ func TestDashboardConstellation(t *testing.T) {
 	for _, want := range []string{
 		`"/api/constellation"`, `renderConstellation(`, `safeGatewayURL(`,
 		`constellationPoller.start()`, `rel = "noopener noreferrer"`,
+		`gw.capabilities.join(", ") : "–"`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("dashboard.js lacks %q", want)

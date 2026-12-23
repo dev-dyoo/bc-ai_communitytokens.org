@@ -551,11 +551,8 @@ func (g *Gateway) selfConstellationView(ctx context.Context, now time.Time) (Con
 			if b.CardJSON != "" {
 				var c proto.Card
 				if json.Unmarshal([]byte(b.CardJSON), &c) == nil {
-					for _, capName := range c.Capabilities {
+					for _, capName := range capabilitiesForCard(c) {
 						capSet[capName] = true
-					}
-					if len(c.Capabilities) == 0 && len(c.Models) > 0 {
-						capSet[proto.CapChat] = true
 					}
 					for _, m := range c.Models {
 						if m.Name != "" {

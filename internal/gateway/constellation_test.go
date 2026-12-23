@@ -201,3 +201,26 @@ func TestConstellationEnrollHeartbeatLeaveAndDirectory(t *testing.T) {
 	}
 	postGW("/api/constellation/heartbeat", makeSignedHB(hbNow, priv), enrolled.Token).wantError(t, http.StatusUnauthorized, "invalid gateway token")
 }
+
+// TestConstellationSelfFiltersLMStudioCapabilities verifies selfConstellationView applies
+// capabilitiesForCard just like /api/boxes, dropping false media endpoints reported by older
+// agents for LM Studio.
+func TestConstellationSelfFiltersLMStudioCapabilities(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+
+	lmsCard := testCard("lms-box")
+	lmsCard.Engine.Name = "LM Studio"
+	lmsCard.Capabilities = []string{proto.CapChat, proto.CapImages, proto.CapSpeech}
+	lmsCard.Models = []proto.Model{{Name: "qwen3-8b"}}
+	box := e.enroll("lms", lmsCard, "LMS Rig")
+	e.connectCard("lms", box.token, true, &lmsCard)
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/constellation", nil)
+	r.Host = "communitytokens.org"
+	var view ConstellationView
+	e.serve(r).want(t, http.StatusOK).decode(t, &view)
+	if len(view.Gateways) != 1 || len(view.Gateways[0].Capabilities) != 1 || view.Gateways[0].Capabilities[0] != proto.CapChat {
+		t.Fatalf("self LM Studio capabilities = %v, want [chat]", view.Gateways[0].Capabilities)
+	}
+}

@@ -2298,7 +2298,7 @@ function main(handed, takeKey) {
 
       const caps = document.createElement("p");
       caps.className = "constellation-meta";
-      const capList = Array.isArray(gw.capabilities) && gw.capabilities.length ? gw.capabilities.join(", ") : "chat";
+      const capList = Array.isArray(gw.capabilities) && gw.capabilities.length ? gw.capabilities.join(", ") : "–";
       const modelList = Array.isArray(gw.models) && gw.models.length ? gw.models.slice(0, 4) : [];
       caps.append("Capabilities: " + capList);
       if (modelList.length) {

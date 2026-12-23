@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -121,6 +122,26 @@ func beaconOnce(ctx context.Context, args []string) error {
 	return nil
 }
 
+// beaconTick reloads cfgPath on every tick so a concurrent `beacon leave` takes effect immediately
+// without restarting `beacon run`. When the config file is removed (`beacon leave --remove`), it
+// returns stop=true so the daemon exits cleanly.
+func beaconTick(ctx context.Context, cfgPath string, client *http.Client, now func() time.Time) (stop bool, err error) {
+	cfg, err := gateway.LoadBeaconConfig(cfgPath)
+	if errors.Is(err, os.ErrNotExist) {
+		log.Printf("constellation beacon: config %s removed; stopping", cfgPath)
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	hb, err := gateway.PushBeaconHeartbeat(ctx, cfg, client, now)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", cfg.GatewayID, err)
+	}
+	log.Printf("constellation beacon %s: heartbeat ok (%d/%d boxes online, opt-in=%v)", hb.GatewayID, hb.OnlineBoxes, hb.TotalBoxes, hb.OptInDashboard)
+	return false, nil
+}
+
 func beaconRun(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("beacon run", flag.ContinueOnError)
 	cfgPath := fs.String("config", defaultBeaconConfig, "beacon config path")
@@ -146,14 +167,11 @@ func beaconRun(ctx context.Context, args []string) error {
 	runCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	push := func() {
-		if hb, err := gateway.PushBeaconHeartbeat(runCtx, cfg, nil, time.Now); err != nil {
-			log.Printf("constellation beacon %s: %v", cfg.GatewayID, err)
-		} else {
-			log.Printf("constellation beacon %s: heartbeat ok (%d/%d boxes online, opt-in=%v)", hb.GatewayID, hb.OnlineBoxes, hb.TotalBoxes, hb.OptInDashboard)
-		}
+	if done, err := beaconTick(runCtx, *cfgPath, nil, time.Now); err != nil {
+		log.Printf("constellation beacon: %v", err)
+	} else if done {
+		return nil
 	}
-	push()
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -161,7 +179,11 @@ func beaconRun(ctx context.Context, args []string) error {
 		case <-runCtx.Done():
 			return nil
 		case <-t.C:
-			push()
+			if done, err := beaconTick(runCtx, *cfgPath, nil, time.Now); err != nil {
+				log.Printf("constellation beacon: %v", err)
+			} else if done {
+				return nil
+			}
 		}
 	}
 }
@@ -177,6 +199,12 @@ func beaconLeave(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if !*remove {
+		cfg.OptInDashboard = false
+		if err := gateway.SaveBeaconConfig(*cfgPath, cfg); err != nil {
+			return err
+		}
+	}
 	if err := gateway.LeaveBeacon(ctx, cfg, *remove, nil); err != nil {
 		return err
 	}
@@ -184,10 +212,6 @@ func beaconLeave(ctx context.Context, args []string) error {
 		_ = os.Remove(*cfgPath)
 		fmt.Printf("removed gateway %s from %s\n", cfg.GatewayID, cfg.HubURL)
 		return nil
-	}
-	cfg.OptInDashboard = false
-	if err := gateway.SaveBeaconConfig(*cfgPath, cfg); err != nil {
-		return err
 	}
 	fmt.Printf("opted gateway %s out of %s Constellation dashboard\n", cfg.GatewayID, cfg.HubURL)
 	return nil
