@@ -1,7 +1,7 @@
 # Operations
 
 How merges, gate changes, flaky tests, the change freeze, CI outages,
-switching a box off and the receipt key work.
+switching a box off, the receipt key and the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -284,3 +284,131 @@ owned by the gateway's user.
   key at its next `welcome`. `GET /api/gateway-key` shows the new key id.
   Receipts signed before the rotation verify under the old public key alone,
   so keep that public key where whoever checks old receipts can find it.
+
+## Catalog refresh
+
+`.github/workflows/refresh-catalog.yml` reads Artificial Analysis scores into
+`internal/recommend/catalog.json` and proposes the change as a pull request
+(ADR 0053). It runs on Mondays at 11:23 UTC (03:23 in Vancouver under PST,
+04:23 under PDT), and by `workflow_dispatch`.
+
+- `refresh` holds the Artificial Analysis key and a read-only token. It runs
+  `go run ./cmd/ct-catalog-refresh --catalog internal/recommend/catalog.json --report-out "${RUNNER_TEMP}/refresh-summary.md"`,
+  adds the report to the job summary, and runs
+  `go test -race -count=1 ./internal/recommend/... ./cmd/ct-profile ./cmd/ct-catalog-refresh`.
+  When the catalog changed, it uploads `catalog.json` and
+  `refresh-summary.md` as the artifact `refresh-catalog`, kept for 7 days.
+- `publish` runs when the catalog changed, and holds no Artificial Analysis
+  key. With the refresh App set up, it runs `scripts/refresh-catalog-pr.sh`,
+  which pushes `chore/refresh-model-catalog` and opens or updates its pull
+  request. Without the App, its job summary gives the commands that open the
+  pull request by hand.
+
+### The Artificial Analysis key
+
+The repository secret `ARTIFICIAL_ANALYSIS_API_KEY` was set on 23 December
+2026. It is a free-tier key, allowed 100 requests a day: the responses carry
+`X-Ratelimit-Limit`, `X-Ratelimit-Remaining` and `X-Ratelimit-Reset`. A run
+makes about 9 requests: the 5 pages of `/language/models/free`, and one each
+for text-to-image, text-to-speech, text-to-video and speech-to-text. A run
+without the secret passes with a notice and changes nothing. To replace the
+key, run `gh secret set ARTIFICIAL_ANALYSIS_API_KEY --repo economyofwisdom/communitytokens.org`,
+which prompts for the value.
+
+### The refresh GitHub App
+
+The App is optional. A push made with its token starts the `ci` workflow, so
+the pull request gets a `ci-status`, and the App is the pull request's author,
+so a maintainer can approve it. To set it up, an organization owner:
+
+1. Opens the organization's Settings, then Developer settings, GitHub Apps,
+   New GitHub App. Names the App (for example
+   `communitytokens-catalog-refresh`), gives the repository's URL as its
+   homepage, and clears the Active box under Webhook.
+2. Under Repository permissions, sets Contents to "Read and write" and Pull
+   requests to "Read and write". Metadata stays "Read-only", and every other
+   permission stays at "No access".
+3. Chooses "Only on this account" and creates the App. On the App's page,
+   notes its Client ID and generates a private key, which downloads a `.pem`
+   file.
+4. Installs the App on the organization with "Only select repositories" and
+   picks `economyofwisdom/communitytokens.org` alone.
+5. Sets the two secrets, then deletes the `.pem` file:
+
+```sh
+gh secret set CT_REFRESH_APP_ID --repo economyofwisdom/communitytokens.org
+gh secret set CT_REFRESH_APP_PRIVATE_KEY --repo economyofwisdom/communitytokens.org <PATH-TO-THE-PEM-FILE
+```
+
+The first command prompts for the Client ID; the App ID works there too. The
+next run that changes the catalog opens the pull request, and its commits
+carry `<app-slug>[bot]` and that bot's noreply address. To rotate the private
+key, generate a new one on the App's page, set `CT_REFRESH_APP_PRIVATE_KEY`
+again, and delete the old key there.
+
+### Opening the pull request by hand
+
+Without the App, the `publish` job's summary gives these commands with the
+run's id and commit filled in. Run them within 7 days, from a full clone with
+a clean work tree:
+
+```sh
+gh run download RUN_ID --repo economyofwisdom/communitytokens.org --name refresh-catalog --dir /tmp/refresh-catalog-RUN_ID
+git fetch origin
+REFRESH_GIT_NAME="$(git config user.name)" REFRESH_GIT_EMAIL="$(git config user.email)" \
+  REFRESH_BASE_SHA=RUN_COMMIT scripts/refresh-catalog-pr.sh /tmp/refresh-catalog-RUN_ID/catalog.json /tmp/refresh-catalog-RUN_ID/refresh-summary.md
+```
+
+`gh run list --workflow refresh-catalog.yml --limit 5 --json databaseId,headSha,conclusion`
+gives a run's id and commit. The script checks out
+`chore/refresh-model-catalog` from `origin/main`, commits the catalog with
+the given identity, pushes, and opens the pull request with the report as its
+body. That pull request is the maintainer's own, and GitHub lets no author
+approve their own pull request, so where a review is required another
+maintainer approves it.
+
+`scripts/refresh-catalog-pr.sh` exits 1 and leaves origin's branch as it was
+when:
+
+- a commit on `chore/refresh-model-catalog` that `main` lacks has an author or
+  committer other than the identity it commits with. Merge or close the pull
+  request and delete the branch, or move the commit elsewhere, then run the
+  refresh again;
+- `main`'s `catalog.json` changed after the commit the refresh read: run the
+  refresh again;
+- origin's branch moved between the script's read and its push, which the
+  lease refuses: run the script again;
+- the report lacks the attribution line or the notice;
+- the clone is shallow, or the work tree has changes.
+
+It exits 0 and pushes nothing when the catalog already matches `main`'s.
+
+### Attribution
+
+Every surface that shows figures from Artificial Analysis carries these two
+lines:
+
+```
+Source: Artificial Analysis (https://artificialanalysis.ai)
+Model tiers and picks are derived by Community Tokens from Artificial Analysis data and do not represent the views or endorsement of Artificial Analysis.
+```
+
+The refresh report opens with both, so the job summary and the pull request
+body carry them, and `scripts/refresh-catalog-pr.sh` refuses a report that
+lacks either. A new page or output that shows these figures carries both
+lines too.
+
+### A red run
+
+- `refresh` red at "refresh the catalog from Artificial Analysis": an
+  endpoint failed, or the input was invalid. `ct-catalog-refresh` exited 1,
+  wrote nothing to the catalog, and the job uploaded nothing, so no pull
+  request changed. The report in the job summary names each failure. Run the
+  workflow again once the cause clears. When the day's 100 requests are
+  spent, wait for the time `X-Ratelimit-Reset` gives.
+- `refresh` red at "recommender tests on the refreshed catalog": the
+  refreshed catalog breaks a recommender test, and the job uploaded nothing.
+  The fix goes through a pull request.
+- `publish` red: `scripts/refresh-catalog-pr.sh` refused, or a git or `gh`
+  call failed, and its log names the reason. The artifact stays for 7 days,
+  so the commands above still open the pull request by hand.
