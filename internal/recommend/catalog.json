@@ -3,7 +3,7 @@
   "fetched_at": "2026-12-22",
   "source": "Artificial Analysis",
   "source_url": "https://artificialanalysis.ai",
-  "notes": "Curated open-weights snapshot aligned with Artificial Analysis modality scoreboards and local quantized footprints. Re-verify scores against https://artificialanalysis.ai/api/v2 when refreshing.",
+  "notes": "Curated open-weights snapshot aligned with Artificial Analysis modality scoreboards and local quantized footprints. Re-verify scores against https://artificialanalysis.ai/api/v2 when refreshing. Ollama download sizes, Fish Audio S2 Pro weights, licences, parameter counts and runner references were checked against registry.ollama.ai and huggingface.co on 2026-12-23 (catalog_facts_test.go).",
   "models": [
     {
       "id": "aa-qwen35-4b-vlm",
@@ -14,8 +14,8 @@
       "open_weights": true,
       "modalities": ["multimodal", "chat"],
       "architecture": "dense",
-      "params_total_b": 4.0,
-      "params_active_b": 4.0,
+      "params_total_b": 4.66,
+      "params_active_b": 4.66,
       "quantization": "Q4_K_M",
       "min_memory_gb": 4,
       "recommended_memory_gb": 6,
@@ -26,7 +26,7 @@
       "runner_commands": {
         "ollama": "ollama pull qwen3.5:4b",
         "mlx": "mlx_vlm.server --model mlx-community/Qwen3.5-4B-4bit",
-        "llama-server": "llama-server -hf Qwen/Qwen3.5-4B-GGUF:Q4_K_M --port 8080"
+        "llama-server": "llama-server -hf ggml-org/Qwen3.5-4B-GGUF:Q4_K_M --port 8080"
       }
     },
     {
@@ -34,15 +34,15 @@
       "aa_match_names": ["gemma 4 e4b", "gemma-4-e4b", "gemma 4 4b"],
       "name": "Gemma 4 E4B Instruct (Multimodal)",
       "creator": "Google",
-      "licence": "Gemma",
+      "licence": "Apache-2.0",
       "open_weights": true,
       "modalities": ["multimodal", "chat"],
       "architecture": "dense",
-      "params_total_b": 4.5,
+      "params_total_b": 8.0,
       "params_active_b": 4.5,
       "quantization": "Q4_K_M",
-      "min_memory_gb": 5,
-      "recommended_memory_gb": 8,
+      "min_memory_gb": 7,
+      "recommended_memory_gb": 10,
       "supported_vendors": ["apple", "nvidia", "amd", "intel", "cpu"],
       "quality_tier": 66,
       "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
@@ -50,7 +50,7 @@
       "runner_commands": {
         "ollama": "ollama pull gemma4:e4b",
         "mlx": "mlx_vlm.server --model mlx-community/gemma-4-e4b-it-4bit",
-        "llama-server": "llama-server -hf ggml-org/gemma-4-e4b-it-GGUF:Q4_K_M --port 8080"
+        "llama-server": "llama-server -hf unsloth/gemma-4-E4B-it-GGUF:Q4_K_M --port 8080"
       }
     },
     {
@@ -73,8 +73,7 @@
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
         "ollama": "ollama pull qwen3.5:9b",
-        "mlx": "mlx_vlm.server --model mlx-community/Qwen3.5-9B-4bit",
-        "vllm": "vllm serve Qwen/Qwen3.5-9B --quantization awq"
+        "mlx": "mlx_vlm.server --model mlx-community/Qwen3.5-9B-4bit"
       }
     },
     {
@@ -82,15 +81,15 @@
       "aa_match_names": ["gemma 4 26b", "gemma-4-26b", "gemma 4 26b a4b"],
       "name": "Gemma 4 26B A4B MoE (Multimodal)",
       "creator": "Google",
-      "licence": "Gemma",
+      "licence": "Apache-2.0",
       "open_weights": true,
       "modalities": ["multimodal", "chat", "coding"],
       "architecture": "moe",
       "params_total_b": 26.0,
       "params_active_b": 4.0,
       "quantization": "Q4_K_M",
-      "min_memory_gb": 17,
-      "recommended_memory_gb": 22,
+      "min_memory_gb": 18,
+      "recommended_memory_gb": 23,
       "supported_vendors": ["apple", "nvidia", "amd"],
       "quality_tier": 84,
       "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
@@ -98,7 +97,7 @@
       "runner_commands": {
         "ollama": "ollama pull gemma4:26b",
         "mlx": "mlx_vlm.server --model mlx-community/gemma-4-26b-a4b-it-4bit",
-        "vllm": "vllm serve google/gemma-4-26b-a4b-it"
+        "vllm": "vllm serve google/gemma-4-26B-A4B-it"
       }
     },
     {
@@ -120,9 +119,8 @@
       "scoreboard_metric": "Artificial Analysis Intelligence & Coding Index (Open Weights, sub-40B leader)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
-        "ollama": "ollama pull muse-glimmer:30b (or run GGUF via Modelfile from meta-models/Muse-Glimmer-1.5-30B)",
-        "mlx": "mlx_vlm.server --model mlx-community/Muse-Glimmer-1.5-30B-4bit",
-        "llama-server": "llama-server -hf unsloth/Muse-Glimmer-1.5-30B-GGUF:Q4_K_M --port 8080",
+        "ollama": "ollama pull muse-glimmer:30b",
+        "llama-server": "llama-server -hf unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL --port 8080",
         "vllm": "vllm serve meta-models/Muse-Glimmer-1.5-30B --quantization fp8"
       }
     },
@@ -135,11 +133,11 @@
       "open_weights": true,
       "modalities": ["multimodal", "chat", "coding"],
       "architecture": "moe",
-      "params_total_b": 35.0,
+      "params_total_b": 56.8,
       "params_active_b": 3.0,
       "quantization": "Q4_K_M",
-      "min_memory_gb": 22,
-      "recommended_memory_gb": 28,
+      "min_memory_gb": 35,
+      "recommended_memory_gb": 41,
       "supported_vendors": ["apple", "nvidia", "amd"],
       "quality_tier": 89,
       "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
@@ -148,30 +146,6 @@
         "ollama": "ollama pull qwen4:35b-a3b",
         "mlx": "mlx_vlm.server --model mlx-community/Qwen4-35B-A3B-4bit",
         "vllm": "vllm serve Qwen/Qwen4-35B-A3B"
-      }
-    },
-    {
-      "id": "aa-qwen4-72b-vlm",
-      "aa_match_names": ["qwen 4 72b", "qwen4-72b"],
-      "name": "Qwen 4 72B / Large MoE (Multimodal + Coding)",
-      "creator": "Alibaba",
-      "licence": "Apache-2.0",
-      "open_weights": true,
-      "modalities": ["multimodal", "chat", "coding"],
-      "architecture": "moe",
-      "params_total_b": 72.0,
-      "params_active_b": 8.0,
-      "quantization": "Q4_K_M",
-      "min_memory_gb": 44,
-      "recommended_memory_gb": 56,
-      "supported_vendors": ["apple", "nvidia", "amd"],
-      "quality_tier": 95,
-      "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
-      "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
-      "runner_commands": {
-        "ollama": "ollama pull qwen4:72b",
-        "mlx": "mlx_vlm.server --model mlx-community/Qwen4-72B-4bit",
-        "vllm": "vllm serve Qwen/Qwen4-72B --tensor-parallel-size 2"
       }
     },
     {
@@ -217,14 +191,14 @@
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
         "ollama": "ollama pull qwen2.5-coder:32b",
-        "vllm": "vllm serve Qwen/Qwen2.5-Coder-32B-Instruct --quantization awq"
+        "vllm": "vllm serve Qwen/Qwen2.5-Coder-32B-Instruct-AWQ --quantization awq"
       }
     },
     {
       "id": "aa-z-image-turbo",
       "aa_match_names": ["z-image-turbo", "z image turbo"],
       "name": "Z-Image-Turbo (Fast Text-to-Image)",
-      "creator": "Open Community",
+      "creator": "Tongyi-MAI",
       "licence": "Apache-2.0",
       "open_weights": true,
       "modalities": ["images"],
@@ -244,8 +218,8 @@
     },
     {
       "id": "aa-flux-schnell-dev",
-      "aa_match_names": ["flux 3.1", "flux.1", "flux schnell", "flux dev", "flux"],
-      "name": "FLUX Open Weights (High-Quality Text-to-Image)",
+      "aa_match_names": ["flux.1 [schnell]", "flux.1 schnell", "flux 1 schnell", "flux schnell"],
+      "name": "FLUX.1 [schnell] (Fast Text-to-Image)",
       "creator": "Black Forest Labs",
       "licence": "Apache-2.0",
       "open_weights": true,
@@ -257,11 +231,11 @@
       "min_memory_gb": 16,
       "recommended_memory_gb": 24,
       "supported_vendors": ["apple", "nvidia", "amd"],
-      "quality_tier": 91,
+      "quality_tier": 78,
       "scoreboard_metric": "Artificial Analysis Image Arena (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/text-to-image/arena",
       "runner_commands": {
-        "bridge": "Serve FLUX via local OpenAI-compatible /v1/images/generations bridge (Diffusers, ComfyUI or mflux)"
+        "bridge": "Serve FLUX.1 [schnell] via local OpenAI-compatible /v1/images/generations bridge (Diffusers, ComfyUI or mflux)"
       }
     },
     {
@@ -288,18 +262,18 @@
     },
     {
       "id": "aa-fish-audio-s2",
-      "aa_match_names": ["fish audio", "fish speech", "fish audio s2", "fish audio drama"],
-      "name": "Fish Audio Open-Weights TTS",
+      "aa_match_names": ["fish audio s2 pro"],
+      "name": "Fish Audio S2 Pro (Text-to-Speech)",
       "creator": "Fish Audio",
-      "licence": "Apache-2.0",
+      "licence": "Fish Audio Research License (non-commercial)",
       "open_weights": true,
       "modalities": ["speech"],
       "architecture": "dense",
-      "params_total_b": 1.5,
-      "params_active_b": 1.5,
+      "params_total_b": 4.56,
+      "params_active_b": 4.56,
       "quantization": "FP16",
-      "min_memory_gb": 6,
-      "recommended_memory_gb": 8,
+      "min_memory_gb": 11,
+      "recommended_memory_gb": 13,
       "supported_vendors": ["apple", "nvidia", "amd"],
       "quality_tier": 90,
       "scoreboard_metric": "Artificial Analysis Speech Arena (Open Weights)",
@@ -361,7 +335,7 @@
       "open_weights": true,
       "modalities": ["videos"],
       "architecture": "diffusion",
-      "params_total_b": 14.0,
+      "params_total_b": 27.0,
       "params_active_b": 14.0,
       "quantization": "FP8",
       "min_memory_gb": 24,

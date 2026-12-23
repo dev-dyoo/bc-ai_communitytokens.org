@@ -54,8 +54,11 @@ func TestCTProfileStandaloneAutoAndManual(t *testing.T) {
 	if rep.Classification.Tier != recommend.TierHighMemory || rep.Classification.OSFamily != "linux" || rep.BestMultimodal == nil {
 		t.Fatalf("unexpected report: %+v", rep)
 	}
-	if len(rep.Backends) == 0 || !strings.Contains(rep.Backends[0].Name, "vLLM") {
-		t.Fatalf("expected vLLM primary backend for dual 4090 Linux rig, got %+v", rep.Backends)
+	// Ollama leads until the catalog sizes its vllm lines, which load BF16 or FP8 weights (#377);
+	// vLLM stays on the list as an alternative.
+	if len(rep.Backends) < 2 || rep.Backends[0].Name != "Ollama (CUDA)" || rep.Backends[1].Name != "vLLM (CUDA)" ||
+		rep.Backends[1].Role != "alternative" {
+		t.Fatalf("expected Ollama (CUDA) primary and vLLM (CUDA) alternative for dual 4090 Linux rig, got %+v", rep.Backends)
 	}
 
 	// Unknown modality fails cleanly with exit 1.
