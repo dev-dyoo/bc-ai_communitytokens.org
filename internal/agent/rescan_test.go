@@ -23,9 +23,10 @@ type listEngine struct {
 	models  []string
 	held    chan struct{} // a "hold" chat has started
 	release chan struct{}
-	lists   atomic.Int32 // model list reads so far
-	down    atomic.Bool  // the model list answers 503
-	auths   []string     // every request's Authorization header, under mu
+	lists   atomic.Int32     // model list reads so far
+	down    atomic.Bool      // the model list answers 503
+	auths   []string         // every request's Authorization header, under mu
+	render  http.HandlerFunc // answers POST /v1/tokenize, set before the agent runs; nil: 404
 }
 
 func newListEngine(t *testing.T, models ...string) *listEngine {
@@ -57,6 +58,8 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/tokenize" && e.render != nil:
+			e.render(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -358,6 +361,60 @@ func TestRescanReadsThinkOff(t *testing.T) {
 			}
 			if got := eng.lastBody(t); got["think"] != false {
 				t.Fatalf("Ollama got %v, want think false", got)
+			}
+		})
+	}
+}
+
+// TestRescanReadsThinkSwitch: on an engine other than Ollama, a model a rescan shares gets the
+// switch run reads at start, so the gateway can turn its thinking off: when it loads after run
+// started, and when it returns after a withdrawal. A model whose template has no switch says so.
+func TestRescanReadsThinkSwitch(t *testing.T) {
+	const line = "rescan: qwen3-8b: thinking off unless a caller asks for it"
+	for _, tc := range []struct {
+		name, variable, want string
+		startWithout         bool // qwen3-8b is missing when run starts; else it is withdrawn and returns
+	}{
+		{"loads after start", proto.SwitchEnableThinking, proto.SwitchEnableThinking, true},
+		{"returns", proto.SwitchEnableThinking, proto.SwitchEnableThinking, false},
+		{"no switch", "", proto.SwitchNone, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newListEngine(t, "other", "qwen3-8b"), newFakeGateway(t)
+			eng.render = renderer(tc.variable, "tokens")
+			if tc.startWithout {
+				eng.set("other")
+			}
+			env, out, tick, _ := rescanEnv(t, gw, eng, "other", "qwen3-8b")
+			startRun(t, env)
+			c := gw.next(t)
+			if !tc.startWithout {
+				eng.set("other")
+				tick <- time.Now()
+				if got := nextHello(t, c); !slices.Equal(got, []string{"other"}) {
+					t.Fatalf("after withdraw: card %v", got)
+				}
+			}
+			eng.set("other", "qwen3-8b")
+			tick <- time.Now()
+			var card *proto.Card
+			deadline := time.After(5 * time.Second)
+			for card == nil {
+				select {
+				case f := <-c.frames:
+					if f.T == "hello" {
+						card = f.Card
+					}
+				case <-deadline:
+					t.Fatal("no later hello within 5 s of the rescan")
+				}
+			}
+			i := slices.IndexFunc(card.Models, func(m proto.Model) bool { return m.Name == "qwen3-8b" })
+			if i < 0 || card.Models[i].ThinkSwitch != tc.want || len(card.Models[i].ThinkOff) != 0 {
+				t.Fatalf("card models %+v, want qwen3-8b with switch %q", card.Models, tc.want)
+			}
+			if got := strings.Contains(out.String(), line); got != (tc.variable != "") {
+				t.Fatalf("run says %q: %v\n%s", line, got, out)
 			}
 		})
 	}

@@ -1764,6 +1764,10 @@ func (r *runner) rescan(ctx context.Context) bool {
 				m = detected[i]
 			}
 			m.ThinkOff = r.thinkOffAgain(ctx, name)
+			m.ThinkSwitch = thinkSwitch(ctx, r.relay.client, r.currentCard().Engine, name, r.env.ShowWait)
+			if m.ThinkSwitch != "" && m.ThinkSwitch != proto.SwitchNone {
+				r.say("rescan: %s: thinking off unless a caller asks for it", name)
+			}
 		}
 		shared = append(shared, m)
 	}
