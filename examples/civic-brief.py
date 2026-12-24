@@ -204,7 +204,7 @@ LANGUAGE_NAMES = {
     "ja": "日本語 (Japanese)",
 }
 RTL_LANGUAGES = {"fa", "ar", "he", "ur"}
-MAX_SHOWCASE_HTML = 3_900_000  # under the showcase's 4 MiB cap
+MAX_SHOWCASE_HTML = 3_900_000  # this page's own budget; the showcase takes 25 MiB
 MAX_AUDIO_BYTES = 10 << 20  # the gateway's limit on one transcription upload
 MAX_FAILED_SHARE = 0.05  # --publish refuses a build where more summaries than this share failed
 SPENT = "the model used its whole token limit without answering"
@@ -2722,7 +2722,7 @@ def write_and_publish(report: dict[str, Any], cards: list[dict[str, Any]], args:
             log(f"  - {c['box']}: {c['tasks']} tasks ({c['share_pct']}%), {num(c['tokens'])} tokens, avg {c['avg_s']:.2f} s per answered call")
     if args.publish:
         if size > MAX_SHOWCASE_HTML:
-            warn("the page is over the showcase's 4 MiB limit; it was not published")
+            warn("the page is over its 4 MiB budget; it was not published")
             return 1
         lost, asked = ai.get("summaries_failed", 0), ai.get("summaries_asked", 0)
         if asked and lost / asked > MAX_FAILED_SHARE and not args.publish_partial:

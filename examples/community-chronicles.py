@@ -69,7 +69,7 @@ except Exception:
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 DEFAULT_BASE_URL = "https://gateway.communitytokens.org/v1"
 DEFAULT_SHOWCASE_URL = "https://communitytokens.org/api/showcase"
-MAX_SHOWCASE_HTML_BYTES = 3_900_000  # stay safely under gateway 4 MiB cap
+MAX_SHOWCASE_HTML_BYTES = 3_900_000  # this page's own budget; the gateway takes 25 MiB
 
 GOVERNANCE_RULES = (
     "Responsible archival rules: describe only visible documentary scenes, activities, "

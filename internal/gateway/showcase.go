@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -14,8 +15,8 @@ import (
 )
 
 const (
-	maxShowcaseHTML    = 4 << 20 // 4 MiB self-contained HTML bundle (with embedded images)
-	maxShowcaseBody    = 5 << 20 // JSON envelope around HTML
+	maxShowcaseHTML    = 25 << 20 // one page with its pictures, video and sound; the server holds a page in memory for each viewer (ADR 0064)
+	maxShowcaseBody    = 30 << 20 // JSON envelope around HTML
 	showcaseMinGap     = 5 * time.Second
 	maxShowcaseTitle   = 80
 	maxShowcaseSummary = 200
@@ -26,7 +27,8 @@ const (
 	// showcasePreviewCSP locks every published HTML portfolio inside a full browser sandbox with
 	// zero JavaScript execution, zero external network access, and an opaque origin so untrusted
 	// model-generated HTML can never run code on or read cookies/storage from the gateway domain.
-	showcasePreviewCSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
+	// Pictures, video and sound load only from data: URLs inside the page (ADR 0064).
+	showcasePreviewCSP = "sandbox; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; " +
 		"font-src 'none'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 )
 
@@ -197,7 +199,7 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(html) > maxShowcaseHTML {
-		writeError(w, http.StatusRequestEntityTooLarge, "html exceeds 4 MiB limit")
+		writeError(w, http.StatusRequestEntityTooLarge, "html exceeds 25 MiB limit")
 		return
 	}
 	codeBox := strings.ToLower(strings.TrimSpace(req.CodeBox))
@@ -306,7 +308,7 @@ func (g *Gateway) previewShowcase(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(sc.HTML))
+	_, _ = io.WriteString(w, sc.HTML) // no second copy of a large page
 }
 
 // downloadShowcase serves a published portfolio's self-contained HTML file as a download attachment.
@@ -324,5 +326,5 @@ func (g *Gateway) downloadShowcase(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(sc.HTML))
+	_, _ = io.WriteString(w, sc.HTML) // no second copy of a large page
 }

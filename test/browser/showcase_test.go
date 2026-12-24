@@ -21,7 +21,7 @@ import (
 	"github.com/past5/communitytokens.org/web"
 )
 
-const showcasePreviewCSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
+const showcasePreviewCSP = "sandbox; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; " +
 	"font-src 'none'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 func startShowcaseStub(t *testing.T) string {
