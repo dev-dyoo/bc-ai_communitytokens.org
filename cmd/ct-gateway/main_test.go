@@ -163,7 +163,7 @@ func TestServeFlags(t *testing.T) {
 	start := serve("POST", "communitytokens.localhost:8080", "/api/enroll/start", string(b))
 	var st1 struct{ Command string }
 	if start.Code != 200 || json.Unmarshal(start.Body.Bytes(), &st1) != nil ||
-		!strings.HasPrefix(st1.Command, "curl -fsSL "+origin+"/install.sh | sh -s -- ") {
+		!strings.HasPrefix(st1.Command, "curl -fsSL "+origin+"/install.sh | CT_SERVER="+origin+" sh -s -- ") {
 		t.Errorf("start: %d %s", start.Code, start.Body)
 	}
 
@@ -263,6 +263,54 @@ func TestDonateFlag(t *testing.T) {
 			}
 		case <-time.After(5 * time.Second):
 			t.Errorf("serve --donate-url %q started serving", bad)
+		}
+	}
+}
+
+// TestGatewayFlags: the flags deploy/deploy.sh puts in each server's unit. The hub's is read from
+// deploy/ct-gateway.service itself, so a flag serve does not know fails here and not on the server.
+func TestGatewayFlags(t *testing.T) {
+	unit, err := os.ReadFile("../../deploy/ct-gateway.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, line, ok := strings.Cut(string(unit), "\nExecStart=/opt/ct/ct-gateway serve ")
+	if !ok {
+		t.Fatal("the unit has no ExecStart line for serve")
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	hub, err := parseServe(strings.Fields(line))
+	if err != nil || hub.domain != "communitytokens.org" || hub.alias != "vancouver.communitytokens.org" {
+		t.Fatalf("the hub's unit: %+v %v", hub, err)
+	}
+	region, err := parseServe([]string{"--domain", "frankfurt.communitytokens.org", "--gateway-name", "Frankfurt Community Gateway"})
+	if err != nil || region.origin != "https://frankfurt.communitytokens.org" || region.alias != "" {
+		t.Fatalf("a region's unit: %+v %v", region, err)
+	}
+	get := func(c serveConfig, host, path string) *httptest.ResponseRecorder {
+		h, nodes, gw, err := newSite(t.Context(), openStore(t), c, testKey(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(h.Close)
+		t.Cleanup(nodes.Close)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
+		r.Host = host
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, r)
+		return rec
+	}
+	if r := get(hub, "vancouver.communitytokens.org", "/dashboard"); r.Code != 307 || r.Header().Get("Location") != "https://communitytokens.org/dashboard" {
+		t.Errorf("the hub's alias: %d to %q", r.Code, r.Header().Get("Location"))
+	}
+	if r := get(region, "frankfurt.communitytokens.org", "/api/site"); r.Code != 200 || !strings.Contains(r.Body.String(), `"gateway_name":"Frankfurt Community Gateway"`) {
+		t.Errorf("a region's site: %d %s", r.Code, r.Body)
+	}
+	for _, bad := range []serveConfig{{domain: "communitytokens.org", origin: "https://communitytokens.org", alias: "https://x.example"},
+		{domain: "communitytokens.org", origin: "https://communitytokens.org", gatewayName: "<b>"}} {
+		if h, _, _, err := newSite(t.Context(), openStore(t), bad, testKey(t)); err == nil {
+			h.Close()
+			t.Errorf("%+v accepted", bad)
 		}
 	}
 }

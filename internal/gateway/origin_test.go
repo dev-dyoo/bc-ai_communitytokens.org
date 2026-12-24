@@ -39,7 +39,7 @@ func TestOrigin(t *testing.T) {
 	if want := "http://sevslaptop.communitytokens.localhost:8080"; en.confirmed.Address != want {
 		t.Errorf("confirm address %q, want %q", en.confirmed.Address, want)
 	}
-	if want := "curl -fsSL " + localOrigin + "/install.sh | sh -s -- " + en.code; en.started.Command != want {
+	if want := "curl -fsSL " + localOrigin + "/install.sh | CT_SERVER=" + localOrigin + " sh -s -- " + en.code; en.started.Command != want {
 		t.Errorf("command %q, want %q", en.started.Command, want)
 	}
 	var cards []cardView
@@ -95,6 +95,34 @@ func TestOriginDefault(t *testing.T) {
 	}
 	if got := e.proxy.AllowOrigin; got != "https://communitytokens.org" {
 		t.Errorf("allow origin %q", got)
+	}
+}
+
+// TestInstallCommandNamesItsGateway: install.sh enrolls at the hub unless CT_SERVER names another
+// gateway, so every other gateway's commands name it, for a new box and for an update. The hub's
+// commands stay as they were.
+func TestInstallCommandNamesItsGateway(t *testing.T) {
+	for _, c := range []struct{ domain, pipe string }{
+		{"communitytokens.org", "curl -fsSL https://communitytokens.org/install.sh | sh -s -- "},
+		{"frankfurt.communitytokens.org", "curl -fsSL https://frankfurt.communitytokens.org/install.sh | CT_SERVER=https://frankfurt.communitytokens.org sh -s -- "},
+	} {
+		e := newGatewayEnv(t, nil, func(g *Gateway) {
+			g.proxy.Domain = c.domain
+			if err := g.SetOrigin("https://" + c.domain); err != nil {
+				t.Fatal(err)
+			}
+			g.hub.UpdateURL = "https://" + c.domain
+		})
+		en := e.enroll("sevslaptop", testCard("sevs-mbp"), "")
+		if want := c.pipe + en.code; en.started.Command != want {
+			t.Errorf("%s: command %q, want %q", c.domain, en.started.Command, want)
+		}
+		if got := e.hub.updateCommandForVersion("0.1.5"); got != c.pipe+"--update" {
+			t.Errorf("%s: update command %q, want %q", c.domain, got, c.pipe+"--update")
+		}
+	}
+	if got := (&Hub{}).updateCommandForVersion("0.1.5"); got != "curl -fsSL https://communitytokens.org/install.sh | sh -s -- --update" {
+		t.Errorf("without an address: %q", got)
 	}
 }
 
