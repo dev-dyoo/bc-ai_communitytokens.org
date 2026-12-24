@@ -127,7 +127,7 @@
       <p><strong>What the public ledger records:</strong> each served call writes the box name, model, time, status, counts and timings (prompt tokens, completion tokens, time to first token, duration, and media units when applicable), and the key's 6-character public label. Prompts and answers stay out of the ledger.</p>
       <p><strong>Two features hold shared text on the gateway:</strong></p>
       <ul class="faq-list">
-        <li><strong>Published Showcase HTML:</strong> builds published to <a href="/showcase">/showcase</a> are stored in the gateway database so visitors can view them in a script-free sandbox.</li>
+        <li><strong>Published Showcase HTML:</strong> builds published to <a href="/showcase">/showcase</a> are stored in the gateway database so visitors can view them in a script-free sandbox. Pictures, video and sound in a build are part of its page: the sandbox blocks loading them from any address.</li>
         <li><strong>Co-Create room messages:</strong> room messages are held in gateway memory until a room is idle for 45 minutes (or the gateway restarts), and anyone with the room code can read them.</li>
       </ul>
       <p><strong>Key lifetimes:</strong> browser chat session keys expire automatically after 24 hours. On <code>/messenger</code>, the quick-start card remembers a 24-hour session key in browser <code>localStorage</code> by default (with a shared-device warning and a <strong>Forget session</strong> button); unchecking Remember keeps the session key in page memory alone. Permanent developer API keys and owner keys stay out of browser storage and remain active until the operator revokes them with <code>disable-key</code>.</p>

@@ -75,8 +75,8 @@ DEFAULT_DATASET_URL = (
 VANCOUVER_PORTAL_URL = "https://opendata.vancouver.ca/explore/dataset/public-art/table/"
 VANCOUVER_LICENCE_URL = "https://opendata.vancouver.ca/pages/licence/"
 
-MAX_SHOWCASE_HTML_BYTES = 4 << 20  # 4 MiB gateway limit in internal/gateway/showcase.go
-MAX_SHOWCASE_BODY_BYTES = 5 << 20  # 5 MiB JSON envelope limit in internal/gateway/showcase.go
+MAX_SHOWCASE_HTML_BYTES = 4 << 20  # this page's own budget; the gateway takes 25 MiB
+MAX_SHOWCASE_BODY_BYTES = 5 << 20  # the budget for its JSON envelope
 MAX_SHOWCASE_TITLE = 80
 MAX_SHOWCASE_SUMMARY = 200
 MAX_SHOWCASE_MODEL = 64
@@ -2156,12 +2156,12 @@ def publish_showcase(payload_path: Path, showcase_url: str, api_key: str) -> dic
     html_bytes = str(payload.get("html") or "").encode("utf-8")
     if len(html_bytes) > MAX_SHOWCASE_HTML_BYTES:
         raise RuntimeError(
-            f"HTML size {len(html_bytes):,} bytes exceeds gateway 4 MiB limit ({MAX_SHOWCASE_HTML_BYTES:,} bytes)"
+            f"HTML size {len(html_bytes):,} bytes exceeds the page's 4 MiB budget ({MAX_SHOWCASE_HTML_BYTES:,} bytes)"
         )
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     if len(body) > MAX_SHOWCASE_BODY_BYTES:
         raise RuntimeError(
-            f"JSON payload {len(body):,} bytes exceeds gateway 5 MiB limit ({MAX_SHOWCASE_BODY_BYTES:,} bytes)"
+            f"JSON payload {len(body):,} bytes exceeds the page's 5 MiB budget ({MAX_SHOWCASE_BODY_BYTES:,} bytes)"
         )
     req = urllib.request.Request(
         showcase_url,

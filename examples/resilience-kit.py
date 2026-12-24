@@ -102,7 +102,7 @@ DEFAULT_BASE_URL = "https://gateway.communitytokens.org/v1"
 DEFAULT_BOXES_URL = "https://communitytokens.org/api/boxes"
 DEFAULT_SHOWCASE_URL = "https://communitytokens.org/api/showcase"
 MAX_AUDIO_BYTES = 10 << 20
-MAX_SHOWCASE_HTML_BYTES = 3_900_000  # stay safely under gateway 4 MiB showcase cap
+MAX_SHOWCASE_HTML_BYTES = 3_900_000  # this page's own budget; the gateway takes 25 MiB
 STATEFUL_RATIO = 3.0
 STATEFUL = "stateful"
 SPENT = "spent token budget thinking"
@@ -2568,7 +2568,7 @@ def write_outputs(out_dir: Path, state: dict[str, Any], slug: str) -> tuple[Path
     html_text = render_html(state)
     html_bytes = html_text.encode("utf-8")
     if len(html_bytes) > MAX_SHOWCASE_HTML_BYTES:
-        warn(f"[render] HTML size {len(html_bytes):,} bytes exceeds {MAX_SHOWCASE_HTML_BYTES:,}; stripping storyboard strips to stay under 4 MiB cap")
+        warn(f"[render] HTML size {len(html_bytes):,} bytes exceeds {MAX_SHOWCASE_HTML_BYTES:,}; stripping storyboard strips to stay in budget")
         for m in state.get("modules") or []:
             if isinstance(m.get("video"), dict):
                 m["video"]["storyboard_uris"] = (m["video"].get("storyboard_uris") or [])[:1]
