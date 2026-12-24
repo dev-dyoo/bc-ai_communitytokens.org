@@ -264,7 +264,9 @@ func TestNetworkLabels(t *testing.T) {
 	}
 	f := startFakeAPI(t)
 	// Places left off the labels and links through the labels, measured on the drawing with no map
-	// (b2c454b), for 3, 5 and 8 boxes with the longest names and then with typical ones.
+	// (b2c454b), for 3, 5 and 8 boxes with the longest names and then with typical ones, under the name
+	// that drawing had.
+	f.gatewayName = "Vancouver Community Gateway"
 	before := map[string][6][2]int{
 		"network-1920x1080": {{0, 0}, {2, 0}, {5, 0}, {0, 0}, {0, 0}, {3, 0}},
 		"network-1512x860":  {{0, 0}, {0, 0}, {1, 1}, {0, 0}, {0, 0}, {0, 0}},

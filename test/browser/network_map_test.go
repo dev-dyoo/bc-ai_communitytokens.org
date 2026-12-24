@@ -272,11 +272,19 @@ func checkMapText(t *testing.T, p *tab) {
 	}
 }
 
+// startMapAPI is startFakeAPI with the gateway's name on /api/site, as the hub gives it.
+func startMapAPI(t *testing.T) *fakeAPI {
+	t.Helper()
+	f := startFakeAPI(t)
+	f.gatewayName = "Vancouver Community Gateway"
+	return f
+}
+
 // TestNetworkMapAlone: with no peers the page opens on the gateway and its boxes at full size. The
 // controls work: out to the world with the gateway marked, in again, and home to the same drawing.
 func TestNetworkMapAlone(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:5], callEvents(typical[:5]))
 	for _, vp := range mapViewports("alone") {
 		t.Run(vp.name, func(t *testing.T) {
@@ -317,7 +325,7 @@ func TestNetworkMapAlone(t *testing.T) {
 // with no key or cookie, draws them, and links to its dashboard; leaving stops the reads.
 func TestNetworkMapWorld(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:5], callEvents(typical[:5]))
 	frankfurt, singapore := startMapPeer(t, "frankfurt", frankfurtBoxes), startMapPeer(t, "singapore", singaporeBoxes)
 	all := []map[string]any{vancouver(),
@@ -425,7 +433,7 @@ func TestNetworkMapWorld(t *testing.T) {
 // and at cluster size each gateway has room of its own.
 func TestNetworkMapNeighbours(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	surrey, unplaced := startMapPeer(t, "surrey", singaporeBoxes), startMapPeer(t, "roaming", frankfurtBoxes)
 	f.setGateways(vancouver(),
@@ -471,7 +479,7 @@ func TestNetworkMapNeighbours(t *testing.T) {
 // draws apart; a gateway with no room for its picture keeps its dot and its place in the list.
 func TestNetworkMapCrowd(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	all := []map[string]any{vancouver()}
 	for i := range 25 {
@@ -519,7 +527,7 @@ func TestNetworkMapCrowd(t *testing.T) {
 // takes the plain wheel.
 func TestNetworkMapMoves(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	frankfurt := startMapPeer(t, "frankfurt", frankfurtBoxes)
 	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", frankfurt.origin, 50.11, 8.68, 2, 3))
@@ -712,7 +720,7 @@ func TestNetworkMapMoves(t *testing.T) {
 // on. Its names and places stay text, cut to length, and at most 16 of its boxes are drawn.
 func TestNetworkMapTrouble(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	peer := startMapPeer(t, "frankfurt", frankfurtBoxes)
 	entry := gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", peer.origin, 50.11, 8.68, 2, 3)
@@ -825,7 +833,7 @@ func TestNetworkMapTrouble(t *testing.T) {
 // TestNetworkMapMotion: a move is animated only for a person who has not asked for less motion.
 func TestNetworkMapMotion(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	frankfurt := startMapPeer(t, "frankfurt", frankfurtBoxes)
 	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", frankfurt.origin, 50.11, 8.68, 2, 3))
@@ -859,7 +867,7 @@ func TestNetworkMapMotion(t *testing.T) {
 // drawn on every frame, and a move that leaves the peer behind ends its reads.
 func TestNetworkMapSteady(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	frankfurt := startMapPeer(t, "frankfurt", frankfurtBoxes)
 	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", frankfurt.origin, 50.11, 8.68, 2, 3))
@@ -922,7 +930,7 @@ func TestNetworkMapSteady(t *testing.T) {
 // seconds: the request is dropped, and the map says its boxes could not be read.
 func TestNetworkMapSlowPeer(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	peer := startMapPeer(t, "frankfurt", frankfurtBoxes)
 	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", peer.origin, 50.11, 8.68, 2, 3))
@@ -959,7 +967,7 @@ func TestNetworkMapSlowPeer(t *testing.T) {
 // shows again.
 func TestNetworkMapHiddenTab(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	peer := startMapPeer(t, "frankfurt", frankfurtBoxes)
 	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", peer.origin, 50.11, 8.68, 2, 3))
@@ -1005,7 +1013,7 @@ func TestNetworkMapHiddenTab(t *testing.T) {
 // characters and piles of accents are dropped, and the joiners that scripts and emoji need stay.
 func TestNetworkMapNames(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:3], callEvents(typical[:3]))
 	gws := []map[string]any{vancouver()}
 	names := []struct{ id, name, want string }{
@@ -1067,7 +1075,7 @@ func checkList(t *testing.T, p *tab, where string) {
 // shows a readable name.
 func TestNetworkMapControls(t *testing.T) {
 	skipWithoutBrowser(t)
-	f := startFakeAPI(t)
+	f := startMapAPI(t)
 	f.set(typical[:5], callEvents(typical[:5]))
 	frankfurt := startMapPeer(t, "frankfurt", frankfurtBoxes)
 	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", frankfurt.origin, 50.11, 8.68, 2, 3))

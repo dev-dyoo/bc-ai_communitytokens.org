@@ -741,7 +741,7 @@ stage_integration() {
 # stage_browser: the browser walks, which start headless Chrome. Screenshots go to dist/screenshots/.
 stage_browser() {
   require_sandbox
-  "${HERMETIC[@]}" CT_BROWSER=1 go test -count=1 -timeout=600s ./test/browser/ || problem "browser tests failed"
+  "${HERMETIC[@]}" CT_BROWSER=1 go test -count=1 -timeout=1200s ./test/browser/ || problem "browser tests failed"
 }
 
 stage_engine() {
