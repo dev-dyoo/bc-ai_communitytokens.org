@@ -79,8 +79,9 @@ lets the pool choose. Quorum and peer review take their boxes the same way.
   the loaded score is best. A box alone in serving a model gets every call.
 - **Model size counts for `auto` chat.** The score is multiplied by part / 90,
   where part = 39 + 10.4 x log2(billions of parameters), from 10 to 90. The
-  size comes from the card, then from the name, and is 70 when neither gives
-  it. Without this a 1B model took about 30% of the simulated calls. A caller
+  size comes from the card, then from the name, then from the model catalog
+  (`internal/recommend/catalog.json`) when it lists that exact name. The part
+  is 70 when none gives it. Without this a 1B model took about 30% of the simulated calls. A caller
   who names a model leaves size out. The messenger's menu says "best
   available". Which model `auto` picks on a box with several stays as ADR 0034
   has it.
