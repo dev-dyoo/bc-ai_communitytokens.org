@@ -228,7 +228,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateUsageIndexes, migrateVouchSubjects} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -1534,6 +1534,14 @@ func migrateEventIndexes(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+// migrateUsageIndexes makes usage_box_media, the media calls of each box by kind, which the media
+// badges read (sqlFirstMediaCall). It holds media rows alone, so chats add nothing to it. It is made
+// here because an older ledger gets its media_kind column from addedColumns, after the schema runs.
+func migrateUsageIndexes(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS usage_box_media ON usage(box, media_kind) WHERE media_kind<>''`)
+	return err
+}
+
 // backfillEvents writes the journal for rows from before it existed, oldest first, with the online
 // and offline rule live rows follow. Timestamps there are whole seconds.
 func backfillEvents(ctx context.Context, tx *sql.Tx) error {
@@ -1854,15 +1862,15 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 // the whole-second start plus the duration, as far as the records show. events_box_kind_ts finds
 // the box's calls in that order.
 const (
-	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
-WHERE e.box=? AND e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
+	// sqlCountedRow says a usage row u counts for its box b.
+	sqlCountedRow = `u.status BETWEEN 200 AND 299 AND u.test=0
 AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
 AND u.ts>=b.created_at`
+	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
+WHERE e.box=? AND e.kind='call' AND ` + sqlCountedRow
 	// sqlCountedEveryBox is sqlCounted for all boxes at once, with no box to bind.
 	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
-WHERE e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
-AND u.ts>=b.created_at`
+WHERE e.kind='call' AND ` + sqlCountedRow
 	sqlCountedCalls   = `SELECT COUNT(*), MIN(e.ts) ` + sqlCounted
 	sqlNthCountedCall = `SELECT e.ts ` + sqlCounted + ` ORDER BY e.ts, e.id LIMIT 1 OFFSET ?`
 )
@@ -1889,16 +1897,34 @@ func (s *Store) CountedCalls(ctx context.Context, box string, n int) (count int,
 	return count, &t, first, nil
 }
 
-const sqlActivatedReferrals = `SELECT MIN(e.ts) AS first_ts
-FROM boxes r
-JOIN boxes b ON b.referred_by=r.name AND b.name<>r.name AND b.disabled=0 AND substr(b.name,1,5)<>'test-' AND b.created_at>=r.created_at
-JOIN events e ON e.box=b.name AND e.kind='call'
-JOIN usage u ON u.id=e.ref
-WHERE r.name=? AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
-AND u.ts>=b.created_at
-GROUP BY b.name
-ORDER BY first_ts, b.name`
+// sqlFirstMediaCall is when a box's first counted call of a media kind finished. usage_box_media
+// gives the box's calls of that kind, and each call's place in the journal comes from its own row:
+// the journal's time is the start in milliseconds plus the duration, and the ledger keeps that
+// start in whole seconds. INDEXED BY holds the read to that index, so a box with a long ledger and
+// no media costs one look.
+const sqlFirstMediaCall = `SELECT MIN(e.ts)
+FROM usage u INDEXED BY usage_box_media JOIN boxes b ON b.name=u.box
+JOIN events e ON e.box=u.box AND e.kind='call' AND e.ts BETWEEN u.ts*1000+u.duration_ms AND u.ts*1000+u.duration_ms+999 AND e.ref=u.id
+WHERE u.box=? AND u.media_kind=? AND u.media_kind<>'' AND ` + sqlCountedRow
+
+// FirstMediaCall returns when box's first counted call of kind, one of the MediaKind values,
+// finished; nil when it has none.
+func (s *Store) FirstMediaCall(ctx context.Context, box, kind string) (*time.Time, error) {
+	var ms sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, sqlFirstMediaCall, box, kind).Scan(&ms); err != nil || !ms.Valid {
+		return nil, err
+	}
+	t := time.UnixMilli(ms.Int64).UTC()
+	return &t, nil
+}
+
+// sqlActivatedReferrals is when each box a referrer brought in finished its first counted call. The
+// inner read walks one box's calls in the order they finished and stops at the first that counts,
+// so a busy friend's ledger is never read through.
+const sqlActivatedReferrals = `SELECT first_ts FROM (SELECT b.name, (SELECT e.ts FROM events e CROSS JOIN usage u ON u.id=e.ref
+WHERE e.box=b.name AND e.kind='call' AND ` + sqlCountedRow + ` ORDER BY e.ts, e.id LIMIT 1) AS first_ts
+FROM boxes r JOIN boxes b ON b.referred_by=r.name AND b.name<>r.name AND b.disabled=0 AND substr(b.name,1,5)<>'test-' AND b.created_at>=r.created_at
+WHERE r.name=?) WHERE first_ts IS NOT NULL ORDER BY first_ts, name`
 
 // ActivatedReferrals counts the enabled, non-test boxes referred by referrer (created at or after
 // referrer was created, excluding self-referrals) that have answered at least one counted call, and
