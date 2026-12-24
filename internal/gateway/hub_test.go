@@ -219,6 +219,7 @@ type fakeAgent struct {
 	reqs        chan proto.Frame
 	cancels     chan uint64
 	pings       chan struct{}
+	pongs       chan struct{}
 	done        chan struct{} // closed when the gateway closes the connection
 	answerPings bool
 }
@@ -261,7 +262,7 @@ func (e *env) connectAvail(box, token string, answerPings bool, card *proto.Card
 	ws.SetReadLimit(4 << 20)
 	e.t.Cleanup(func() { _ = ws.CloseNow() })
 	a := &fakeAgent{t: e.t, ws: ws, c: proto.NewCodec(ws), reqs: make(chan proto.Frame, 64),
-		cancels: make(chan uint64, 64), pings: make(chan struct{}, 64), done: make(chan struct{}), answerPings: answerPings}
+		cancels: make(chan uint64, 64), pings: make(chan struct{}, 64), pongs: make(chan struct{}, 64), done: make(chan struct{}), answerPings: answerPings}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := a.c.Send(ctx, proto.Frame{T: "hello", Card: card, Avail: avail}); err != nil {
@@ -293,6 +294,8 @@ func (a *fakeAgent) read() {
 			if a.answerPings {
 				a.send(proto.Frame{T: "pong"})
 			}
+		case "pong":
+			a.pongs <- struct{}{}
 		}
 	}
 }

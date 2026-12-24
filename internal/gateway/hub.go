@@ -112,6 +112,9 @@ type boxState struct {
 	cardAt  time.Time // when card last replaced the box's card
 	running int
 	waiting []*waiter // owners first, then arrival order
+	// paused is whether the box last said that it is paused. It outlives the connection, so a box that
+	// drains, restarts and connects again has resumed (Hub.resumeIf).
+	paused bool
 	// loaded holds the models on the card that the open connection's latest "loaded" frame names:
 	// the models the engine has loaded. It lives in memory alone, for "auto" (pickAutoModel); no
 	// table and no public view holds it. A new connection starts it empty, and so does the end of
@@ -302,15 +305,20 @@ type boxSnapshot struct {
 	queue        int
 	slots        int
 	loaded       map[string]bool // models the box reports loaded; for routing alone
+	until        time.Time       // when its state changes, zero when unknown
 }
 
 // onlineSnapshots returns a point-in-time view of every box in the hub that takes new work.
-func (h *Hub) onlineSnapshots() []boxSnapshot {
+func (h *Hub) onlineSnapshots() []boxSnapshot { return h.snapshots(false) }
+
+// snapshots returns a point-in-time view of the connected boxes that are paused, or of those that are
+// not.
+func (h *Hub) snapshots(paused bool) []boxSnapshot {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make([]boxSnapshot, 0, len(h.boxes))
 	for name, b := range h.boxes {
-		if b == nil || b.conn == nil || b.card == nil || b.conn.avail.paused {
+		if b == nil || b.conn == nil || b.card == nil || b.conn.avail.paused != paused {
 			continue
 		}
 		out = append(out, boxSnapshot{
@@ -323,6 +331,7 @@ func (h *Hub) onlineSnapshots() []boxSnapshot {
 			queue:        len(b.waiting),
 			slots:        h.boxSlots(b),
 			loaded:       b.loaded, // never changed once stored (setLoaded)
+			until:        b.conn.avail.until,
 		})
 	}
 	return out
@@ -465,9 +474,11 @@ type agentConn struct {
 
 	avail availability // whether the box takes new work; written by the reader under Hub.mu
 
-	// The open connection row, 0 while paused, and when the avail frames of the last minute came. Only
-	// the connection's handler, which is its reader, touches the two.
+	// The open connection row, 0 while paused; when it ended, once a close has failed; and when the
+	// avail frames of the last minute came. Only the connection's handler, which is its reader, touches
+	// the three.
 	row     int64
+	rowEnd  time.Time
 	availAt []time.Time
 }
 
@@ -588,6 +599,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	b := h.box(box.Name)
 	old := b.conn
+	h.resumeIf(box.Name, b, ac.avail.paused)
 	b.conn, b.loaded = ac, nil // the new connection has reported nothing loaded yet
 	if ac.avail.paused {
 		b.turnAway()

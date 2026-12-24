@@ -391,6 +391,18 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 			g.serveUnifiedBrowserChat(sctx, w, r, key, reqModel, body)
 			return
 		}
+		if skippedVouched+skippedTools == 0 {
+			paused, _, _, err := g.candidatesAmong(sctx, g.hub.snapshots(true), key, reqCap, reqModel, hasTools, false)
+			if err != nil {
+				internalError(w, "unified paused candidates", err)
+				return
+			}
+			var back time.Time
+			for _, c := range paused {
+				back = earlier(back, c.snap.until)
+			}
+			p.setRetryAfter(w, &pausedError{back})
+		}
 		switch {
 		case skippedVouched > 0:
 			writeError(w, http.StatusForbidden, notVouched(key.Label))
@@ -651,11 +663,15 @@ func capabilityForPath(path string) string {
 // run, and how many it passed over for want of a vouch or of tools. hideLoaded has "auto" pick a
 // box's model as if none were loaded: the loaded report steers calls and shows nowhere (ADR 0034).
 func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap, reqModel string, hasTools, hideLoaded bool) ([]unifiedCandidate, int, int, error) {
+	return g.candidatesAmong(sctx, g.hub.onlineSnapshots(), key, reqCap, reqModel, hasTools, hideLoaded)
+}
+
+// candidatesAmong is unifiedCandidates for the boxes in snaps.
+func (g *Gateway) candidatesAmong(sctx context.Context, snaps []boxSnapshot, key store.Key, reqCap, reqModel string, hasTools, hideLoaded bool) ([]unifiedCandidate, int, int, error) {
 	outOfService, err := g.outOfServiceBoxes(sctx)
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	snaps := g.hub.onlineSnapshots()
 	ca := &callerAccess{key: key}
 
 	var cands []unifiedCandidate
@@ -914,8 +930,14 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		return prepared{cand: cand, frame: frame, model: model, stream: stream, rm: rm}, nil
 	}
 
-	var lastErr error
-	var lastBox, lastModel string
+	// attempts holds each box's latest error, in the order they came. The last one is the caller's
+	// answer, and a pause is only when every box paused.
+	type attempt struct {
+		err        error
+		box, model string
+		why        blame // what err says about box
+	}
+	var attempts []attempt
 	var lastFailed *failedUnifiedAttempt
 	anyNonUnsupported := false
 
@@ -923,7 +945,6 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	// has no record. The ledger row holds it when the call ends there. In any other case record notes
 	// it for the operator: when another box takes over, or its error becomes the last one.
 	var unrecorded *boxModel
-	var lastWhy blame // what lastErr says about lastBox
 	record := func() {
 		if unrecorded == nil {
 			return
@@ -936,10 +957,11 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	defer record()
 	setLast := func(err error, box, model string, req proto.Frame) {
 		record()
-		lastErr, lastBox, lastModel = err, box, model
-		if lastWhy = p.relayBlame(ctx, box, model, req, err); lastWhy == blameFault {
+		why := p.relayBlame(ctx, box, model, req, err)
+		if why == blameFault {
 			unrecorded = &boxModel{box, model}
 		}
+		attempts = append(slices.DeleteFunc(attempts, func(a attempt) bool { return a.box == box }), attempt{err, box, model, why})
 	}
 
 	// refused is the first 400 of a box and model that has never served a call, whose engine may be
@@ -1029,7 +1051,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if ctx.Err() != nil {
 				return false, false
 			}
-			if !errors.Is(err, ErrPaused) { // a box that pauses has not failed
+			if !endedByPause(err) {
 				g.replicaHealth.recordFailure(cand.box, prep.model, reqCap, false, false, p.now())
 			}
 		}
@@ -1057,8 +1079,8 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if ctx.Err() != nil {
 				return false, false
 			}
-			// A queue that ran out of time is a busy box, and it has not failed, nor has a box that pauses.
-			if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrPaused) {
+			// A queue that ran out of time is a busy box, and it has not failed.
+			if !errors.Is(err, ErrBusy) && !endedByPause(err) {
 				g.replicaHealth.recordFailure(prep.cand.box, prep.model, reqCap, false, false, p.now())
 			}
 		}
@@ -1091,24 +1113,37 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		return
 	}
 
-	status := http.StatusServiceUnavailable
-	msg := "no online box available"
-	if lastErr != nil {
-		status = statusOf(lastErr)
-		msg = lastErr.Error()
-		if !isHubRelayErr(lastErr) {
-			status = http.StatusBadRequest
+	if len(attempts) == 0 {
+		if ctx.Err() == nil {
+			writeError(w, http.StatusServiceUnavailable, "no online box available")
 		}
+		return
+	}
+	last, back := attempts[len(attempts)-1], time.Time{}
+	for _, a := range attempts {
+		var pe *pausedError
+		if !errors.As(a.err, &pe) {
+			last = a
+		} else {
+			back = earlier(back, pe.until)
+		}
+	}
+	if errors.Is(last.err, ErrPaused) {
+		last.err = &pausedError{back}
+	}
+	relayed, status := isHubRelayErr(last.err), http.StatusBadRequest
+	if relayed {
+		status = statusOf(last.err)
 	}
 	if ctx.Err() == nil {
-		p.setRetryAfter(w, lastErr)
-		writeError(w, status, msg)
+		p.setRetryAfter(w, last.err)
+		writeError(w, status, last.err.Error())
 	}
-	if lastBox != "" && (lastErr == nil || isHubRelayErr(lastErr)) {
-		if lastWhy == blameFault && unrecorded == nil {
-			lastWhy = blameNone // that failure has its record already
+	if relayed {
+		if last.why == blameFault && unrecorded == nil {
+			last.why = blameNone // that failure has its record already
 		}
-		p.ledger(sctx, lastBox, key.ID, lastModel, r.URL.Path, start, status, leftMeter(lastErr), lastWhy)
+		p.ledger(sctx, last.box, key.ID, last.model, r.URL.Path, start, status, leftMeter(last.err), last.why)
 		unrecorded = nil // the row holds it
 	}
 }

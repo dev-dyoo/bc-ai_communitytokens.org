@@ -112,9 +112,7 @@ func (h *Hub) setAvail(ctx context.Context, ac *agentConn, a *proto.Avail) {
 		return
 	}
 	was := ac.avail.paused
-	if was && !v.paused && h.resumed != nil {
-		h.resumed(ac.box) // before a call can reach the box again
-	}
+	h.resumeIf(ac.box, b, v.paused)
 	ac.avail = v
 	if v.paused {
 		b.loaded = nil
@@ -132,6 +130,15 @@ func (h *Hub) setAvail(ctx context.Context, ac *agentConn, a *proto.Avail) {
 	}
 }
 
+// resumeIf notes on b, which is box, whether it is paused, and ends its rests in the pool when it was
+// and no longer is, before a call can reach it. The caller holds h.mu.
+func (h *Hub) resumeIf(box string, b *boxState, paused bool) {
+	if b.paused && !paused && h.resumed != nil {
+		h.resumed(box)
+	}
+	b.paused = paused
+}
+
 // tooManyAvails counts one avail frame from ac at now, and reports whether that makes more than
 // availPerMinute in the last minute. Only ac's reader calls it.
 func (ac *agentConn) tooManyAvails(now time.Time) bool {
@@ -140,8 +147,12 @@ func (ac *agentConn) tooManyAvails(now time.Time) bool {
 }
 
 // openRow opens ac's connection row, and closeRow closes it when it is open. The row is ac's own, so
-// a connection that ends leaves the one that replaced it alone. Only ac's handler calls them.
+// a connection that ends leaves the one that replaced it alone. A close that fails is tried again at
+// the next change, with the time of the first try. Only ac's handler calls them.
 func (h *Hub) openRow(ctx context.Context, ac *agentConn) {
+	if h.closeRow(ctx, ac); ac.row != 0 {
+		return // a second open row would count the time twice
+	}
 	id, err := h.st.OpenConnection(ctx, ac.box, h.now())
 	if err != nil {
 		log.Printf("box %s: recording connect: %v", ac.box, err)
@@ -154,10 +165,14 @@ func (h *Hub) closeRow(ctx context.Context, ac *agentConn) {
 	if ac.row == 0 {
 		return
 	}
-	if err := h.st.CloseConnection(ctx, ac.row, h.now()); err != nil {
-		log.Printf("box %s: recording disconnect: %v", ac.box, err)
+	if ac.rowEnd.IsZero() {
+		ac.rowEnd = h.now()
 	}
-	ac.row = 0
+	if err := h.st.CloseConnection(ctx, ac.row, ac.rowEnd); err != nil {
+		log.Printf("box %s: recording disconnect: %v", ac.box, err)
+		return
+	}
+	ac.row, ac.rowEnd = 0, time.Time{}
 }
 
 // slotAsk is what a call asks of acquire.
@@ -174,12 +189,28 @@ func isJobRead(req proto.Frame) bool {
 }
 
 // setRetryAfter puts the whole seconds until a paused box is back on the answer to a call that ended
-// with err, at least 1. It sets nothing for any other error, and when the box gave no time.
+// with err. It sets nothing for any other error, and when the box gave no time or that time has passed.
 func (p *Proxy) setRetryAfter(w http.ResponseWriter, err error) {
 	var pe *pausedError
-	if !errors.As(err, &pe) || pe.until.IsZero() {
+	if !errors.As(err, &pe) {
 		return
 	}
-	left := pe.until.Sub(p.now())
-	w.Header().Set("Retry-After", strconv.Itoa(max(1, int((left+time.Second-1)/time.Second))))
+	if left := pe.until.Sub(p.now()); left > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((left+time.Second-1)/time.Second)))
+	}
+}
+
+// endedByPause reports whether err is a box's pause: it took no call, or its agent ended one for it.
+// The box has not failed.
+func endedByPause(err error) bool {
+	var ae *AgentError
+	return errors.Is(err, ErrPaused) || errors.As(err, &ae) && ae.Reason != ""
+}
+
+// earlier is the first of two times, where zero is unknown.
+func earlier(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
 }

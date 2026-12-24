@@ -32,13 +32,17 @@ func (e *env) waitState(box, want string) {
 	waitFor(e.t, box+" "+want, func() bool { s, _ := e.hub.state(box); return s == want })
 }
 
-// settled waits until the hub has handled every frame a sent so far: the hub answers a ping in order.
+// settled waits until the hub has handled every frame a sent so far: its reader takes them in order,
+// and starts the answer to a ping after the frames before it. The hub answers one ping at a time.
 func (a *fakeAgent) settled(e *env, box string) {
 	a.t.Helper()
-	mark := e.clock.Now().Add(time.Millisecond)
-	e.clock.set(mark)
-	a.send(proto.Frame{T: "pong"})
-	waitFor(a.t, "the hub to read "+box+"'s frames", func() bool { return e.hub.lastSeen(box).Equal(mark) })
+	waitFor(a.t, "the pong before", func() bool { return !e.hubConn(box).pongPending.Load() })
+	a.send(proto.Frame{T: "ping"})
+	select {
+	case <-a.pongs:
+	case <-time.After(5 * time.Second):
+		a.t.Fatalf("the hub answered no ping from %s", box)
+	}
 }
 
 // callBox sends one request to box's own host, or to the pool when box is "".
@@ -180,7 +184,7 @@ func TestPausedRouting(t *testing.T) {
 		p.clock.set(p.clock.Now().Add(89*time.Second + 500*time.Millisecond))
 		wantPaused(t, "half a second before the end", p.callBox(http.MethodPost, "box-one", pathChatCompletions, chat), "1")
 		p.clock.set(p.clock.Now().Add(time.Minute))
-		wantPaused(t, "past the time it gave", p.callBox(http.MethodPost, "box-one", pathChatCompletions, chat), "1")
+		wantPaused(t, "past the time it gave", p.callBox(http.MethodPost, "box-one", pathChatCompletions, chat), "")
 		a.avail(proto.StatePaused, proto.ReasonDrain, time.Time{})
 		a.settled(p.env, "box-one")
 		wantPaused(t, "with no time given", p.callBox(http.MethodPost, "box-one", pathChatCompletions, chat), "")
@@ -301,14 +305,33 @@ func TestPauseCutIsNoFault(t *testing.T) {
 }
 
 // TestEarlyResumeClearsRest (#229): a box that resumes gets pool calls at once, whatever rest an
-// earlier Retry-After set.
+// earlier Retry-After set. It resumes with an avail frame, or with a new connection, as after a drain
+// and a restart. A reconnect with no pause before it keeps the rest.
 func TestEarlyResumeClearsRest(t *testing.T) {
+	t.Run("an avail frame", func(t *testing.T) {
+		resumeClearsRest(t, func(e *gwEnv, a *fakeAgent, _ func() *fakeAgent) *fakeAgent {
+			a.avail(proto.StateServing, "", time.Time{})
+			return a
+		})
+	})
+	t.Run("a new connection", func(t *testing.T) {
+		resumeClearsRest(t, func(e *gwEnv, a *fakeAgent, connect func() *fakeAgent) *fakeAgent {
+			_ = a.ws.CloseNow()
+			waitFor(t, "box-a offline", func() bool { return !e.hub.Online("box-a") })
+			return connect()
+		})
+	})
+}
+
+func resumeClearsRest(t *testing.T, resume func(e *gwEnv, a *fakeAgent, connect func() *fakeAgent) *fakeAgent) {
+	t.Helper()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
-	agents := map[string]*fakeAgent{}
+	agents, connect := map[string]*fakeAgent{}, map[string]func() *fakeAgent{}
 	for _, box := range []string{"box-a", "box-b"} {
 		card := unifiedCard("host-"+box, []string{healthModel}, []string{"chat"})
 		en := e.enroll(box, card, "")
-		agents[box] = e.connectCard(box, en.token, true, &card)
+		connect[box] = func() *fakeAgent { return e.connectCard(box, en.token, true, &card) }
+		agents[box] = connect[box]()
 	}
 	p := &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}
 	json := map[string]string{"Content-Type": "application/json"}
@@ -328,9 +351,16 @@ func TestEarlyResumeClearsRest(t *testing.T) {
 	if n := p.cooldowns(); n != 1 {
 		t.Fatalf("%d cooldowns after the 503, want 1", n)
 	}
+	_ = agents["box-a"].ws.CloseNow()
+	waitFor(t, "box-a offline", func() bool { return !e.hub.Online("box-a") })
+	agents["box-a"] = connect["box-a"]()
+	e.waitState("box-a", "online")
+	if n := p.cooldowns(); n != 1 {
+		t.Fatalf("%d cooldowns after a reconnect with no pause, want 1", n)
+	}
 	agents["box-a"].avail(proto.StatePaused, proto.ReasonDrain, time.Time{})
 	e.waitState("box-a", "paused")
-	agents["box-a"].avail(proto.StateServing, "", time.Time{})
+	agents["box-a"] = resume(e, agents["box-a"], connect["box-a"])
 	e.waitState("box-a", "online")
 	waitFor(t, "box-a's rest cleared", func() bool { return p.cooldowns() == 0 })
 	ch = p.callAsync(http.MethodPost, "", pathChatCompletions, chat)
@@ -338,6 +368,135 @@ func TestEarlyResumeClearsRest(t *testing.T) {
 	if got := recvAPI(t, ch).want(t, http.StatusOK); got.hdr.Get("X-CT-Box") != "box-a" {
 		t.Errorf("the call went to %q, want box-a", got.hdr.Get("X-CT-Box"))
 	}
+}
+
+// TestPauseIsNotThePoolsAnswer (#229): when one box pauses while the other is busy, the caller hears
+// that the pool is busy, and nothing of the time the paused box is back.
+func TestPauseIsNotThePoolsAnswer(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock(), quietHub)
+	p := &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}
+	chat := chatBody(healthModel, "hi", true)
+	agents, held, running := map[string]*fakeAgent{}, map[string]proto.Frame{}, map[string]<-chan apiResp{}
+	for _, box := range []string{"box-a", "box-b"} {
+		card := unifiedCard("host-"+box, []string{healthModel}, []string{"chat"}, func(c *proto.Card) { c.Slots = 1 })
+		en := e.enroll(box, card, "")
+		agents[box] = e.connectCard(box, en.token, true, &card)
+		running[box] = p.callAsync(http.MethodPost, box, pathChatCompletions, chat)
+		held[box] = agents[box].nextReq()
+	}
+	call := p.callAsync(http.MethodPost, "", pathChatCompletions, chat)
+	waitFor(t, "the pool call queued", func() bool { return e.hub.Queue("box-a")+e.hub.Queue("box-b") == 1 })
+	other := "box-a"
+	if e.hub.Queue("box-a") == 1 {
+		other = "box-b"
+	}
+	agents[other].avail(proto.StatePaused, proto.ReasonDrain, e.clock.Now().Add(time.Hour))
+	e.waitState(other, "paused")
+	e.clock.Advance(e.hub.QueueWait)
+	got := recvAPI(t, call)
+	if got.status != http.StatusTooManyRequests || got.hdr.Get("Retry-After") != "" {
+		t.Errorf("the pool call: %d %s, Retry-After %q, want 429 and no Retry-After", got.status, got.body, got.hdr.Get("Retry-After"))
+	}
+	for box, f := range held {
+		agents[box].answer(f.ID, "done")
+		recvAPI(t, running[box]).want(t, http.StatusOK)
+	}
+}
+
+// TestPauseCutLeavesNoCooldown (#229): a pool call that the agent ends for a pause leaves no mark on
+// the box, and one that its engine fails does.
+func TestPauseCutLeavesNoCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		want   int
+	}{{proto.ReasonDrain, 0}, {"", 1}} {
+		t.Run(fmt.Sprintf("reason %q", tc.reason), func(t *testing.T) {
+			p, a := oneBox(t)
+			ch := p.callAsync(http.MethodPost, "", pathChatCompletions, chatBody(healthModel, "hi", true))
+			a.send(proto.Frame{T: "error", ID: a.nextReq().ID, Err: "stopped", Reason: tc.reason})
+			recvAPI(t, ch).want(t, http.StatusBadGateway)
+			if n := p.cooldowns(); n != tc.want {
+				t.Errorf("%d cooldowns, want %d", n, tc.want)
+			}
+		})
+	}
+}
+
+// TestPoolSaysWhenItIsBack (#229): with every box that fits a call paused, the pool's 503 gives the
+// first time one of them is back.
+func TestPoolSaysWhenItIsBack(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock(), quietHub)
+	p := &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}
+	agents := map[string]*fakeAgent{}
+	for box, model := range map[string]string{"box-a": healthModel, "box-b": healthModel, "box-c": "other:1b"} {
+		card := unifiedCard("host-"+box, []string{model}, []string{"chat"})
+		en := e.enroll(box, card, "")
+		agents[box] = e.connectCard(box, en.token, true, &card)
+	}
+	pauseFor := func(box string, d time.Duration) {
+		t.Helper()
+		var until time.Time
+		if d > 0 {
+			until = e.clock.Now().Add(d)
+		}
+		agents[box].avail(proto.StatePaused, proto.ReasonDrain, until)
+		agents[box].settled(e.env, box)
+	}
+	want := func(what, model, header string) {
+		t.Helper()
+		got := p.callBox(http.MethodPost, "", pathChatCompletions, chatBody(model, "hi", false))
+		if got.status != http.StatusServiceUnavailable || got.hdr.Get("Retry-After") != header {
+			t.Errorf("%s: %d %s, Retry-After %q, want 503 and %q", what, got.status, got.body, got.hdr.Get("Retry-After"), header)
+		}
+	}
+	pauseFor("box-a", 0)
+	pauseFor("box-b", 0)
+	want("no box gave a time", healthModel, "")
+	pauseFor("box-a", 10*time.Minute)
+	pauseFor("box-b", 5*time.Minute)
+	pauseFor("box-c", time.Minute)
+	want("both boxes with the model gave one", healthModel, "300")
+	want("any model", unifiedModelAuto, "60")
+	want("a model no box has", "absent:1b", "")
+}
+
+// TestRowCloseFails (#229): a pause that the database fails to record is recorded later, at the time
+// it began, so the paused time stays out of the hours online.
+func TestRowCloseFails(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock(), quietHub)
+	card := testCard("host")
+	en := e.enroll("box-one", card, "")
+	wantOnline := func(what string, want time.Duration) {
+		t.Helper()
+		cs, err := e.st.BoxConnStats(t.Context(), "box-one", e.clock.Now())
+		if err != nil || cs.Online != want {
+			t.Errorf("%s: online for %v (%v), want %v", what, cs.Online, err, want)
+		}
+	}
+	const block = `CREATE TRIGGER no_close BEFORE UPDATE OF disconnected_at ON connections BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`
+	step := func(d time.Duration) { e.clock.set(e.clock.Now().Add(d)) }
+
+	a := e.connectCard("box-one", en.token, true, &card)
+	a.settled(e.env, "box-one")
+	step(time.Hour)
+	e.exec(block)
+	a.avail(proto.StatePaused, proto.ReasonDrain, time.Time{})
+	a.settled(e.env, "box-one")
+	e.exec(`DROP TRIGGER no_close`)
+	step(8 * time.Hour)
+	a.avail(proto.StateServing, "", time.Time{})
+	a.settled(e.env, "box-one")
+	step(time.Hour)
+	wantOnline("after a resume", 2*time.Hour)
+
+	e.exec(block)
+	a.avail(proto.StatePaused, proto.ReasonDrain, time.Time{})
+	a.settled(e.env, "box-one")
+	e.exec(`DROP TRIGGER no_close`)
+	step(8 * time.Hour)
+	_ = a.ws.CloseNow()
+	waitFor(t, "the last row closed", func() bool { return e.rows("connections WHERE disconnected_at IS NULL") == 0 })
+	wantOnline("after a disconnect", 2*time.Hour)
 }
 
 // TestAvailOrder (#229): the state belongs to the connection and changes with avail alone.

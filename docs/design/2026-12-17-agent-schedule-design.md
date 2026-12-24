@@ -261,8 +261,11 @@ imports nothing from the agent:
   503 "box offline" and no `Retry-After`, and `ErrPaused` would come up only
   in a race. The unified host's video read keeps its `Online` check
   (`unified.go:1236`) for the same reason.
-- **The pool.** `ErrPaused` counts as no failure of the box. A resume ends
-  the box's rests, which can otherwise outlast the pause by 30 minutes.
+- **The pool.** `ErrPaused` and a call the agent ends for a pause count as no
+  failure of the box. A resume ends the box's rests, which can otherwise
+  outlast the pause by 30 minutes. A new connection that serves after a pause
+  is a resume too. A pool call gets `box paused`, or a `Retry-After`, only
+  when every box that fits it is paused; the time is the first of theirs.
 - Checks that choose a box for new work move to `Serving`:
   `onlineSnapshots` skips paused boxes, so the unified router never picks
   one, `POST /v1/videos` among its calls (`unified.go`), and the

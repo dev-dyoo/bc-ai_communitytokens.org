@@ -55,8 +55,11 @@ not know (`Hub.read`).
   count serving time only. The box keeps the time its connection last ended
   in its own column, and an offline card's `last_seen` is the later of that
   and its last closed row, so it stays right after a paused disconnect.
-- A pause leaves no mark in the pool: the refusal counts as no failure, and a
-  resume ends the box's rests.
+- A pause leaves no mark in the pool: a refusal, or a call the agent ends for
+  the pause, counts as no failure, and a resume ends the box's rests. A box
+  resumes with an `avail` frame or with a new connection that serves.
+- A pool call hears of a pause only when every box that fits it is paused. The
+  503 then gives the first time one of them is back, when one is known.
 - The card carries the schedule (declared), the status `paused` and the next
   change. The dashboard, the profile page and the messenger say that the box
   is paused, and when it is back in the reader's own time zone. The map shows
@@ -72,6 +75,9 @@ not know (`Hub.read`).
 - ADR 0038 says that the relay protocol has no frame for a draining box. It has
   one now, and the pool passes a draining box by from its first moment. A
   drain closes the connection row when it begins.
+- ADR 0054 says that a ct-agent that is shutting down answers 503 without
+  `Retry-After`, which counts as a failure. The answer carries one now, so it
+  counts as none.
 - Uptime Hero counts the time a box serves, so a box with nightly hours
   cannot earn it.
 - With an older gateway a paused box answers 503 itself, and its online
