@@ -360,7 +360,7 @@ func Update(ctx context.Context, env Env, opts UpdateOptions) error {
 	}
 
 	curVersion := fmt.Sprintf("ct-agent %s (%s)", Version, Revision)
-	newVersion := strings.TrimSpace(sumsHdr.Get("X-CT-Agent-Version"))
+	newVersion := cleanText(sumsHdr.Get("X-CT-Agent-Version")) // the gateway's own words, printed below
 	curSHA, err := fileSHA256(exePath)
 	if err == nil && curSHA == wantSHA {
 		ev := &event.Updated{

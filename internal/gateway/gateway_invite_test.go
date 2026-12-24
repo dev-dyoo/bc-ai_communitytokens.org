@@ -163,13 +163,19 @@ func TestHubTakesTheAddressesAgentsTake(t *testing.T) {
 		"https://fr\u0430nkfurt.example.org", // a Cyrillic letter that looks like an a
 		"https://b\u00fccher.example.org",
 		"https://127.1", "https://2130706433", "https://0x7f.1", "https://localhost.", "https://under_score.example.org", "https://-a.example.org",
+		"https://metadata.google.internal", "https://router.lan", "https://nas.home.arpa",
+		"https://a.example.org:99999", "https://a.example.org:0",
 	} {
+		why := "ASCII"
+		if strings.HasPrefix(u, "https://a.example.org:") {
+			why = "port"
+		}
 		for _, args := range [][]string{{"gateway-invite", "IDN", "--id", "idn", "--url", u}, {"gateway-url", "moved", u}} {
-			if err := runAdmin(t.Context(), e.st, args, &bytes.Buffer{}, time.Now); err == nil || !strings.Contains(err.Error(), "ASCII") {
+			if err := runAdmin(t.Context(), e.st, args, &bytes.Buffer{}, time.Now); err == nil || !strings.Contains(err.Error(), why) {
 				t.Errorf("%q: %v", args, err)
 			}
 		}
-		enrollGateway(t, e, untied, "idn", u, pub).wantError(t, http.StatusBadRequest, "ASCII")
+		enrollGateway(t, e, untied, "idn", u, pub).wantError(t, http.StatusBadRequest, why)
 	}
 	enrollGateway(t, e, untied, "idn", "https://xn--bcher-kva.example.org", pub).want(t, http.StatusCreated)
 }

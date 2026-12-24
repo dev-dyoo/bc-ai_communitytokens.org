@@ -166,6 +166,13 @@ func TestListedAddress(t *testing.T) {
 		{"https://localhost.", ""},
 		{"https://box.localhost", ""},
 		{"https://printer.local", ""},
+		{"https://metadata.google.internal", ""},
+		{"https://router.lan", ""},
+		{"https://nas.home.arpa", ""},
+		{"https://a.b:65535", "https://a.b:65535"},
+		{"https://a.b:65536", ""},
+		{"https://a.b:99999", ""},
+		{"https://a.b:0", ""},
 		{"http://127.0.0.1:8080", ""},
 		{"https://fr\u0430nkfurt.example.org", ""}, // a Cyrillic letter that looks like an a
 		{"https://frankfurt.example.org\u202egro", ""},
@@ -178,7 +185,7 @@ func TestListedAddress(t *testing.T) {
 		}
 	}
 	for raw, ok := range map[string]bool{"http://127.0.0.1:18080": true, "http://localhost:18080": true,
-		"https://frankfurt.example.org": true, "http://frankfurt.example.org": false} {
+		"https://frankfurt.example.org": true, "http://frankfurt.example.org": false, "http://127.0.0.1:99999": false} {
 		if _, err := listedAddress(raw, true); (err == nil) != ok {
 			t.Errorf("listedAddress(%q) from a local hub: %v", raw, err)
 		}

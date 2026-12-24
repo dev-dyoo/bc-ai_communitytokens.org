@@ -137,7 +137,7 @@ func VerifyConstellationPayload(pubB64 string, payload []byte, sigB64 string) bo
 
 // validConstellationURL validates and normalizes a community gateway's public origin URL.
 // Public hubs require https:// and a public domain name by the rule ct-agent lists one by
-// (proto.PublicHost); local http:// hubs accept loopback URLs for tests.
+// (proto.PublicHost, proto.PublicPort); local http:// hubs accept loopback URLs for tests.
 func validConstellationURL(raw string, allowHTTP bool) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 256 {
@@ -168,6 +168,9 @@ func validConstellationURL(raw string, allowHTTP bool) (string, error) {
 		}
 	}
 	port := u.Port()
+	if !proto.PublicPort(port) {
+		return "", errors.New("public_url must use a port from 1 to 65535")
+	}
 	if port != "" && ((scheme == "https" && port != "443") || (scheme == "http" && port != "80")) {
 		return scheme + "://" + net.JoinHostPort(host, port), nil
 	}
