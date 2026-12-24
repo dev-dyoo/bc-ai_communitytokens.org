@@ -282,13 +282,13 @@ func (e Env) timeGateways(ctx context.Context, gs []event.Gateway) {
 
 // markQuickest marks the first gateway with the shortest time. It is a hint: the person chooses.
 func markQuickest(gs []event.Gateway) {
-	best := -1
+	var best *event.Gateway
 	for i := range gs {
-		if gs[i].RoundTripMS != nil && (best < 0 || *gs[i].RoundTripMS < *gs[best].RoundTripMS) {
-			best = i
+		if g := &gs[i]; g.RoundTripMS != nil && (best == nil || *g.RoundTripMS < *best.RoundTripMS) {
+			best = g
 		}
 	}
-	if best >= 0 {
-		gs[best].Quickest = true
+	if best != nil {
+		best.Quickest = true
 	}
 }

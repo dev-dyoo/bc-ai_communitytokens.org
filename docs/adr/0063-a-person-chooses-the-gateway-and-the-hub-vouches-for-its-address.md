@@ -42,7 +42,7 @@ connection. It obeys no message that names another gateway.
 **The agent reads the list with care.**
 
 - `ct-agent gateways` and `enroll --gateway ID` read `GET /api/constellation`
-  over HTTPS from the built-in hub address. No flag changes that address.
+  over HTTPS from the hub address built into the agent, whatever the flags say.
 - An answer above 1 MiB is refused, and 100 entries are read.
 - Each address must be a bare `https://` origin on a public host name in ASCII
   letters. An IP address, a local name, a path, a query or a user name leaves

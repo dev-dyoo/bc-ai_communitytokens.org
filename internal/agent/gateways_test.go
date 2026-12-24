@@ -150,31 +150,31 @@ func TestGatewaysLeavesOut(t *testing.T) {
 // TestListedAddress: from a public hub, only an https origin on a public host name passes. A hub on
 // this computer may list this computer too.
 func TestListedAddress(t *testing.T) {
-	for raw, want := range map[string]string{
-		"https://frankfurt.communitytokens.org":                "https://frankfurt.communitytokens.org",
-		"https://Frankfurt.example.org/":                       "https://frankfurt.example.org",
-		"https://frankfurt.example.org:8443":                   "https://frankfurt.example.org:8443",
-		"http://frankfurt.example.org":                         "",
-		"ftp://frankfurt.example.org":                          "",
-		"frankfurt.example.org":                                "",
-		"https://127.0.0.1":                                    "",
-		"https://127.1":                                        "",
-		"https://2130706433":                                   "",
-		"https://10.0.0.8":                                     "",
-		"https://[::1]":                                        "",
-		"https://localhost":                                    "",
-		"https://localhost.":                                   "",
-		"https://box.localhost":                                "",
-		"https://printer.local":                                "",
-		"http://127.0.0.1:8080":                                "",
-		"https://fr\u0430nkfurt.example.org":                   "", // a Cyrillic letter that looks like an a
-		"https://frankfurt.example.org\u202egro":               "",
-		"https://frankfurt.example.org#x":                      "",
-		"https://" + strings.Repeat("a.", 200) + "example.org": "",
+	for _, tc := range []struct{ raw, want string }{
+		{"https://frankfurt.communitytokens.org", "https://frankfurt.communitytokens.org"},
+		{"https://Frankfurt.example.org/", "https://frankfurt.example.org"},
+		{"https://frankfurt.example.org:8443", "https://frankfurt.example.org:8443"},
+		{"http://frankfurt.example.org", ""},
+		{"ftp://frankfurt.example.org", ""},
+		{"frankfurt.example.org", ""},
+		{"https://127.0.0.1", ""},
+		{"https://127.1", ""},
+		{"https://2130706433", ""},
+		{"https://10.0.0.8", ""},
+		{"https://[::1]", ""},
+		{"https://localhost", ""},
+		{"https://localhost.", ""},
+		{"https://box.localhost", ""},
+		{"https://printer.local", ""},
+		{"http://127.0.0.1:8080", ""},
+		{"https://fr\u0430nkfurt.example.org", ""}, // a Cyrillic letter that looks like an a
+		{"https://frankfurt.example.org\u202egro", ""},
+		{"https://frankfurt.example.org#x", ""},
+		{"https://" + strings.Repeat("a.", 200) + "example.org", ""},
 	} {
-		got, err := listedAddress(raw, false)
-		if got != want || (err == nil) != (want != "") {
-			t.Errorf("listedAddress(%q) = %q, %v; want %q", raw, got, err, want)
+		got, err := listedAddress(tc.raw, false)
+		if got != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("listedAddress(%q) = %q, %v; want %q", tc.raw, got, err, tc.want)
 		}
 	}
 	for raw, ok := range map[string]bool{"http://127.0.0.1:18080": true, "http://localhost:18080": true,
@@ -365,7 +365,7 @@ func TestRunFollowsNoRedirect(t *testing.T) {
 	var asked atomic.Int32
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
-		http.Redirect(w, r, other.srv.URL+r.URL.Path, http.StatusTemporaryRedirect)
+		http.Redirect(w, r, other.srv.URL+"/agent/connect", http.StatusTemporaryRedirect)
 	}))
 	t.Cleanup(redirect.Close)
 	env, out := newTestEnv(t, eng.srv.URL)
@@ -379,5 +379,24 @@ func TestRunFollowsNoRedirect(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "307") {
 		t.Errorf("output:\n%s", out)
+	}
+}
+
+// TestReadsTheGatewaysOwnList: the agent reads the list as the gateway itself writes it. It sends
+// no timing request here, since the entry names the public site.
+func TestReadsTheGatewaysOwnList(t *testing.T) {
+	gw := newTestGateway(t)
+	env, _ := newTestEnv(t, "")
+	env.Hub = gw.srv.URL
+	env, err := env.withDefaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := env.chosenGateway(t.Context(), "self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Name != "Vancouver Community Gateway" || g.URL != DefaultServer || g.OnlineBoxes == nil || g.TotalBoxes == nil || !g.OpenToMembers {
+		t.Errorf("gateway %+v", g)
 	}
 }
