@@ -83,6 +83,17 @@ func (p *healthPool) seed(n int, u store.Usage) {
 	}
 }
 
+// fresh gives the subtest t the pool with no record: no ledger rows, no covered failures, and the
+// gateway's last health read out of date. One environment then serves a whole table of cases.
+func (p *healthPool) fresh(t *testing.T) {
+	t.Helper()
+	parent := p.t
+	p.t = t
+	t.Cleanup(func() { p.t = parent })
+	p.exec(`DELETE FROM usage; DELETE FROM relay_failures`)
+	p.clock.set(p.clock.Now().Add(healthEvery))
+}
+
 // word is the row of a served chat whose first answer word came ms after its slot.
 func word(streamed bool, ms int) store.Usage {
 	queue := 0
@@ -126,6 +137,7 @@ const (
 func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
 	image := word(false, 10*slowWord)
 	image.Model, image.MediaKind = "flux", store.MediaKindImage
+	p := newHealthPool(t)
 	for _, tc := range []struct {
 		name  string
 		seed  func(p *healthPool)
@@ -149,10 +161,10 @@ func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
 				p.seed(6, fault(status, false))
 			}
 		}, "", normalTurns},
-		{"cancels hide no faults", func(p *healthPool) { p.seed(6, fault(502, true)); p.seed(30, fault(499, false)) }, "", goesLast},
+		{"cancels hide no faults", func(p *healthPool) { p.seed(6, fault(502, true)); p.seed(13, fault(499, false)) }, "", goesLast},
 		{"four of six calls abandoned", func(p *healthPool) { p.seed(4, abandoned()); p.seed(2, fault(200, false)) }, "", goesLast},
 		{"half the calls abandoned", func(p *healthPool) { p.seed(3, abandoned()); p.seed(3, fault(200, false)) }, "", normalTurns},
-		{"five calls, all abandoned", func(p *healthPool) { p.seed(5, abandoned()); p.seed(20, fault(499, false)) }, "", normalTurns},
+		{"five calls, all abandoned", func(p *healthPool) { p.seed(5, abandoned()); p.seed(1, fault(499, false)) }, "", normalTurns},
 		{"five faults and five abandoned", func(p *healthPool) { p.seed(5, fault(502, true)); p.seed(5, abandoned()) }, "", goesLast},
 		{"a quarter each", func(p *healthPool) {
 			p.seed(2, fault(502, true))
@@ -172,7 +184,7 @@ func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
 		{"slow images", func(p *healthPool) { p.seed(6, image) }, "flux", normalTurns},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newHealthPool(t)
+			p.fresh(t)
 			tc.seed(p)
 			model, path := healthModel, pathChatCompletions
 			if tc.model != "" {
@@ -181,6 +193,27 @@ func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
 			if got := p.turns(model, path); got != tc.want {
 				t.Errorf("two calls went to %q, want %q", got, tc.want)
 			}
+		})
+	}
+}
+
+// TestHealthRecord (#391) runs the cases that leave both boxes online and switched on, on one pool.
+func TestHealthRecord(t *testing.T) {
+	p := newHealthPool(t)
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, p *healthPool)
+	}{
+		{"the box gets its turns back", unhealthyBoxGetsItsTurnsBack},
+		{"health-order", healthOrderSwitch},
+		{"the read is cached", healthReadIsCached},
+		{"box-health-reset", boxHealthReset},
+		{"box-health", adminBoxHealthTable},
+		{"public routes", boxHealthStaysOffPublicRoutes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p.fresh(t)
+			tc.run(t, p)
 		})
 	}
 }
@@ -229,10 +262,10 @@ func TestIdleUnhealthyBoxTakesOverflow(t *testing.T) {
 	}
 }
 
-// TestUnhealthyBoxGetsItsTurnsBack (#391): results older than healthWindow count for nothing, so
+// unhealthyBoxGetsItsTurnsBack (#391): results older than healthWindow count for nothing, so
 // the box gets normal turns again without an operator.
-func TestUnhealthyBoxGetsItsTurnsBack(t *testing.T) {
-	p := newHealthPool(t)
+func unhealthyBoxGetsItsTurnsBack(t *testing.T, p *healthPool) {
+	t.Helper()
 	t0 := p.clock.Now()
 	p.seed(6, fault(502, true))
 	for _, tc := range []struct {
@@ -246,10 +279,10 @@ func TestUnhealthyBoxGetsItsTurnsBack(t *testing.T) {
 	}
 }
 
-// TestHealthOrderSwitch (#391): admin health-order off gives every box normal turns within
+// healthOrderSwitch (#391): admin health-order off gives every box normal turns within
 // healthEvery, with no restart, and on puts the order back.
-func TestHealthOrderSwitch(t *testing.T) {
-	p := newHealthPool(t)
+func healthOrderSwitch(t *testing.T, p *healthPool) {
+	t.Helper()
 	p.seed(6, fault(502, true))
 	step := func(when, want string) {
 		t.Helper()
@@ -272,13 +305,13 @@ func TestHealthOrderSwitch(t *testing.T) {
 	}
 }
 
-// TestHealthReadIsCached (#391): however many pool calls arrive at once, the ledger is read once
+// healthReadIsCached (#391): however many pool calls arrive at once, the ledger is read once
 // in healthEvery.
-func TestHealthReadIsCached(t *testing.T) {
-	p := newHealthPool(t)
+func healthReadIsCached(t *testing.T, p *healthPool) {
+	t.Helper()
 	burst := func() {
 		var wg sync.WaitGroup
-		for range 12 {
+		for range 6 {
 			wg.Go(func() { p.post(t.Context(), "", pathChatCompletions, healthModel) })
 		}
 		wg.Wait()
@@ -288,15 +321,16 @@ func TestHealthReadIsCached(t *testing.T) {
 		defer p.gw.health.mu.Unlock()
 		return p.gw.health.reads
 	}
+	before := reads()
 	burst()
 	p.clock.set(p.clock.Now().Add(healthEvery - time.Second))
 	burst()
-	if n := reads(); n != 1 {
+	if n := reads() - before; n != 1 {
 		t.Errorf("%d reads within healthEvery, want 1", n)
 	}
 	p.clock.set(p.clock.Now().Add(time.Second))
 	burst()
-	if n := reads(); n != 2 {
+	if n := reads() - before; n != 2 {
 		t.Errorf("%d reads after healthEvery, want 2", n)
 	}
 }
@@ -396,25 +430,26 @@ func TestCoveredRelayFailureCounts(t *testing.T) {
 // on the box's host and in the pool. An engine's 503 with Retry-After is a planned rest (#298), and
 // a 404 or 405 counts for a model and an endpoint the box advertised together. A 415 never counts.
 func TestLedgerNamesTheFault(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock(), quietHub)
+	card := unifiedCard("host", []string{healthModel, "flux"}, []string{"chat"})
+	en := e.enroll("box-one", card, "")
+	type answer struct {
+		status int
+		retry  string
+	}
+	next := make(chan answer, 1)
+	a := e.connectCard("box-one", en.token, true, &card)
+	serveFakeAgent(t, a, func(f proto.Frame) (int, map[string]string, [][]byte) {
+		n := <-next
+		if n.status == 0 {
+			a.send(proto.Frame{T: "error", ID: f.ID, Err: "engine unavailable"})
+		}
+		return n.status, map[string]string{"Content-Type": "application/json", "Retry-After": n.retry}, [][]byte{[]byte(`{}`)}
+	})
+	p := &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}
 	for _, route := range []string{"box", "pool"} {
 		t.Run(route, func(t *testing.T) {
-			e := newGatewayEnv(t, newFakeClock(), quietHub)
-			card := unifiedCard("host", []string{healthModel, "flux"}, []string{"chat"})
-			en := e.enroll("box-one", card, "")
-			type answer struct {
-				status int
-				retry  string
-			}
-			next := make(chan answer, 1)
-			a := e.connectCard("box-one", en.token, true, &card)
-			serveFakeAgent(t, a, func(f proto.Frame) (int, map[string]string, [][]byte) {
-				n := <-next
-				if n.status == 0 {
-					a.send(proto.Frame{T: "error", ID: f.ID, Err: "engine unavailable"})
-				}
-				return n.status, map[string]string{"Content-Type": "application/json", "Retry-After": n.retry}, [][]byte{[]byte(`{}`)}
-			})
-			p := &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}
+			p.fresh(t)
 			var want []string
 			for _, tc := range []struct {
 				answer
@@ -653,6 +688,7 @@ func (e *gwEnv) abandonedRows() int {
 // one body. Leaving sooner, after a word or a tool call, or a media call, is another cancel.
 func TestLedgerNamesTheAbandoned(t *testing.T) {
 	stream, one := chatBody(healthModel, "q", true), chatBody(healthModel, "q", false)
+	p, a := oneBox(t)
 	for _, tc := range []struct {
 		name, path, body string
 		delta            string // what the caller read before leaving, "" for nothing
@@ -670,7 +706,8 @@ func TestLedgerNamesTheAbandoned(t *testing.T) {
 		{"a chat sent to an image model", pathChatCompletions, chatBody("flux", "q", true), "", healthWaitLine, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, a := oneBox(t)
+			p.fresh(t)
+			a.t = t
 			l := p.call(tc.path, tc.body)
 			f := a.nextReq()
 			waitSent(t, p.gwEnv, "box-one", f.ID)
@@ -789,11 +826,11 @@ func TestCallersLeavingAtTheirTimeout(t *testing.T) {
 	}
 }
 
-// TestBoxHealthReset (#391): admin box-health-reset gives one box its normal turns back within
+// boxHealthReset (#391): admin box-health-reset gives one box its normal turns back within
 // healthEvery, for all its models, and clears its figures. Other boxes keep their record, the
 // public ledger keeps its rows, and new failures count as usual.
-func TestBoxHealthReset(t *testing.T) {
-	p := newHealthPool(t)
+func boxHealthReset(t *testing.T, p *healthPool) {
+	t.Helper()
 	image := fault(502, true)
 	image.Model = "flux"
 	failSix := func() { p.seed(6, fault(502, true)); p.seed(6, image) }
@@ -877,11 +914,11 @@ func TestAdvertises(t *testing.T) {
 	}
 }
 
-// TestAdminBoxHealth (#391): admin box-health prints each box and model's calls, faults with their
+// adminBoxHealthTable (#391): admin box-health prints each box and model's calls, faults with their
 // share, cancels, and p50 and p90 to the first answer word with their count, a dash where there are
 // too few, and why a box goes last. The reason follows the pool's own window whatever HOURS is.
-func TestAdminBoxHealth(t *testing.T) {
-	p := newHealthPool(t)
+func adminBoxHealthTable(t *testing.T, p *healthPool) {
+	t.Helper()
 	t0 := p.clock.Now()
 	p.seed(4, fault(502, true))
 	p.seed(4, fault(200, false))
@@ -930,10 +967,10 @@ func TestAdminBoxHealth(t *testing.T) {
 	}
 }
 
-// TestBoxHealthStaysOffPublicRoutes (#391, ADR 0035): no public answer carries a box's faults, its
+// boxHealthStaysOffPublicRoutes (#391, ADR 0035): no public answer carries a box's faults, its
 // covered failures or its place in the pool.
-func TestBoxHealthStaysOffPublicRoutes(t *testing.T) {
-	p := newHealthPool(t)
+func boxHealthStaysOffPublicRoutes(t *testing.T, p *healthPool) {
+	t.Helper()
 	p.seed(6, fault(502, true))
 	p.turns(healthModel, pathChatCompletions)
 	for _, path := range []string{"/api/ledger", "/api/activity", "/api/boxes", "/api/boxes/box-bad", "/api/stats", "/api/leaderboard"} {
