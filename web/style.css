@@ -2533,15 +2533,16 @@ td.none {
    screen, every window takes the height its content needs. Last in the file, so these win over
    the rules above.
    The first screen is the header (row 1) and the live windows (row 2). <main> holds the live
-   windows, the cards, the browser tabs and the ledger, so it spans rows 2 to 5 as a subgrid, and an
-   empty box (.dash::before) spanning rows 1 and 2 at the screen's height makes row 2 take what the
-   header leaves. */
+   windows, the cards, the gateways, the browser tabs and the ledger, so it spans rows 2 to 6 as a
+   subgrid: one window more than its rows would lie on top of the last. An empty box
+   (.dash::before) spanning rows 1 and 2 at the screen's height makes row 2 take what the header
+   leaves. */
 @media (min-width: 1700px) and (min-height: 1040px) {
   .dash-grid {
     grid-template-rows: auto minmax(15rem, 1fr) auto;
   }
   .dash {
-    grid-template-rows: auto minmax(auto, 1fr) auto auto auto auto;
+    grid-template-rows: auto minmax(auto, 1fr) auto auto auto auto auto;
   }
   .dash::before {
     content: "";
@@ -2554,12 +2555,12 @@ td.none {
     grid-column: 1;
   }
   .dash-main {
-    grid-row: 2 / 6;
+    grid-row: 2 / 7;
     grid-column: 1;
     grid-template-rows: subgrid;
   }
   .dash > .site-foot {
-    grid-row: 6;
+    grid-row: 7;
     grid-column: 1;
   }
   .dash-grid .window,
@@ -4075,7 +4076,7 @@ td.none {
 
 .constellation-pill {
   font-family: var(--mono);
-  font-size: 0.72rem;
+  font-size: 1rem;
   font-weight: 700;
   padding: 0.1rem 0.45rem;
   border: 1px solid var(--black);
@@ -4098,7 +4099,7 @@ td.none {
 
 .constellation-meta {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: 1rem;
 }
 
 .constellation-actions {

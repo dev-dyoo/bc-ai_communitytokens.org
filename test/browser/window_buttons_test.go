@@ -775,7 +775,7 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 	online := `document.querySelectorAll('#net-svg .node[data-status="online"]').length === ` + strconv.Itoa(n)
 	w.open(f.origin()+"/dashboard", `document.querySelector("#dash-status").textContent.startsWith("Live") && `+online)
 	pause(t.Context(), 300*time.Millisecond)
-	w.checkChrome(12, siteFace)
+	w.checkChrome(13, siteFace)
 	head, stats, net, consoleW, thr, top := "CommunityTokens.org", "Community Stats", "Global Compute Network", "Live Console", "Network Throughput", "Top boxes"
 	cards, ledger := "Compute you can use", "Ledger"
 
