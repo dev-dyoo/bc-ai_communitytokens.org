@@ -259,23 +259,30 @@ func TestTimingFollowsNoRedirect(t *testing.T) {
 	}
 }
 
-// TestEnrollOnGateway: enroll --gateway says the gateway's name and address before it redeems the
-// code, redeems it there alone, and saves that server. The other gateway sees no code.
+// TestEnrollOnGateway: enroll --gateway says the gateway's id, name and address before it redeems the
+// code, redeems it there alone, and saves that server. The other gateway sees no code. The address
+// has a line of its own, so a name that holds another address does not pass for it.
 func TestEnrollOnGateway(t *testing.T) {
 	eng, home, away := newStubEngine(t), newTestGateway(t), newTestGateway(t)
 	env, out := newTestEnv(t, eng.srv.URL)
 	env.Hub = newTestHub(t, listOf(entry("self", "Vancouver Community Gateway", home.srv.URL, "online"),
-		entry("frankfurt", "Frankfurt\x1b Community Gateway", away.srv.URL, "online")))
+		entry("frankfurt", "Frankfurt\x1b at https://elsewhere.example.org", away.srv.URL, "online")))
 	env.Gateway = "frankfurt"
+	var saidAtRedeem string
+	away.mu.Lock()
+	away.atRedeem = func() { saidAtRedeem = out.String() }
+	away.mu.Unlock()
 	s := away.start(t, "sevslaptop")
 	errc := enrollAsync(env, s.Code, "", "qwen4:35b-a3b")
 	away.confirmFromOutput(t, out, s)
 	if err := wait(t, errc); err != nil {
 		t.Fatalf("enroll: %v\n%s", err, out)
 	}
-	said := strings.Index(out.String(), "Enrolling on Frankfurt Community Gateway at "+away.srv.URL+"\n")
-	if code := strings.Index(out.String(), "Confirmation code:"); said < 0 || said > code {
-		t.Errorf("the gateway is named at %d, the confirmation code at %d:\n%s", said, code, out)
+	away.mu.Lock()
+	said := saidAtRedeem
+	away.mu.Unlock()
+	if want := "Enrolling on frankfurt (Frankfurt at https://elsewhere.example.org)\nIts address: " + away.srv.URL + "\n"; !strings.Contains(said, want) {
+		t.Errorf("when the code arrived the agent had printed:\n%s\nwant in it:\n%s", said, want)
 	}
 	if cfg := loadTestConfig(t, env); cfg.Server != away.srv.URL {
 		t.Errorf("saved server %s, want %s", cfg.Server, away.srv.URL)

@@ -26,12 +26,18 @@ import (
 const (
 	maxGateways        = 100 // entries read from the hub's list; the rest are counted and left out
 	maxGatewayText     = 80  // characters kept of a name or a place
+	maxGatewayMessage  = 1000
 	maxGatewayURL      = 256
 	gatewayTimeout     = 5 * time.Second // for one timing request
 	gatewayTimingAtOne = 8               // timing requests in flight at a time
 )
 
-var gatewayIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$`)
+// The shapes a gateway's answers must have before the agent prints or saves them.
+var (
+	gatewayIDRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$`) // a gateway's id and a box's name
+	confirmCodeRE = regexp.MustCompile(`^[0-9A-Za-z-]{4,32}$`)
+	boxTokenRE    = regexp.MustCompile(`^[!-~]{1,512}$`) // one line of ASCII with no space
+)
 
 // Gateways lists the community gateways the hub knows, with the time one HTTPS request to each
 // online one takes from here. It chooses none of them and reads no configuration.
@@ -221,9 +227,15 @@ func listedAddress(raw string, localHub bool) (string, error) {
 	return u.String(), nil
 }
 
-// cleanText makes a gateway's text safe to print on one line: control and direction characters go,
-// white space becomes single spaces, and maxGatewayText characters stay.
-func cleanText(s string) string {
+// cleanText is a gateway's name or place, safe to print.
+func cleanText(s string) string { return cleanLine(s, maxGatewayText) }
+
+// cleanMessage is a gateway's sentence, such as an error or a notice, safe to print.
+func cleanMessage(s string) string { return cleanLine(s, maxGatewayMessage) }
+
+// cleanLine makes a gateway's text safe to print on one line: control and direction characters go,
+// white space becomes single spaces, and most characters stay.
+func cleanLine(s string, most int) string {
 	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
@@ -233,8 +245,8 @@ func cleanText(s string) string {
 		}
 		return r
 	}, s)), " ")
-	if r := []rune(s); len(r) > maxGatewayText {
-		s = strings.TrimSpace(string(r[:maxGatewayText]))
+	if r := []rune(s); len(r) > most {
+		s = strings.TrimSpace(string(r[:most]))
 	}
 	return s
 }

@@ -1744,6 +1744,7 @@ type testGateway struct {
 	polls     atomic.Int32
 	answered  atomic.Int32 // token polls the gateway has answered, counted after it wrote the answer
 	pollCodes []string     // each token poll's query string and X-Enroll-Code header, as "query|header"
+	atRedeem  func()       // called as a redeem arrives, before the gateway reads it; nil calls nothing
 }
 
 func newTestGateway(t *testing.T) *testGateway {
@@ -1763,6 +1764,9 @@ func newTestGateway(t *testing.T) *testGateway {
 			_ = json.Unmarshal(b, &m)
 			tg.mu.Lock()
 			tg.redeems = append(tg.redeems, m)
+			if tg.atRedeem != nil {
+				tg.atRedeem()
+			}
 			tg.mu.Unlock()
 			r.Body = io.NopCloser(bytes.NewReader(b))
 		case "/api/enroll/token":
