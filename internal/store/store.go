@@ -60,7 +60,7 @@ CREATE INDEX IF NOT EXISTS keys_ip ON keys(ip, created_at);
 CREATE INDEX IF NOT EXISTS keys_label ON keys(label);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 CREATE TABLE IF NOT EXISTS relay_failures (
-  ts INTEGER NOT NULL, box TEXT NOT NULL, model TEXT NOT NULL);
+  ts INTEGER NOT NULL, box TEXT NOT NULL, model TEXT NOT NULL, after_event INTEGER);
 CREATE INDEX IF NOT EXISTS relay_failures_ts ON relay_failures(ts);
 CREATE TABLE IF NOT EXISTS badge_awards (
   box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
@@ -181,6 +181,7 @@ var addedColumns = [][3]string{
 	// The rest of a box's health record (health.go), beside box_fault.
 	{"usage", "abandoned", "INTEGER NOT NULL DEFAULT 0"},    // 1 when the caller left a chat after a long wait with no answer
 	{"boxes", "health_since", "INTEGER NOT NULL DEFAULT 0"}, // Unix seconds of the last box-health-reset; later calls alone count
+	{"relay_failures", "after_event", "INTEGER"},            // the journal's newest id when the failure was noted: its place among the calls (performance.go)
 	{"keys", "expires_at", "INTEGER"},                       // Unix seconds when a session key expires; NULL for permanent keys
 }
 
@@ -228,7 +229,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -298,6 +299,7 @@ type Box struct {
 	Disabled                                                                   bool
 	Location, Title, ReferredBy                                                string
 	SwitchedOff                                                                bool
+	HealthSince                                                                int64 // Unix seconds of the last box-health-reset; 0 for never
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -373,13 +375,13 @@ location,referred_by,switched_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.D
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff)
+		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -1385,6 +1387,19 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200
 	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?) - connected_at),0), MAX(disconnected_at)
 FROM connections WHERE box=?`
 )
+
+// ConnectedBoxes names the boxes with an open connection.
+func (s *Store) ConnectedBoxes(ctx context.Context) (map[string]bool, error) {
+	var names []string
+	if err := scanRows(ctx, s.db, scanString(&names), `SELECT DISTINCT box FROM connections WHERE disconnected_at IS NULL`); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n] = true
+	}
+	return out, nil
+}
 
 // ConnStats sums a box's connection history.
 type ConnStats struct {

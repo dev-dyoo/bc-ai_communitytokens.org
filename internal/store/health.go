@@ -25,7 +25,7 @@ const (
 	OutcomeServed    = "served"
 	OutcomeFault     = "fault"
 	OutcomeAbandoned = "abandoned"
-	outcomeCancel    = "cancel"
+	OutcomeCancel    = "cancel"
 )
 
 // sqlOutcome is a ledger row u's outcome, and sqlWordMS the ms from its slot on the box to the first
@@ -55,9 +55,10 @@ WHERE f.ts>=? AND f.ts>=b.created_at AND f.ts>b.health_since GROUP BY 1,2`
 
 // RecordRelayFailure notes that box failed a pool call for model that arrived at at, and that the
 // pool went on to another box. The ledger holds one row for the call, under the box that ended it,
-// so this count is the operator's alone.
+// so this count is the operator's and the owner's alone. after_event gives it a place among the
+// journal's calls, so every reader meets the two in one order.
 func (s *Store) RecordRelayFailure(ctx context.Context, at time.Time, box, model string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO relay_failures(ts,box,model) VALUES(?,?,?)`, at.Unix(), box, model)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO relay_failures(ts,box,model,after_event) VALUES(?,?,?,COALESCE((SELECT MAX(id) FROM events),0))`, at.Unix(), box, model)
 	return err
 }
 
@@ -100,7 +101,7 @@ func (s *Store) BoxHealth(ctx context.Context, since time.Time) ([]HealthTally, 
 			h.Faults += n
 		case OutcomeAbandoned:
 			h.Abandoned += n
-		case outcomeCancel:
+		case OutcomeCancel:
 			h.Cancels += n
 		default:
 			h.Other += n
