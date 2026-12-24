@@ -33,7 +33,9 @@ func ParseDarwin(cpu, memBytes string, spDisplaysJSON []byte) proto.Hardware {
 }
 
 // ParseDarwinWithWiredLimit extends ParseDarwin with the optional output of
-// `sysctl -n iogpu.wired_limit_mb` to populate GPUAllocatableGB on Apple Silicon unified memory.
+// `sysctl -n iogpu.wired_limit_mb`. A positive value is a limit the Mac's owner set, and goes into
+// GPUAllocatableGB in whole GiB, rounded down. A stock Mac answers 0: GPUAllocatableGB then stays
+// 0, because nothing was detected, and recommend.Classify estimates Metal's default.
 func ParseDarwinWithWiredLimit(cpu, memBytes string, spDisplaysJSON []byte, wiredLimitMB string) proto.Hardware {
 	h := proto.Hardware{Chip: strings.TrimSpace(cpu)}
 	if n, err := strconv.ParseFloat(strings.TrimSpace(memBytes), 64); err == nil {
@@ -64,10 +66,7 @@ func ParseDarwinWithWiredLimit(cpu, memBytes string, spDisplaysJSON []byte, wire
 			h.GPUCount = 1
 		}
 		if mb, err := strconv.ParseFloat(strings.TrimSpace(wiredLimitMB), 64); err == nil && mb > 0 {
-			h.GPUAllocatableGB = int(math.Round(mb / 1024))
-		} else if h.MemoryGB > 0 {
-			// macOS defaults to roughly 75% of unified memory wired for Metal GPU allocations.
-			h.GPUAllocatableGB = int(math.Round(float64(h.MemoryGB) * 0.75))
+			h.GPUAllocatableGB = max(1, int(mb/1024)) // at least 1, since 0 means unset
 		}
 	}
 	return h

@@ -71,6 +71,7 @@ type Report struct {
 	BestMultimodal   *ModelPick               `json:"best_multimodal,omitempty"`
 	RecommendedFocus string                   `json:"recommended_focus"`
 	Modalities       []ModalityRecommendation `json:"modalities"`
+	WithoutFit       []string                 `json:"modalities_without_fit,omitempty"` // requested modalities no catalog model fits
 }
 
 // Recommend profiles h, classifies the computer, selects inference backends and picks the strongest
@@ -106,7 +107,8 @@ func Recommend(h proto.Hardware, opts Options) (Report, error) {
 	}
 
 	tiers := RankedTiers(cat)
-	var modRecs []ModalityRecommendation
+	modRecs := []ModalityRecommendation{} // an empty array in the JSON when nothing fits
+	var withoutFit []string
 	var bestMultimodal *ModelPick
 	for _, mod := range targetModalities {
 		rec := recommendForModality(class, cat, tiers, mod, opts.FleetSupply)
@@ -116,6 +118,8 @@ func Recommend(h proto.Hardware, opts Options) (Report, error) {
 		}
 		if rec.Top != nil {
 			modRecs = append(modRecs, rec)
+		} else {
+			withoutFit = append(withoutFit, mod)
 		}
 	}
 
@@ -144,6 +148,7 @@ func Recommend(h proto.Hardware, opts Options) (Report, error) {
 		BestMultimodal:   bestMultimodal,
 		RecommendedFocus: buildRecommendedFocus(class, modRecs, bestMultimodal),
 		Modalities:       modRecs,
+		WithoutFit:       withoutFit,
 	}, nil
 }
 
@@ -197,8 +202,8 @@ func recommendForModality(class MachineClass, cat Catalog, tiers map[string]int,
 		if class.MemoryArchitecture == "unified" && m.Architecture == "moe" {
 			score += 20
 		}
-		// Prefer compact active parameter counts on entry/mid discrete GPUs to stay within the 3-second TTFT target.
-		if class.MemoryArchitecture == "discrete" && class.UsableGPUMemoryGB <= 14 && m.ParamsActiveB <= 9 {
+		// Prefer compact active parameter counts on discrete GPUs up to 16 GB (15 GB usable) to stay within the 3-second TTFT target.
+		if class.MemoryArchitecture == "discrete" && class.UsableGPUMemoryGB <= 15 && m.ParamsActiveB <= 9 {
 			score += 10
 		}
 
@@ -321,6 +326,10 @@ func FormatText(r Report) string {
 		if runner, cmd, ok := commandFor(r.Backends, m.Modality, m.Top.RunnerCommands); ok {
 			fmt.Fprintf(&b, "      %s: %s\n", runner, cmd)
 		}
+	}
+	if len(r.WithoutFit) > 0 {
+		fmt.Fprintf(&b, "  No catalog model fits this computer (%d GB usable) for: %s\n",
+			r.Classification.UsableGPUMemoryGB, strings.Join(r.WithoutFit, ", "))
 	}
 	fmt.Fprintf(&b, "  %s\n  %s\n", AttributionLine, NonEndorsementNotice)
 	return b.String()
