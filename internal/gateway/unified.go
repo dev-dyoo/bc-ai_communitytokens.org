@@ -809,11 +809,14 @@ func isUnsupportedCapStatus(status int) bool {
 		status == http.StatusUnsupportedMediaType
 }
 
+// shouldFailoverStatus reports whether a box's status sends the call on to the next box. A 409 to a new
+// call is a busy engine, as a 429 is: one that runs a single picture or video job at a time says so
+// while a job runs.
 func shouldFailoverStatus(status int, hasImages bool) bool {
 	if status >= 500 && status <= 599 {
 		return true
 	}
-	if status == http.StatusTooManyRequests || isUnsupportedCapStatus(status) {
+	if status == http.StatusTooManyRequests || status == http.StatusConflict || isUnsupportedCapStatus(status) {
 		return true
 	}
 	return hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
