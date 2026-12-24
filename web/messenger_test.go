@@ -686,8 +686,9 @@ func TestChatPanelDeadlines(t *testing.T) {
 	js := readChat(t, "messenger.js")
 	for _, want := range []string{
 		`const PANEL_SIZE = 5;`, `const PANEL_ENOUGH = 2;`, `const PANEL_GRACE_MS = 8000;`,
-		`const PANEL_WAIT_MS = 45000;`, `const PANEL_LAST_WAIT_MS = 90000;`,
+		`const PANEL_WAIT_MS = 45000;`, `const PANEL_LAST_WAIT_MS = 150000;`,
 		`const SYNTHESIS_WAIT_MS = 45000;`, `const SYNTHESIS_TRIES = 3;`, `const VOICE_SPEECH_WAIT_MS = 60000;`,
+		`const VOICE_CHAT_WAIT_MS = 120000;`, `const VOICE_HEAR_WAIT_MS = 120000;`, `const VOICE_IMAGE_WAIT_MS = 300000;`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %q", want)

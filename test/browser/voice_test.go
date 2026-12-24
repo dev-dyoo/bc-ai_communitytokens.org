@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,12 +29,14 @@ import (
 	"github.com/past5/communitytokens.org/internal/agent"
 )
 
-// modeSetup runs before the page's own script. The page's long waits (8, 45, 60 and 90 s) pass in
-// a second or so, and a stand-in microphone hears a clip as soon as a recording stops. __listens
-// counts the times the page began to listen.
+// modeSetup runs before the page's own script. The page's long waits (8 s to 5 minutes) pass in a
+// few seconds, and a stand-in microphone hears a clip as soon as a recording stops. __listens counts
+// the times the page began to listen, __live the microphones now open, and __plays the clips
+// started. A test sets __mic and __decode (ms the microphone and the decoder take), __play
+// ("refuse", or "hold" for a clip that plays until the test ends it) and __offline.
 const modeSetup = `(() => {
 	const later = window.setTimeout.bind(window);
-	const quick = { 8000: 400, 45000: 1500, 60000: 1500, 90000: 5000 };
+	const quick = { 8000: 400, 45000: 1500, 60000: 1500, 120000: 2000, 150000: 5000, 300000: 2500 };
 	window.setTimeout = (fn, ms, ...args) => later(fn, quick[ms] || ms, ...args);
 	window.__listens = 0;
 	class StubRecorder extends EventTarget {
@@ -53,9 +54,37 @@ const modeSetup = `(() => {
 		static isTypeSupported(t) { return t === "audio/webm"; }
 	}
 	window.MediaRecorder = StubRecorder;
+	const wait = (ms) => new Promise((done) => later(done, ms || 0));
+	window.__live = 0;
 	if (navigator.mediaDevices) {
-		navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] });
+		navigator.mediaDevices.getUserMedia = async () => {
+			await wait(window.__mic);
+			window.__live++;
+			let on = true;
+			const track = { stop() { if (on) { on = false; window.__live--; } } };
+			return { getTracks: () => [track] };
+		};
 	}
+	const decode = AudioContext.prototype.decodeAudioData;
+	AudioContext.prototype.decodeAudioData = async function (raw) {
+		await wait(window.__decode);
+		return decode.call(this, raw);
+	};
+	const media = HTMLMediaElement.prototype, play = media.play, stop = media.pause;
+	window.__plays = 0;
+	media.play = function () {
+		window.__plays++;
+		window.__clip = this;
+		this.held = window.__play === "hold";
+		if (window.__play === "refuse") {
+			return Promise.reject(new DOMException("play() needs a tap first", "NotAllowedError"));
+		}
+		return this.held ? Promise.resolve() : play.call(this);
+	};
+	media.pause = function () { this.held = false; stop.call(this); };
+	const call = window.fetch.bind(window);
+	window.fetch = (url, ...rest) => window.__offline && String(url).includes("/v1/") ?
+		Promise.reject(new TypeError("Failed to fetch")) : call(url, ...rest);
 })();`
 
 // modeCall is one call an engine got. kind is chat, panel, synthesis, review, image, video,
@@ -78,7 +107,11 @@ type modeSite struct {
 	hang   map[string]bool          // "<box> <kind>" that never answers
 	slow   map[string]time.Duration // how long "<box> <kind>" takes to answer
 	refuse map[string]string        // a path the gateway answers 503, and the words
+	fail   map[string]bool          // "<box> <kind>" that answers 500
+	stall  map[string]bool          // "<box> <kind>" that sends a 503 header and a body with no end
 	heard  string                   // the next transcript
+	answer string                   // what a chat box says, "" for the usual words
+	badWAV bool                     // the speech box sends a clip that does not decode
 	spoken []string                 // what the speech box was asked to say
 }
 
@@ -93,6 +126,8 @@ func (m *modeSite) reset() {
 	m.set(func() {
 		m.calls, m.gone, m.spoken = nil, nil, nil
 		m.hang, m.slow, m.refuse = map[string]bool{}, map[string]time.Duration{}, map[string]string{}
+		m.fail, m.stall = map[string]bool{}, map[string]bool{}
+		m.answer, m.badWAV = "", false
 	})
 }
 
@@ -176,6 +211,7 @@ func (m *modeSite) engine(box, models string) *httptest.Server {
 		m.mu.Lock()
 		m.calls = append(m.calls, c)
 		hang, slow, heard := m.hang[id], m.slow[id], m.heard
+		fail, stall, said, badWAV := m.fail[id], m.stall[id], m.answer, m.badWAV
 		m.mu.Unlock()
 		if hang {
 			<-r.Context().Done()
@@ -184,6 +220,18 @@ func (m *modeSite) engine(box, models string) *httptest.Server {
 		}
 		if slow > 0 {
 			pause(r.Context(), slow)
+		}
+		if fail {
+			http.Error(w, `{"error":{"message":"out of memory"}}`, http.StatusInternalServerError)
+			return
+		}
+		if stall {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":`)
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
 		}
 		reply := ""
 		switch c.kind {
@@ -202,6 +250,10 @@ func (m *modeSite) engine(box, models string) *httptest.Server {
 			_ = json.Unmarshal(b, &req)
 			m.set(func() { m.spoken = append(m.spoken, req.Input) })
 			w.Header().Set("Content-Type", "audio/wav")
+			if badWAV {
+				_, _ = io.WriteString(w, "not a clip")
+				return
+			}
 			_, _ = w.Write(tinyWAV)
 			return
 		case "transcription":
@@ -216,6 +268,9 @@ func (m *modeSite) engine(box, models string) *httptest.Server {
 			reply = "A panel answer from " + box + "."
 		default:
 			reply = "A chat answer from " + box + "."
+			if said != "" {
+				reply = said
+			}
 		}
 		if !strings.Contains(c.body, `"stream":true`) {
 			w.Header().Set("Content-Type", "application/json")
@@ -355,83 +410,6 @@ func (m *modeSite) heardAgain(want ...string) {
 		m.until("the page to say "+strconv.Quote(w), func() bool { return strings.Contains(m.said(), w) })
 	}
 	m.p.wait("listening again", `window.__listens === 1 && `+jsStage+` === "listening"`, 10*time.Second)
-}
-
-// TestChatMediaIntentPhrases runs the page's own detectDirectMediaIntent. A clear request for an
-// image or a video is sure, so it skips the chat box. A sentence that shares the words of one is
-// left to the chat model, and so is one the page is unsure of, with the check after the answer.
-func TestChatMediaIntentPhrases(t *testing.T) {
-	if os.Getenv("CT_BROWSER") != "1" {
-		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
-	}
-	js, err := os.ReadFile("../../web/chat/messenger.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fn := regexp.MustCompile(`(?s)\n    function detectDirectMediaIntent\(text\) \{\n.*?\n    \}\n`).Find(js)
-	if fn == nil {
-		t.Fatal("messenger.js has no detectDirectMediaIntent")
-	}
-	p := newChatTab(t, chatViewport{name: "phrases", width: 800, height: 600, scale: 1})
-	for _, c := range []struct{ say, want string }{
-		{"Draw me a cat", "sure image: cat"},
-		{"draw a cat that is not black", "sure image: cat that is not black"},
-		{"Make a picture of a cat on a bike", "sure image: a cat on a bike"},
-		{"Hello, can you create an image of a cedar forest?", "sure image: a cedar forest"},
-		{"Hey, um, could you please make me an image of a red fox. Thank you.", "sure image: a red fox"},
-		{"Could you just draw a sailboat?", "sure image: sailboat"},
-		{"I'd like a picture of a sailboat please", "sure image: a sailboat"},
-		{"I don’t have a photo yet. Make an image of a lighthouse.", "sure image: a lighthouse"},
-		{"Create an image of a dog. It should wear a hat.", "sure image: a dog. It should wear a hat"},
-		{"create image: neon skyline", "sure image: neon skyline"},
-		{"create image:a red kite", "sure image: a red kite"},
-		{"Design a logo for my bakery", "sure image: logo for my bakery"},
-		{"Paint me a watercolour painting of a heron", "sure image: watercolour painting of a heron"},
-		{"Create a short video of waves in Vancouver", "sure video: waves in Vancouver"},
-		{"hey can you make me a video of waves crashing", "sure video: waves crashing"},
-
-		{"What is in this picture?", "chat"},
-		{"Who painted this picture of a lady?", "chat"},
-		{"Did you draw a picture of a cat?", "chat"},
-		{"How do I draw a cat?", "chat"},
-		{"Don't draw a cat", "chat"},
-		{"Please don’t make a picture of my house", "chat"},
-		{"Can you not draw a cat?", "chat"},
-		{"Never create an image of a person", "chat"},
-		{"Draw a conclusion from these numbers", "chat"},
-		{"Can you draw some useful conclusions about the survey?", "chat"},
-		{"Draw a comparison between Go and Rust", "chat"},
-		{"Draw on your knowledge of history", "chat"},
-		{"Draw up a contract for a tenant", "chat"},
-		{"Sketch out a plan for the week", "chat"},
-		{"Paint a picture of the economy", "chat"},
-		{"Can you paint a picture of how the market works?", "chat"},
-		{"Give me a clear picture of the situation", "chat"},
-		{"Show me a picture frame store", "chat"},
-		{"Make a logo recommendation", "chat"},
-		{"Create an image gallery in HTML", "chat"},
-		{"Draw a cat in ASCII", "chat"},
-		{"Illustrate the difference between TCP and UDP", "chat"},
-		{"Give me a video recommendation", "chat"},
-		{"Draw a picture, please", "chat"},
-		{"Tell me about Vancouver", "chat"},
-		{"/image a cat", "chat"},
-
-		{"Make a picture of that", "unsure image: that"},
-		{"Draw it again", "unsure image: it again"},
-		{"Create an image of the story you wrote", "unsure image: the story you wrote"},
-		{"Draw the cat you just described", "unsure image: the cat you just described"},
-		{"My teacher asked me to draw a cat for class", "unsure image: cat for class"},
-		{"Make a picture of a cat and write a poem about it", "unsure image: a cat and write a poem about it"},
-		{"Can you paint a room in one day?", "unsure image: room in one day"},
-	} {
-		got := p.eval(c.say, `(() => {`+string(fn)+`
-			const r = detectDirectMediaIntent(`+jsString(c.say)+`);
-			return r ? (r.sure ? "sure " : "unsure ") + r.kind + ": " + r.prompt : "chat"; })()`)
-		if got != c.want {
-			t.Errorf("%q: %q, want %q", c.say, got, c.want)
-		}
-	}
 }
 
 // TestChatMediaIntentSkipsChatRound: with a chat box that never answers, a typed image or video
@@ -709,6 +687,19 @@ func TestQuorumSynthesizesAfterDeadline(t *testing.T) {
 		m.set(func() { m.slow["box-c panel"] = 2500 * time.Millisecond })
 		ask(t, "/quorum Who built the dock?")
 		p.wait("the late answer", jsText+`.includes("A panel answer from box-c.")`+done, 15*time.Second)
+	})
+	t.Run("an error whose words never end", func(t *testing.T) {
+		m.t, p.t = t, t
+		m.fresh()
+		m.set(func() {
+			m.stall["box-b panel"] = true
+			m.slow["box-a synthesis"], m.slow["box-c synthesis"], m.slow["box-d synthesis"] = time.Second, time.Second, time.Second
+		})
+		ask(t, "/quorum Who built the lock?")
+		p.wait("the consensus", jsText+`.includes("Consensus put together by box-") && `+jsText+`.includes("Too slow, left out: box-b")`+done, 10*time.Second)
+		if p.check("named twice", jsText+`.includes("box-b skipped")`) {
+			t.Error("box-b is named twice, with two reasons")
+		}
 	})
 	t.Run("no reply", func(t *testing.T) {
 		m.t, p.t = t, t

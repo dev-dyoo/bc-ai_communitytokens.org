@@ -124,6 +124,10 @@
   const VAD_MAX_UTTERANCE_MS = 45000;
   const VOICE_RESUME_DELAY_MS = 350;
   const VOICE_SPEECH_WAIT_MS = 60000; // hands-free: how long the page waits for a clip to play
+  const VOICE_CHAT_WAIT_MS = 120000; // hands-free: how long for a chat's first token
+  const VOICE_HEAR_WAIT_MS = 120000; // hands-free: how long for a transcript
+  const VOICE_IMAGE_WAIT_MS = 300000; // hands-free: how long for an image, from its last sign of progress
+  const VOICE_TAP_GUARD_MS = 250; // a second tap on Send now, this soon, does not cancel
   // Quorum and peer review (ADR 0055). Once PANEL_ENOUGH replies are in, the rest get PANEL_GRACE_MS
   // more; PANEL_WAIT_MS after the calls went out the page goes on with any reply in hand; with
   // none, it takes the first to come until PANEL_LAST_WAIT_MS.
@@ -131,7 +135,7 @@
   const PANEL_ENOUGH = 2;
   const PANEL_GRACE_MS = 8000;
   const PANEL_WAIT_MS = 45000;
-  const PANEL_LAST_WAIT_MS = 90000;
+  const PANEL_LAST_WAIT_MS = 150000;
   // The consensus: how long one box gets, and how many boxes are tried.
   const SYNTHESIS_WAIT_MS = 45000;
   const SYNTHESIS_TRIES = 3;
@@ -273,7 +277,7 @@
       interactionMode: "text", // "text" | "voice"
       ttsVoice: DEFAULT_TTS_VOICE,
       identity: { assistantName: "", userName: "", anchor: "", usePrompt: true, remembered: false },
-      voiceLoop: { active: false, phase: "idle", status: "", audio: null, resumeTimer: 0, interrupted: false },
+      voiceLoop: { active: false, phase: "idle", status: "", audio: null, resumeTimer: 0, interrupted: false, starting: null, sentAt: 0, away: "" },
       lastVoiceBox: "",
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
@@ -1380,7 +1384,11 @@
       if (!p) {
         return;
       }
+      const left = state.preset;
       state.preset = p;
+      if (p !== left && state.interactionMode === "voice" && state.voiceLoop.active && state.voiceLoop.phase === "speaking") {
+        stopHandsFree("paused", state.voiceLoop.away); // speak nothing over the conversation on screen
+      }
       for (const b of ui.contacts.querySelectorAll(".contact")) {
         b.setAttribute("aria-pressed", String(b.dataset.preset === id));
       }
@@ -2381,13 +2389,18 @@
       };
     }
 
-    // addRetry offers a one-click Try again button after a transient contention error (429/503).
+    // addRetry offers a one-click Try again button after a transient contention error (429/503) or a
+    // hands-free turn that took too long. In voice mode the new try is a hands-free turn again.
     function addRetry(p, fn) {
       const bar = el("div", "retry-bar");
       const btn = el("button", "btn btn-sm", "Try again");
       btn.type = "button";
       btn.addEventListener("click", () => {
         bar.remove();
+        if (state.interactionMode === "voice" && p === state.preset && !p.isGroup) {
+          stopActiveAudio();
+          state.voiceLoop.active = true;
+        }
         fn();
       });
       bar.append(btn);
@@ -2483,7 +2496,7 @@
     }
 
     // runImage calls POST /v1/images/generations and displays returned images from blob: URLs.
-    // It resolves to true when an image was made.
+    // It resolves to true when an image was made. opts.retry is what Try again runs, when given.
     async function runImage(p, prompt, opts) {
       if (!prompt) {
         render(cmdLine(p), "Usage: /image <prompt>", true);
@@ -2508,6 +2521,7 @@
       const waiting = startWaiting(p, "Generating image on " + boxLabelName(box), box, true);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      const limit = voiceLimit(p, ctl, VOICE_IMAGE_WAIT_MS);
       armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
@@ -2536,6 +2550,7 @@
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
           if (ct.includes("text/event-stream")) {
             await readStream(res, (obj) => {
+              limit.start();
               if (obj.communitytokens) {
                 if (obj.communitytokens.node) {
                   creditBox = resolvedBox(obj.communitytokens.node, creditBox);
@@ -2595,7 +2610,11 @@
           failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
-      const stopped = ctl.signal.aborted;
+      limit.end();
+      if (limit.passed) {
+        failure = boxLabelName(creditBox) + ": the image took too long.";
+      }
+      const stopped = ctl.signal.aborted && !limit.passed;
       waiting.stop();
       state.busy = null;
       clearStopGuard();
@@ -2607,8 +2626,8 @@
         note(p, "meta", "Stopped.");
       } else if (failure) {
         note(p, "system", failure);
-        if (failStatus === 429 || failStatus === 503) {
-          addRetry(p, () => runImage(p, prompt, opts));
+        if (failStatus === 429 || failStatus === 503 || limit.passed) {
+          addRetry(p, (opts && opts.retry) || (() => runImage(p, prompt, opts)));
         }
       } else {
         const elapsed = secs(performance.now() - t0);
@@ -2639,7 +2658,7 @@
         mountEl = el("div", "answer-actions"); // the clip's player goes here, under the image
         convo.el.append(mountEl);
       }
-      endVoiceTurn(p, stopped ? "stopped" : (made ? "done" : "failed"), made ? "Your image is ready." : "The image could not be made.", mountEl);
+      endVoiceTurn(p, stopped ? "stopped" : (made ? "done" : "failed"), made ? "Your image is ready." : (limit.passed ? "The image took too long." : "The image could not be made."), mountEl);
       scrollDown(false);
       statusPoller.now();
       return made;
@@ -2796,7 +2815,7 @@
       } else if (failure) {
         note(p, "system", failure);
         if (failStatus === 429 || failStatus === 503) {
-          addRetry(p, () => runVideo(p, prompt, opts));
+          addRetry(p, (opts && opts.retry) || (() => runVideo(p, prompt, opts)));
         }
       } else if (clip) {
         const elapsed = secs(performance.now() - t0);
@@ -2928,12 +2947,12 @@
 
     // consensusBoxes lists the boxes to ask for the consensus, quickest reply first, with those
     // whose context is too small for the replies left out. A box whose card gives no context
-    // stays in. When every context is too small, the largest is the one to try.
+    // stays in. When every context is too small, those with the largest are the ones to try.
     function consensusBoxes(replies, promptLength) {
       const need = Math.ceil(promptLength / 3) + workflowMaxTokens(2048); // about 3 characters a token, on the safe side
       const boxes = replies.map((r) => r.box);
       const fit = boxes.filter((b) => !b.ctx || b.ctx >= need);
-      return (fit.length ? fit : boxes.sort((a, b) => b.ctx - a.ctx).slice(0, 1)).slice(0, SYNTHESIS_TRIES);
+      return (fit.length ? fit : boxes.sort((a, b) => b.ctx - a.ctx)).slice(0, SYNTHESIS_TRIES);
     }
 
     // workflowMaxTokens picks a generous token cap for quorum and peer-review calls so
@@ -3068,6 +3087,9 @@
           }, signal);
           if (!res.ok) {
             const msg = await readError(res, b);
+            if (signal.aborted) {
+              return null; // the deadline has named this box already
+            }
             note(p, "meta", b.name + " skipped: " + msg);
             return null;
           }
@@ -3559,10 +3581,16 @@
         .replace(/```[\s\S]*?```/g, " code block. ")
         .replace(/`([^`]+)`/g, "$1")
         .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/^[ \t]*\[[^\]]+\]:[ \t]*\S+.*$/gm, "") // where a reference link points
+        .replace(/\[([^\]]+)\](?:\([^)]*\)|\[[^\]]*\])/g, "$1")
+        .replace(/<?\bhttps?:\/\/(?:www\.)?([^\s/?#:>)\]|]+)[^\s>)\]|]*?(?=[.,;:!?]*(?:[\s>)\]|]|$))>?/gi, "a link to $1")
+        .replace(/^[ \t]*\|?(?:[ \t]*:?-{2,}:?[ \t]*\|)+(?:[ \t]*:?-{2,}:?)?[ \t]*$/gm, "")
+        .replace(/^[ \t]*\|(.*?)\|?[ \t]*$/gm, (row, cells) => cells.split("|").map((c) => c.trim()).filter(Boolean).join(", ") + ".")
+        .replace(/[ \t]*\|+[ \t]*/g, ", ")
         .replace(/^#{1,6}\s+/gm, "")
         .replace(/^[\s>*+-]+/gm, "")
-        .replace(/[*_~]+/g, "")
+        .replace(/[*~]+/g, "")
+        .replace(/(^|\W)_+|_+(?=\W|$)/g, "$1") // the underscores in snake_case stay
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 2400);
@@ -3601,10 +3629,32 @@
       }
     }
 
+    // voiceLimit ends a hands-free call that gives no sign of life for ms: it aborts ctl and sets
+    // passed. start runs the time again, end stops it. Outside hands-free voice it does nothing.
+    function voiceLimit(p, ctl, ms) {
+      const on = voiceTurnOn(p);
+      let timer = 0;
+      const limit = {
+        passed: false,
+        start: () => {
+          clearTimeout(timer);
+          if (on && !ctl.signal.aborted) {
+            timer = setTimeout(() => {
+              limit.passed = !ctl.signal.aborted;
+              ctl.abort();
+            }, ms);
+          }
+        },
+        end: () => clearTimeout(timer),
+      };
+      limit.start();
+      return limit;
+    }
+
     // endVoiceTurn ends a hands-free turn, whatever mode answered it. "done" says words aloud and
     // listens again. "failed" says them, then pauses with them on the stage. "stopped" pauses.
-    // When speech is missing, fails or takes too long, the page pauses and says where the answer is.
-    // Outside hands-free voice it does nothing.
+    // When speech is missing, fails, does not play or takes too long, the page pauses and says where
+    // the answer is. Outside hands-free voice it does nothing.
     function endVoiceTurn(p, ending, words, mountEl) {
       if (state.interactionMode !== "voice" || !state.voiceLoop.active || state.busy || state.recorder) {
         return;
@@ -3613,31 +3663,37 @@
         stopHandsFree("paused");
         return;
       }
+      const failed = ending === "failed";
+      const away = failed ? "Voice paused. " + words + " See " + p.name + "." : "Voice paused. The answer is in " + p.name + ".";
       if (p !== state.preset) { // the person moved on: speak nothing over the conversation on screen
-        stopHandsFree("paused", "Voice paused. The answer is in " + p.name + ".");
+        stopHandsFree("paused", away);
         return;
       }
-      const failed = ending === "failed";
       speakText(p, words, mountEl || null, {
         cleanForSpeech: true,
         keepRetries: failed,
         limit: VOICE_SPEECH_WAIT_MS,
-        onEnded: (errored) => {
-          if (state.interactionMode !== "voice" || !state.voiceLoop.active) {
-            return;
-          }
-          if (state.voiceLoop.interrupted) {
-            state.voiceLoop.interrupted = false;
-            scheduleHandsFreeResume();
-          } else if (failed) {
-            stopHandsFree("paused", "Voice paused. " + words);
-          } else if (errored) {
-            stopHandsFree("paused", "Voice paused. The answer is on the page.");
-          } else {
-            scheduleHandsFreeResume();
-          }
-        },
+        away: away,
+        onEnded: (errored) => speechEnded(errored, failed ? words : ""),
       });
+    }
+
+    // speechEnded goes on with hands-free voice once a clip has played, or has failed to. failure
+    // holds the words of a failed turn, which pauses.
+    function speechEnded(errored, failure) {
+      if (state.interactionMode !== "voice" || !state.voiceLoop.active) {
+        return;
+      }
+      if (state.voiceLoop.interrupted) {
+        state.voiceLoop.interrupted = false;
+        scheduleHandsFreeResume();
+      } else if (failure) {
+        stopHandsFree("paused", "Voice paused. " + failure);
+      } else if (errored) {
+        stopHandsFree("paused", "Voice paused. The answer is on the page.");
+      } else {
+        scheduleHandsFreeResume();
+      }
     }
 
     function updateVoiceStage() {
@@ -3736,6 +3792,7 @@
       state.voiceLoop.resumeTimer = 0;
       state.voiceLoop.active = false;
       state.voiceLoop.interrupted = false;
+      state.voiceLoop.starting = null; // a microphone still opening is closed as it comes
       stopActiveAudio();
       if (state.recorder) {
         cancelRecording();
@@ -3792,22 +3849,32 @@
     }
 
     // speakText calls POST /v1/audio/speech and mounts a playable audio control using a blob: URL.
+    // opts.onEnded hears when the clip has played, with true when it did not. Without one, a clip
+    // asked for in the middle of hands-free voice hands back to the microphone.
     async function speakText(p, text, mountEl, opts) {
       const clean = opts && opts.cleanForSpeech ? speechPlainText(text) : text;
+      const handsFree = voiceTurnOn(p);
+      const onEnded = opts && opts.onEnded ? opts.onEnded : (errored) => {
+        if (handsFree) {
+          speechEnded(errored, "");
+        }
+      };
       if (!clean || state.busy || state.recorder) {
-        if (opts && typeof opts.onEnded === "function") {
-          opts.onEnded(false);
+        if (opts && opts.onEnded) {
+          onEnded(true);
         }
         return;
       }
       const target = checkReady(p, "speech");
       if (!target) {
-        if (opts && typeof opts.onEnded === "function") {
-          opts.onEnded(true);
-        }
+        onEnded(true);
         return;
       }
       stopActiveAudio();
+      if (handsFree) {
+        clearTimeout(state.voiceLoop.resumeTimer);
+        state.voiceLoop.away = (opts && opts.away) || "Voice paused. The answer is in " + p.name + ".";
+      }
       const box = target.box;
       const model = target.model;
       let creditBox = box;
@@ -3819,7 +3886,7 @@
       const waiting = startWaiting(p, "Generating speech on " + boxLabelName(box), box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
-      if (state.interactionMode === "voice" && state.voiceLoop.active) {
+      if (handsFree) {
         setVoicePhase("speaking", "Generating voice for " + voiceSpeakerLabel(p) + "...");
       }
       armStopGuard();
@@ -3879,17 +3946,13 @@
 
       if (stopped) {
         note(p, "meta", "Stopped.");
-        if (opts && typeof opts.onEnded === "function") {
-          opts.onEnded(true);
-        }
+        onEnded(true);
       } else if (failure) {
         note(p, "system", failure);
         if ((failStatus === 429 || failStatus === 503) && !(opts && opts.keepRetries)) {
           addRetry(p, () => speakText(p, text, mountEl));
         }
-        if (opts && typeof opts.onEnded === "function") {
-          opts.onEnded(true);
-        }
+        onEnded(true);
       } else if (audioBlob) {
         const elapsed = secs(performance.now() - t0);
         const url = trackURL(convo, audioBlob);
@@ -3920,26 +3983,20 @@
         }
         state.voiceLoop.audio = audio;
         let ended = false;
-        const finishPlayback = () => {
-          if (ended) {
+        const finishPlayback = (errored) => {
+          if (ended || state.voiceLoop.audio !== audio) { // the page stopped this clip itself
             return;
           }
           ended = true;
-          if (state.voiceLoop.audio === audio) {
-            state.voiceLoop.audio = null;
-          }
-          if (opts && typeof opts.onEnded === "function") {
-            opts.onEnded(false);
-          }
+          state.voiceLoop.audio = null;
+          onEnded(errored);
         };
-        audio.addEventListener("ended", finishPlayback);
-        audio.addEventListener("error", finishPlayback);
-        if (state.interactionMode === "voice" && state.voiceLoop.active) {
+        audio.addEventListener("ended", () => finishPlayback(false));
+        audio.addEventListener("error", () => finishPlayback(true));
+        if (handsFree) {
           setVoicePhase("speaking");
         }
-        audio.play().catch(() => {
-          finishPlayback();
-        });
+        audio.play().catch(() => finishPlayback(true));
       }
       scrollDown(false);
       statusPoller.now();
@@ -4081,14 +4138,14 @@
       if (blob.size > MAX_AUDIO_BYTES) {
         note(p, "system", "Audio clip must be 10 MB or smaller.");
         if (handsFree) {
-          stopHandsFree("paused");
+          endVoiceTurn(p, "failed", "The recording is too long to send.");
         }
         return;
       }
       const target = checkReady(p, "transcriptions");
       if (!target) {
         if (handsFree) {
-          stopHandsFree("paused");
+          endVoiceTurn(p, "failed", "Your words could not be transcribed.");
         }
         return;
       }
@@ -4104,6 +4161,7 @@
       if (handsFree) {
         setVoicePhase("transcribing");
       }
+      const limit = voiceLimit(p, ctl, VOICE_HEAR_WAIT_MS);
       armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
@@ -4111,6 +4169,7 @@
       let failure = "";
       let failStatus = 0;
       let transcript = "";
+      let silent = false; // the box heard no words
       try {
         const fd = new FormData();
         fd.append("model", model);
@@ -4147,6 +4206,7 @@
             transcript = (await res.text()).trim();
           }
           if (!transcript) {
+            silent = true;
             failure = boxLabelName(creditBox) + ": no transcript returned.";
           }
         }
@@ -4155,7 +4215,11 @@
           failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
-      const stopped = ctl.signal.aborted;
+      limit.end();
+      if (limit.passed) {
+        failure = boxLabelName(creditBox) + ": the transcript took too long.";
+      }
+      const stopped = ctl.signal.aborted && !limit.passed;
       waiting.stop();
       state.busy = null;
       clearStopGuard();
@@ -4168,15 +4232,15 @@
           stopHandsFree("paused");
         }
       } else if (failure) {
-        if (handsFree && !failStatus) {
+        if (handsFree && silent) {
           scheduleHandsFreeResume();
         } else {
           note(p, "system", failure);
-          if (failStatus === 429 || failStatus === 503) {
-            addRetry(p, () => transcribeAudio(p, blob, filename));
+          if (failStatus === 429 || failStatus === 503 || limit.passed) {
+            addRetry(p, () => transcribeAudio(p, blob, filename, fromMic, opts));
           }
           if (handsFree) {
-            stopHandsFree("paused");
+            endVoiceTurn(p, "failed", limit.passed ? "Your words took too long to transcribe." : "Your words could not be transcribed.");
           }
         }
       } else {
@@ -4230,9 +4294,12 @@
 
     async function startHandsFreeListening() {
       const p = state.preset;
-      if (state.recorder || state.busy || p.isGroup) {
+      clearTimeout(state.voiceLoop.resumeTimer);
+      state.voiceLoop.resumeTimer = 0;
+      if (state.recorder || state.busy || state.voiceLoop.starting || p.isGroup) {
         return;
       }
+      stopActiveAudio(); // the microphone must not hear the page
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function" || typeof MediaRecorder === "undefined") {
         note(p, "system", "This browser cannot record from a microphone. Open Advanced to upload an audio file.");
         stopHandsFree("paused");
@@ -4242,17 +4309,26 @@
         stopHandsFree("paused");
         return;
       }
+      const starting = {}; // this start, until its microphone is open or the page moves on
+      state.voiceLoop.starting = starting;
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
       } catch (e) {
+        if (state.voiceLoop.starting !== starting) {
+          return;
+        }
         note(p, "system", "Microphone access was denied.");
         stopHandsFree("paused");
         return;
       }
-      if (state.interactionMode !== "voice" || !state.voiceLoop.active) {
+      const current = state.voiceLoop.starting === starting;
+      if (current) {
+        state.voiceLoop.starting = null;
+      }
+      if (!current || state.interactionMode !== "voice" || !state.voiceLoop.active || state.recorder || state.busy) {
         for (const track of stream.getTracks()) {
           track.stop();
         }
@@ -4262,7 +4338,7 @@
       const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       const chunks = [];
       const recStarted = performance.now();
-      const rec = { mr: mr, stream: stream, chunks: chunks, preset: p, timer: 0, vadTimer: 0, vadCtx: null, cancelled: false, handsFree: true };
+      const rec = { mr: mr, stream: stream, chunks: chunks, preset: state.preset, timer: 0, vadTimer: 0, vadCtx: null, cancelled: false, handsFree: true };
       state.recorder = rec;
       setVoicePhase("listening");
 
@@ -4335,14 +4411,25 @@
         if (state.recorder === rec) {
           state.recorder = null;
         }
-        showButtons();
-        if (rec.cancelled || state.interactionMode !== "voice" || !state.voiceLoop.active) {
+        if (rec.cancelled || state.interactionMode !== "voice" || !state.voiceLoop.active || state.busy) {
+          showButtons();
           return;
         }
+        // The turn is under way from here, so a tap while the clip is made ready finds it.
+        const ctl = new AbortController();
+        state.busy = { ctl: ctl, preset: rec.preset };
+        state.voiceLoop.sentAt = performance.now();
+        setVoicePhase("transcribing");
+        showButtons();
         const type = mr.mimeType || mime || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : "webm";
         const rawBlob = new Blob(chunks, { type: type });
         const prepared = await recordingToWav(rawBlob, "recording." + ext);
+        state.busy = null;
+        showButtons();
+        if (ctl.signal.aborted) {
+          return; // Cancel or text mode has ended the turn
+        }
         transcribeAudio(rec.preset, prepared.blob, prepared.filename, true, { handsFree: true });
       });
       showButtons();
@@ -4847,110 +4934,153 @@
     }
 
     // detectDirectMediaIntent finds a request to make an image or a video in a typed or transcribed
-    // message: { kind, prompt, sure }, or null when the message is for the chat model. sure means
-    // the message is a plain request and nothing else, so the page makes the image with no chat
-    // call first. Otherwise the chat model answers first, and the request counts only when it gives
-    // no better one. Questions, refusals ("don't draw") and figures of speech ("draw a conclusion",
+    // message: { kind, prompt, sure }, or null when the message is for the chat model. talked says
+    // the conversation has turns. sure means the message is a plain request that stands on its own,
+    // so the page makes the image with no chat call first. Any doubt makes it unsure: the chat model
+    // answers first, with the history, and the page makes the image only when the model asks for it
+    // or refuses. Questions, refusals ("don't draw") and figures of speech ("draw a conclusion",
     // "a picture frame store") give null.
-    function detectDirectMediaIntent(text) {
-      const raw = String(text || "").trim().replace(/[\u2018\u2019]/g, "'");
+    function detectDirectMediaIntent(text, talked) {
+      const raw = String(text || "").trim().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
       if (!raw || raw.startsWith("/")) {
         return null;
       }
-      const VERBS = "create|generate|make|draw|paint|sketch|render|illustrate|design|animate|produce";
-      if (/\b(?:how (?:do|to|does)|explain|why|what is)\b/i.test(raw) ||
-        new RegExp("\\b(?:don't|do not|dont|you not|never|stop|without|not to|rather than|instead of)\\s+(?:\\w+\\s+){0,2}(?:" + VERBS + "|making|drawing|creating|generating|painting)\\b", "i").test(raw) ||
-        /\b(?:in|as|using|with)\s+(?:(?:an?|plain|pure|some)\s+)?(?:svg|ascii|html|css|code|python|javascript|canvas|mermaid|latex|markdown|emoji)\b/i.test(raw)) {
-        return null;
-      }
-      const clean = (s) => String(s || "").trim().replace(/[\s,.;:!?]+$/, "").replace(/[\s,.;:!?]+(?:please|thanks|thank you)$/i, "").trim();
+      const clean = (s) => String(s || "").trim().replace(/[\s,.;:!?]+$/, "").replace(/[\s,.;:!?]+(?:please|thanks|thank you)$/i, "")
+        .replace(/\s+for (?:me|us)$/i, "").trim();
+      const VERBS = "create|generate|make|draw|paint|sketch|render|illustrate|design|animate|produce|making|drawing|creating|generating|painting|sketching|designing";
+      const COUNT = "two|three|four|five|six|seven|eight|nine|ten|\\d+|several|a few|a couple of";
       const PLAIN = "new|nice|cool|quick|short|good|great|small|little|simple";
-      const STYLE = "large|big|cute|funny|beautiful|pretty|realistic|photorealistic|detailed|colou?rful|dark|bright|black and white|watercolou?r|oil|pencil|charcoal|cartoon|anime|digital|abstract|minimalist|modern|vintage|retro|pixel|3d";
-      const ASK = "(" + VERBS + "|show me|give me|get me|i(?:'d| would) (?:like|love)|i (?:like|want|need))\\s+(?:me\\s+|us\\s+)?(a\\s+|an\\s+|some\\s+|another\\s+)?((?:(?:" + PLAIN + "|" + STYLE + ")\\s+){0,3})";
-      const LINK = "(\\s*[:,-]\\s*|\\s+)(.+)$";
-      let kind = "video";
-      let m = new RegExp("\\b" + ASK + "(video(?:\\s+clip)?|animation|clip)" + LINK, "i").exec(raw);
-      if (!m) {
-        kind = "image";
-        m = new RegExp("\\b" + ASK + "(image|picture|photo|artwork|illustration|drawing|painting|icon|logo|poster|graphic)" + LINK, "i").exec(raw);
-      }
-      let sure = true;
-      let prompt = "";
-      let verb = "";
-      if (m) {
-        verb = m[1].toLowerCase();
+      const GREET = "hey|hi|hello|good (?:morning|afternoon|evening)|ok|okay|so|um|uh|well|yes|yeah|yep|sure|great|cool|thanks|thank you|now|and|then|please|alright|right";
+      const ASK = "\\b(" + VERBS + "|do(?= an? )|show me|let me see|give me|get me|i(?:'d| would) (?:like|love)(?: to (?:see|have|get))?|i (?:like|want|need)(?: to (?:see|have|get))?|(?:can|could|may) (?:i|we) (?:please )?(?:get|have|see))\\s+(?:me\\s+|us\\s+)?";
+      const DET = "((?:an?|some|another|" + COUNT + ")\\s+)?";
+      // Up to four describing words, none of which starts a new phrase.
+      const DESCRIBE = "((?:(?!(?:an?|the|my|your|our|his|her|its|their|this|that|these|those|of|for|about|to|from|in|on|at|with|and|or|but)\\b)[\\w'-]+\\s+){0,4}?)";
+      const NOUNS = {
+        video: "videos?(?:\\s+clips?)?|animations?|clips?",
+        image: "images?|pictures?|photos?|artworks?|illustrations?|drawings?|paintings?|icons?|logos?|posters?|graphics?|portraits?|sketch(?:es)?|cartoons?|wallpapers?|stickers?",
+      };
+      const MEDIA = new RegExp("^(?:" + NOUNS.video + "|" + NOUNS.image + ")$", "i");
+
+      // request reads the words around a noun such as "picture", or gives null. m holds the whole,
+      // the verb, the count, the describing words, the noun, what joins it to the rest, and the rest.
+      const request = (m, kind) => {
+        const verb = m[1].toLowerCase();
         const noun = m[4].toLowerCase();
-        const colon = /[:,-]/.test(m[5]);
-        const link = /^(of|about|showing|depicting|with|featuring)\s+(.+)$/i.exec(m[6]);
-        const loose = /^(for|in|that|where|from|on|at|to|like|inspired|based|called|saying|and)\b/i.test(m[6]);
-        const plainNoun = /^(?:image|picture|photo|artwork|graphic|video(?:\s+clip)?|animation|clip)$/.test(noun);
-        const style = m[3].replace(new RegExp("\\b(?:" + PLAIN + ")\\s+", "gi"), "").trim();
-        const rest = link ? link[2] : m[6];
-        if (!link && !loose && !colon) {
-          if (m[2] || !/^(?:create|generate|make|draw)$/.test(verb)) {
+        const plainNoun = /^(?:images?|pictures?|photos?|artworks?|graphics?|videos?(?:\s+clips?)?|animations?|clips?)$/.test(noun);
+        const described = m[3].replace(new RegExp("\\b(?:" + PLAIN + ")\\s+", "gi"), "").trim();
+        const after = m[6] || "";
+        const colon = /[:,-]/.test(m[5] || "");
+        const link = /^(of|about|showing|depicting|with|featuring)\s+(.+)$/i.exec(after);
+        const loose = /^(for|in|that|where|from|on|at|to|like|inspired|based|called|saying|and|but)\b/i.test(after);
+        let sure = true;
+        let rest = link ? link[2] : after;
+        if (!after || /^(?:please|thanks|thank you)\b/i.test(after)) { // "a cat picture": the subject comes first
+          if (!described || /^(?:draw|paint|sketch)/.test(verb)) {
+            return null;
+          }
+          rest = "";
+        } else if (!link && !loose && !colon) {
+          if (m[2] || described || !/^(?:create|generate|make|draw)$/.test(verb)) {
             return null; // "a logo recommendation", "a picture frame store"
           }
           sure = false; // "create image sunset over the bay"
         }
-        if (/^(?:paint|give me|get me)$/.test(verb) && noun === "picture") {
+        if (/^(?:paint|give me|get me)$/.test(verb) && /^pictures?$/.test(noun) && link) {
           if (!/^(?:an?|two|three|four|five|my)\s/i.test(rest)) {
             return null; // "paint a picture of the economy"
           }
-          sure = false;
+          if (verb === "paint") {
+            sure = false;
+          }
         }
-        if (/^(?:paint|sketch|illustrate|show me|give me|get me)$/.test(verb) && kind === "video") {
+        if (kind === "video" && /^(?:paint|sketch|illustrate|show|give|get|can|could|may)|\bsee$/.test(verb)) {
           sure = false; // "show me a video" can ask for one that exists
         }
-        if (/^i (?:like|want|need)$/.test(verb) || (loose && plainNoun)) {
+        if (/^i like$/.test(verb) || (loose && plainNoun)) {
           sure = false;
         }
-        prompt = clean(rest);
-        if (style || !plainNoun) {
-          prompt = clean((style ? style + " " : "") + noun + " " + (link ? link[1] + " " : "") + rest);
-        }
-      } else {
-        m = /\b(draw|paint|sketch|illustrate)\s+(me\s+|us\s+)?(an?\s+)?(.+)$/i.exec(raw);
+        const whole = described || !plainNoun || !rest;
+        return { sure: sure, prompt: clean(whole ? (described ? described + " " : "") + noun + (rest ? " " + (link ? link[1] + " " : "") + rest : "") : rest) };
+      };
+
+      let best = null; // the first request in the message: { at, kind, prompt, sure }
+      for (const kind of ["video", "image"]) {
+        const tail = "(" + NOUNS[kind] + ")\\b(?:(\\s*[:,-]\\s*|\\s+)(.+)|[.!?]*)$";
+        const m = new RegExp(ASK + DET + DESCRIBE + tail, "i").exec(raw) ||
+          new RegExp("^(?:(?:" + GREET + ")\\b[\\s,.!-]*)*()" + DET + "((?:(?:" + PLAIN + ")\\s+)?)(" + NOUNS[kind] + ")(\\s+)(of\\s.+[^?])$", "i").exec(raw);
         if (!m) {
-          return null;
+          continue;
         }
-        verb = m[1].toLowerCase();
-        prompt = clean(m[4]);
+        const at = m[1] ? m.index : 0;
+        if (best && best.at <= at) {
+          continue;
+        }
+        const got = request(m, kind);
+        if (got || !/^(?:draw|sketch)/i.test(m[1])) {
+          best = { at: at, end: m[1] ? at : raw.length, kind: kind, prompt: got ? got.prompt : "", sure: Boolean(got) && got.sure };
+        }
+      }
+      const d = /\b(draw|paint|sketch|illustrate|drawing|painting|sketching)\s+(me\s+|us\s+)?(an?\s+)?(.+)$/i.exec(raw);
+      if (d && (!best || d.index < best.at)) {
+        const verb = d[1].toLowerCase();
+        const prompt = clean(d[4]);
+        const start = Boolean(d[2] || d[3]) || new RegExp("^(?:the|my|our|some|" + COUNT + ")\\s", "i").test(prompt);
         // Words that follow "draw" or "sketch" when it means something else.
         if (/^(?:on|upon|from|up|out|down|back|near|in|into|away|off|closer|attention|breath|blood|lots|straws)\b/i.test(prompt) ||
-          /^(?:(?:the|my|your|our|some|any|\w+)\s+){0,3}(?:conclusions?|comparisons?|parallels?|distinctions?|contrasts?|inferences?|lessons?|insights?|attention|analog(?:y|ies)|lines? (?:between|under|in the sand)|blank|crowd|bath|breath|salary|plans?|outlines?|strategy|roadmap|timeline|proposal|ideas?|arguments?|difference|differences|points?|concepts?|benefits?|importance)\b/i.test(prompt)) {
+          /^(?:(?:the|my|your|our|some|any)\s+)?(?:\w+\s+){0,2}(?:conclusions?|comparisons?|parallels?|distinctions?|contrasts?|inferences?|lessons?|insights?|analog(?:y|ies)|lines? (?:between|under|in the sand)|strategy|roadmap|proposal|arguments?|differences?|points?|concepts?|benefits?|importance)\b/i.test(prompt) ||
+          /^(?:(?:the|my|your|our|big|deep|large|good)\s+)?(?:blank|crowd|bath|breath|salary)$/i.test(prompt) ||
+          ((!start || /^illustrate/.test(verb) && !d[2] && !d[3]) && /^(?:illustrate|drawing|painting|sketching)/.test(verb))) {
           return null;
         }
-        const named = m[2] || m[3] || /^(?:the|my|our|some|two|three|four|five)\s/i.test(prompt);
-        sure = Boolean(named) && (verb === "draw" || verb === "sketch" || (verb === "paint" && Boolean(m[2])));
-        if (verb === "illustrate" && !m[2] && !m[3]) {
-          return null;
-        }
+        best = { at: d.index, kind: "image", prompt: prompt, sure: start && (/^(?:draw|sketch)/.test(verb) || Boolean(d[2])) };
       }
-      if (prompt.length < 3 || /^(?:please|thanks|thank you)$/i.test(prompt)) {
+      if (!best || best.prompt.length < 3 || MEDIA.test(best.prompt) || /^(?:please|thanks|thank you)$/i.test(best.prompt)) {
         return null;
       }
-      // The words of the same sentence before the request: a polite opening keeps it sure, a
-      // question about a picture makes it none.
-      const lead = raw.slice(0, m.index).replace(/^[\s\S]*[.!?]\s+/, "");
-      if (/^(?:\W*(?:hey|hi|hello|ok|okay|so|and|well|um|uh)\b)*\W*(?:what|which|who|whose|when|where|is|are|was|were|did|do|does|have|has|should)\b/i.test(lead)) {
+
+      // The words before the request. A refusal or a question about a picture makes it none. A polite
+      // opening keeps it sure, and so does a greeting in a sentence of its own.
+      const before = raw.slice(0, best.at);
+      const lead = before.replace(/^.*[.!?]\s+/, "");
+      const earlier = before.slice(0, before.length - lead.length);
+      if (/\b(?:don't|dont|do not|can't|cannot|not|never|stop|without|rather than|instead of)\s+(?:\w+\s+){0,2}$/i.test(lead)) {
         return null;
       }
-      if (!/^(?:\w+,\s*)?(?:(?:hey|hi|hello|ok|okay|so|um|uh|well|yes|yeah|yep|sure|great|cool|thanks|thank you|now|and|then|please|alright|right)\b[\s,.!-]*)*(?:\w+,\s*)?(?:(?:can|could|will|would) you (?:(?!not )\w+ ){0,2}|i(?:'d| would) like you to |i (?:want|need) you to |let's |go ahead and |please )*$/i.test(lead)) {
-        sure = false;
+      const greetings = "(?:(?:" + GREET + ")\\b[\\s,.!?-]*)*";
+      const polite = new RegExp("^(?:\\w+,\\s*)?" + greetings + "(?:\\w+,\\s*)?(?:(?:can|could|will|would) you (?:(?!not |help )\\w+ ){0,2}" +
+        "|would you (?:mind|be able to) |is it possible to |i was wondering if (?:you|we) could |do me a favou?r and |i(?:'d| would) like you to |i (?:want|need) you to |let's |go ahead and |please )*$", "i").test(lead);
+      if (!polite && /^(?:\W*(?:hey|hi|hello|ok|okay|so|and|well|um|uh)\b)*\W*(?:what|which|who|whose|when|where|why|how|explain|is|are|was|were|did|do|does|have|has|should)\b/i.test(lead)) {
+        return null;
       }
-      // Words that lean on the conversation need the model, which has read it, and so does a second
-      // request in the same message.
-      if (/^(?:that|this|it|them|those|these|him|her|one|something|anything|the same|another)\b/i.test(prompt) ||
-        /\b(?:you (?:\w+ )?(?:said|described|told|wrote|mentioned)|the above|(?:last|previous|earlier) (?:one|image|picture|photo|video|answer|message|story))\b/i.test(prompt) ||
-        /(?:\band (?:then )?|[.!?]\s+)(?:write|tell|give|describe|list|say|read|compare|translate|summari[sz]e|what|who|when|where|do|does|can|could|is|are)\b/i.test(prompt) ||
-        /\b(?:chart|graph|diagram|flowchart|table)\b/i.test(prompt)) {
-        sure = false;
-      }
-      return { kind: kind, prompt: prompt, sure: sure };
+      const alone = polite && new RegExp("^" + greetings + "$", "i").test(earlier);
+
+      // The request's own words. Each test below finds a reason to ask the chat model first.
+      const own = raw.slice(best.at);
+      const said = own.replace(/\bthank you\b/gi, " ").replace(/\b(?:but |and |so )?(?:(?:don't|do not|please) )?make it\b/gi, " ") // "it" is the picture asked for
+        .replace(/[.!?] it (?=(?:should|must|has|is|needs|can)\b)/gi, " ")
+        .replace(/\bthat (?=(?:is|are|has|have|says|reads|looks|was|can|does|shows|wears)\b)/gi, " ");
+      const first = best.prompt;
+      const leans = /\b(?:this|these|those|that|it|you|your|our|my|me|him|them|he|she|they|again|too|also|instead|same|another|other|else|something|anything)\b/i.test(said.replace(new RegExp("^(?:" + VERBS + "|show|give|get)\\s+me\\b", "i"), "")) ||
+        /(?:^(?:.*\bof )?|\b(?:for|about|from|in|on|at|to|with|by|like|beside|near|around|over|under)\s+)(?:his|her|its|their)\b/i.test(first) ||
+        (/\b(?:his|her|its|their)\b/i.test(own) && !new RegExp("\\b(?:an?|some|" + COUNT + ")\\s.*\\b(?:his|her|its|their)\\b", "i").test(own)) ||
+        /\bthe (?:\w+ )?(?:first|second|third|fourth|fifth|last|previous|next|main|rest|one|story|plot|scene|character|option|answer|image|picture|photo|video|poem|message)\b|\bthe above\b/i.test(own) ||
+        /\bone$|\b(?:better|bigger|smaller|darker|brighter|different)\b/i.test(first) || /\bnext\b(?! to\b)/i.test(first) || /^(?:what|how|who|where|why|when|him|her)\b/i.test(first);
+      const worded = /^(?:\w+\s+){0,3}(?:names?|numbers?|winners?|cards?|lists?|schedules?|budgets?|letters?|will|essays?|plots?|solutions?|proofs?|code|connections?|links?|morals?|audience|traffic|tickets?|plans?|outlines?|timelines?|ideas?|story|stories|poems?|recipes?|emails?|tables?|sentences?|paragraphs?|summary|equations?|random|typical|average|ideal)\b/i.test(first) ||
+        /\b(?:charts?|graphs?|diagrams?|flow ?charts?|docker|container|disk|iso|backup|boot|training|tutorial|marketing|promo(?:tional)?|profile)\b/i.test(first) ||
+        /\b(?:between|or|then|explains?|why|how)\b|\bfrom (?:this|these|the)\b/i.test(first) ||
+        /\band (?:calculate|compute|count|find|solve|work out|write|tell|give|describe|list|say|read|compare|translate|summari[sz]e|send|email|post|save|show|label|what|who|when|where|do|does|can|could|is|are)\b/i.test(first) ||
+        /\b(?:(?:in|as|using)\s+(?:(?:an?|plain|pure|some)\s+)?|with\s+(?:(?:plain|pure)\s+)?)(?:svg|ascii|html|css|code|python|javascript|canvas|mermaid|latex|markdown|emojis?|text|words|characters)\b/i.test(own) ||
+        /[.!?]\s+(?!(?:it (?:should|must|has|is|needs|can)|make it|use|please|thanks?)\b)\w/i.test(own);
+      // In a conversation "the" and a name can point back at what was said. A place after "in" does not.
+      const points = Boolean(talked) &&
+        (/\bthe\b/i.test(own.replace(/\b(?:in|at|on) the (?:snow|rain|sun|woods|forest|sky|sea|ocean|beach|desert|city|dark|night|air|water|wind|mountains|morning|evening)\b|\bthe background\b/gi, " ")) ||
+          /[a-z0-9,'"] [A-Z][a-z]/.test(own.replace(/\b(?:in|at|near) [A-Z]\w+/g, " ")));
+      return { kind: best.kind, prompt: first, sure: best.sure && alone && !leans && !worded && !points };
     }
 
+    // looksLikeMediaRefusal reports whether a chat answer says the model cannot make pictures.
     function looksLikeMediaRefusal(answer) {
-      return /\b(?:cannot|can't|unable to|do not have|don't have|text-only|language model)\b[\s\S]{0,80}\b(?:image|images|picture|pictures|draw|generate|video|videos|visual|media)\b/i.test(String(answer || ""));
+      return /\b(?:cannot|can't|unable to|not able to|do not have|don't have|text-only|language model)\b[\s\S]{0,80}\b(?:image|images|picture|pictures|draw|generate|video|videos|visual|media)\b/i.test(String(answer || "").replace(/\u2019/g, "'"));
     }
 
     // ---- Portable conversations (#28) & portable AI personas (#29) ----
@@ -5678,10 +5808,12 @@
 
     // runMediaTurn makes the image or video that text asked for, then puts the turn in the history.
     // box and model are those of the chat that led here, "" when none did. A request that failed or
-    // was stopped stays out of the history, as a failed chat does.
+    // was stopped stays out of the history, as a failed chat does. Try again runs the whole turn
+    // once more, so a retried image is in the history too.
     async function runMediaTurn(p, req, text, imageCount, box, model) {
       const run = req.kind === "video" ? runVideo : runImage;
-      if (await run(p, req.prompt, { skipUserLine: true })) {
+      const retry = () => runMediaTurn(p, req, text, imageCount, box, model);
+      if (await run(p, req.prompt, { skipUserLine: true, retry: retry })) {
         convos[p.id].turns.push(
           { role: "user", content: text, imageCount: imageCount },
           { role: "assistant", content: "[Generated " + req.kind + ": " + req.prompt + "]", box: box, model: model }
@@ -5753,7 +5885,7 @@
       const directWF = fresh && quorumOnline ? detectDirectWorkflowIntent(text, convo) : null;
       // A clear request for an image or a video goes straight to the box that makes it, typed or
       // spoken, so a slow or silent chat box cannot hold it up (ADR 0055).
-      const directMedia = fresh && !directWF && attached.length === 0 ? detectDirectMediaIntent(text) : null;
+      const directMedia = fresh && !directWF && attached.length === 0 ? detectDirectMediaIntent(text, convo.turns.length > 0) : null;
       if (directMedia && directMedia.sure) {
         const mediaCap = directMedia.kind === "video" ? "videos" : "images";
         if (poolHasCap(mediaCap)) {
@@ -5859,6 +5991,7 @@
       const waiting = startWaiting(p, "Waiting for " + boxLabelName(box) + ".", box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      const limit = voiceLimit(p, ctl, VOICE_CHAT_WAIT_MS); // for the first token of each round
       armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
@@ -5939,6 +6072,9 @@
         }
         const delta = ch && (ch.delta || ch.message);
         if (delta) {
+          if (delta.content || delta.reasoning_content || delta.reasoning || delta.tool_calls) {
+            limit.end();
+          }
           if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
             collectToolCalls(delta.tool_calls);
             if (!first) {
@@ -6042,6 +6178,7 @@
             const toolTarget = resolvedBox(servedBox, box);
             const followApi = toolTarget && toolTarget.api ? toolTarget.api : box.api;
             const followModel = toolTarget && toolTarget.api && servedModel ? servedModel : model;
+            limit.start();
             await sendChatRound({ model: followModel, messages: followMessages, stream: true }, followApi);
           }
         }
@@ -6050,7 +6187,11 @@
           failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
-      const stopped = ctl.signal.aborted;
+      limit.end();
+      if (limit.passed) {
+        failure = boxLabelName(resolvedBox(servedBox, box)) + ": the answer took too long.";
+      }
+      const stopped = ctl.signal.aborted && !limit.passed;
       if (answerEl) { // the answer has ended, done, cut short or stopped: a fence still open is code
         render(answerEl, answer, true);
       }
@@ -6074,10 +6215,10 @@
         endVoiceTurn(p, "stopped");
       } else if (failure) {
         note(p, "system", failure); // the turn stays out of the history
-        if (failStatus === 429 || failStatus === 503) {
+        if (failStatus === 429 || failStatus === 503 || limit.passed) {
           addRetry(p, () => send(text, savedImages));
         }
-        endVoiceTurn(p, "failed", "The answer did not come back.");
+        endVoiceTurn(p, "failed", limit.passed ? "The answer took too long." : "The answer did not come back.");
       } else if (pendingWorkflowTool) {
         if (answerEl && answerEl.parentElement) {
           answerEl.parentElement.remove();
@@ -6129,9 +6270,10 @@
             return;
           }
         }
+        // An answer in words stays, unless the model asked for the image or said it cannot make one.
         const mediaReq = (directive && (directive.kind === "image" || directive.kind === "video"))
           ? directive
-          : (attached.length === 0 ? detectDirectMediaIntent(text) : null);
+          : (attached.length === 0 && (!answer.trim() || looksLikeMediaRefusal(answer)) ? detectDirectMediaIntent(text, convo.turns.length > 0) : null);
         const mediaCap = mediaReq ? (mediaReq.kind === "video" ? "videos" : "images") : "";
         if (mediaReq && poolHasCap(mediaCap)) {
           if (answerEl && answerEl.parentElement) {
@@ -6881,6 +7023,9 @@
           state.voiceLoop.active = true;
           startHandsFreeListening();
           return;
+        }
+        if (phase === "transcribing" && performance.now() - state.voiceLoop.sentAt < VOICE_TAP_GUARD_MS) {
+          return; // the second tap of a double tap on Send now
         }
         if (phase === "transcribing" || phase === "thinking") {
           if (state.busy) {

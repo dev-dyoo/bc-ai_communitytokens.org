@@ -18,20 +18,36 @@ The measured boxes answer at 15.6 to 141.9 tokens a second (#286). A full 1,536-
 
 ## Decision
 
-- **A plain request for an image or a video goes straight to the box that makes it**, typed or spoken, with no chat call first. The page reads the words itself (`detectDirectMediaIntent`). Questions, refusals and figures of speech go to chat. A request the page is unsure of also goes to chat, and counts only when the chat model offers nothing better. The person's words are the prompt.
-- **A panel works to a deadline.** Once 2 replies are in, the other boxes get 8 s more. At 45 s the page goes on with any reply in hand. With none, it takes the first to come until 90 s. The page ends the calls still open and names those boxes as too slow. One reply is shown as that box's own answer.
+- **A plain request for an image or a video goes straight to the box that makes it**, typed or spoken, with no chat call first. The page reads the words itself (`detectDirectMediaIntent`). Questions, refusals and figures of speech go to chat. The person's words are the prompt.
+- **A request with any doubt goes to chat first, with the history.** That covers words that lean on the conversation ("the second one", "his house", "again"), an earlier sentence in the same message, wordings that can mean text or a choice ("draw a winner", "draw me a schedule"), and, once a conversation has turns, "the" or a name in the request. The chat model's own request for an image is carried out. An answer in words stays on the page. The page makes the image from the person's words only when the model says it cannot, or answers with nothing.
+- **A panel works to a deadline.** Once 2 replies are in, the other boxes get 8 s more. At 45 s the page goes on with any reply in hand. With none, it takes the first to come until 150 s, past the 100 s of the slowest full reply. A panel of one box gets the same 150 s. The page ends the calls still open and names those boxes as too slow. One reply is shown as that box's own answer.
 - **The consensus goes to the box that replied first**, among those whose context holds the replies. A box that gives nothing in 45 s, or fails, passes it to the next, for 3 boxes at most. After that the page shows the replies.
 - **The panel leaves full boxes out** when 3 or more others have a free slot, and asks each box for a chat model by the gateway's rule.
-- **Every voice turn ends in one place** (`endVoiceTurn`). A result is spoken, then the page listens again. A failure is spoken, then the page pauses with the reason on the stage, as a failed chat already paused. When speech fails, or takes over 60 s, the page pauses and says the answer is on the page.
+- **Every voice turn ends in one place** (`endVoiceTurn`). A result is spoken, then the page listens again. A failure is spoken, then the page pauses with the reason on the stage, as a failed chat already paused. When speech fails, does not play, or takes over 60 s, the page pauses and says the answer is on the page.
+- **A hands-free call that gives no sign of life ends**, is spoken as a failure, and offers Try again. Typed calls keep the gateway's limits.
+
+  | Call | Limit | Where the figure comes from |
+  |---|---|---|
+  | Chat, to the first token | 120 s | The gateway holds a call up to 90 s in a full box's queue, and the one measured first token after 18 idle hours took 32.0 s (#286) |
+  | Transcription | 120 s | The same 90 s queue. The repo records no transcription time, so the rest is a margin for a clip of 45 s at most |
+  | Image, from the start or the last progress event | 300 s | The gateway's own limit to the first byte of a stream, 5 minutes. The repo records no image time |
+  | Video | none | The repo records no time for one, and the gateway allows 30 minutes |
+
+- **A hands-free turn holds one microphone and one clip.** Starting to listen stops any clip. A second start while the microphone opens does nothing, and one that opens after the turn has ended is closed. Changing conversation while the page speaks stops the clip, pauses, and says where the answer is.
 
 ## Consequences
 
 - A slow or silent chat box cannot delay an image, a video or a consensus.
 - Slow boxes appear in fewer consensus answers. They still answer when the panel has nobody quicker.
-- A quorum whose consensus boxes all stall ends after at most 180 s: 45 s for the replies and 135 s for the three tries. A panel with no reply ends at 90 s.
+- A quorum whose consensus boxes all stall ends after at most 180 s: 45 s for the replies and 135 s for the three tries. A panel with no reply ends at 150 s.
 - An image prompt no longer passes through a chat model, which could add detail to it.
 - An image or video that failed or was stopped leaves the history, as a failed chat does. Before, the history said it was made.
-- An image or video call itself has no deadline in the page, since a long one is normal. The stage says what it is doing, and Stop ends it.
+- An image or video asked for with Try again enters the history once it is made, as a first try does.
+- A request sent to chat for doubt costs one chat round. A wrong direct route would give a picture in place of words, so the page leans to chat.
+- A chat model that answers an unclear image request in words, with no refusal, leaves the person without an image. They can ask again in plain words.
+- A chat with a cold load or a long prompt can pass 120 s to its first token (#282). In voice it then ends as a failure with Try again.
+- A spoken video request that hangs lasts up to the gateway's 30 minutes. The stage says what it is doing, and Stop ends it.
+- A request for two or more images makes one, since the page asks for one at a time.
 
 ## Options turned down
 
