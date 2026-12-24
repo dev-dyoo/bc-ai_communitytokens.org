@@ -42,6 +42,7 @@ const (
 	replicaFailCooldown    = 30 * time.Second
 	retryAfterMax          = 30 * time.Minute // the longest rest a box's Retry-After sets in the pool (#298)
 	failoverErrBodyLimit   = 8 << 10          // max error body bytes buffered from a failed replica during failover
+	refusedBodyLimit       = 1 << 20          // the same for a 400 kept back as the caller's answer
 	maxCooldownEntries     = 512
 )
 
@@ -396,15 +397,20 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	g.dispatchUnified(w, r, key, reqCap, reqModel, body, cands, hasImages, start)
+	healthy, cooled := g.orderPool(cands, reqCap, reqModel, hasImages)
+	g.dispatchUnified(w, r, key, reqCap, reqModel, body, healthy, cooled, hasImages, start)
 }
 
 type unifiedCandidate struct {
 	box   string
 	model string
 	snap  boxSnapshot
-	// queueRank is the candidate's place by fit and load alone, which orders the busy boxes a call
-	// may queue on.
+	// What orderPool found: whether the model fits an "auto" media call, whether a slot is free, the
+	// score with the load counted in, and the candidate's place in the draw.
+	fits, free   bool
+	score, drawn float64
+	// queueRank is the candidate's place among the boxes a call may queue on: the best loaded score
+	// first.
 	queueRank int
 }
 
@@ -494,7 +500,10 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 					continue
 				}
 			}
-			caps := effectiveCapabilities(snap.capabilities)
+			caps := poolCapabilities(snap.capabilities, snap.models)
+			if len(caps) == 0 {
+				continue
+			}
 			for _, capName := range caps {
 				fleetCaps[capName] = true
 			}
@@ -604,14 +613,6 @@ func sortedCapKeys(m map[string]bool) []string {
 	return proto.NormalizeCapabilities(slices.Collect(maps.Keys(m)))
 }
 
-func effectiveCapabilities(caps []string) []string {
-	norm := proto.NormalizeCapabilities(caps)
-	if len(norm) == 0 {
-		return []string{"chat"}
-	}
-	return norm
-}
-
 func capabilityForPath(path string) string {
 	switch path {
 	case pathChatCompletions:
@@ -645,7 +646,7 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		if outOfService[snap.name] || isTest(snap.name) || len(snap.models) == 0 {
 			continue
 		}
-		caps := effectiveCapabilities(snap.capabilities)
+		caps := poolCapabilities(snap.capabilities, snap.models)
 		if reqCap != "" && !slices.Contains(caps, reqCap) {
 			continue
 		}
@@ -680,60 +681,34 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		cands = append(cands, unifiedCandidate{box: snap.name, model: concrete, snap: snap})
 	}
 
-	if len(cands) <= 1 {
-		return cands, skippedVouched, skippedTools, nil
-	}
+	slices.SortFunc(cands, func(a, b unifiedCandidate) int { return strings.Compare(a.box, b.box) })
+	return cands, skippedVouched, skippedTools, nil
+}
 
-	// Sort deterministically by box name first, then rotate tie-break order by an atomic counter
-	// so equally loaded replicas distribute traffic evenly across GPUs.
-	slices.SortFunc(cands, func(a, b unifiedCandidate) int {
-		return strings.Compare(a.box, b.box)
-	})
+// orderByLoad is the order while admin health-order is off (ADR 0016): a box whose model fits an
+// "auto" media call, then a free slot, then the lowest load, with equal boxes taking turns.
+func (g *Gateway) orderByLoad(cands []unifiedCandidate, reqCap string, auto bool) []unifiedCandidate {
+	if len(cands) == 0 {
+		return cands
+	}
 	offset := int((g.proxy.rr.Add(1) - 1) % int64(len(cands)))
-	if offset > 0 {
-		cands = append(cands[offset:], cands[:offset]...)
-	}
-
-	// byFit puts a box whose model fits the endpoint first when "auto" picked the model.
+	cands = slices.Concat(cands[offset:], cands[:offset])
 	capRE := capModelRE[reqCap]
-	byFit := func(a, b unifiedCandidate) int {
-		if reqModel != unifiedModelAuto || capRE == nil {
-			return 0
-		}
-		return trueFirst(capRE.MatchString(a.model), capRE.MatchString(b.model))
-	}
 	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
-		if c := byFit(a, b); c != 0 {
-			return c
+		if auto && capRE != nil {
+			if c := trueFirst(capRE.MatchString(a.model), capRE.MatchString(b.model)); c != 0 {
+				return c
+			}
 		}
-		aFree := a.snap.running < max(a.snap.slots, 1)
-		bFree := b.snap.running < max(b.snap.slots, 1)
-		if c := trueFirst(aFree, bFree); c != 0 {
-			return c
-		}
-		aLoad := a.snap.running + a.snap.queue
-		bLoad := b.snap.running + b.snap.queue
-		if aLoad != bLoad {
-			return aLoad - bLoad
-		}
-		aAvail := max(a.snap.slots, 1) - a.snap.running
-		bAvail := max(b.snap.slots, 1) - b.snap.running
-		if aAvail != bAvail {
-			return bAvail - aAvail
-		}
-		return 0
+		aSlots, bSlots := max(a.snap.slots, 1), max(b.snap.slots, 1)
+		return cmp.Or(trueFirst(a.snap.running < aSlots, b.snap.running < bSlots),
+			cmp.Compare(a.snap.running+a.snap.queue, b.snap.running+b.snap.queue),
+			cmp.Compare(bSlots-b.snap.running, aSlots-a.snap.running))
 	})
 	for i := range cands {
 		cands[i].queueRank = i
 	}
-	// Then a box and model past a health line goes after every ordinary one that fits as well, busy or
-	// free (ADR 0054). It stays a candidate: Pass 1 of the dispatch reaches it while the others are
-	// busy, and Pass 2 queues by queueRank, the order without this rule.
-	goLast, _ := g.goLast(sctx)
-	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
-		return cmp.Or(byFit(a, b), trueFirst(goLast[boxModel{a.box, a.model}] == "", goLast[boxModel{b.box, b.model}] == ""))
-	})
-	return cands, skippedVouched, skippedTools, nil
+	return cands
 }
 
 // trueFirst compares two answers for a sort that puts true ahead of false.
@@ -781,7 +756,7 @@ func shouldFailoverStatus(status int, hasImages bool) bool {
 	return hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
 }
 
-func captureFailedStream(ctx context.Context, path, box, model string, s *Stream) *failedUnifiedAttempt {
+func captureFailedStream(ctx context.Context, path, box, model string, s *Stream, limit int) *failedUnifiedAttempt {
 	defer s.Close()
 	status := normalizedStreamStatus(s.Head.Status)
 	ct := "application/json"
@@ -791,12 +766,12 @@ func captureFailedStream(ctx context.Context, path, box, model string, s *Stream
 		}
 	}
 	var buf bytes.Buffer
-	for buf.Len() < failoverErrBodyLimit {
+	for buf.Len() < limit {
 		chunk, err := s.Next(ctx)
 		if err != nil {
 			break
 		}
-		remain := failoverErrBodyLimit - buf.Len()
+		remain := limit - buf.Len()
 		if len(chunk) > remain {
 			chunk = chunk[:remain]
 		}
@@ -824,7 +799,7 @@ func writeFailedAttempt(w http.ResponseWriter, f *failedUnifiedAttempt) {
 	}
 }
 
-func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqCap, reqModel string, body []byte, cands []unifiedCandidate, hasImages bool, start time.Time) {
+func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqCap, reqModel string, body []byte, healthy, cooled []unifiedCandidate, hasImages bool, start time.Time) {
 	p := g.proxy
 	ctx := r.Context()
 	sctx := context.WithoutCancel(ctx)
@@ -866,18 +841,6 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		return prepared{cand: cand, frame: frame, model: model, stream: stream, rm: rm}, nil
 	}
 
-	// Partition candidates into healthy and recently cooled replicas so healthy boxes are tried
-	// (including Pass 2 queueing when busy) before any fast-failing cooled replica is retried.
-	now := p.now()
-	var healthy, cooled []unifiedCandidate
-	for _, cand := range cands {
-		if g.replicaHealth.inCooldown(cand.box, cand.model, reqCap, hasImages, now) {
-			cooled = append(cooled, cand)
-		} else {
-			healthy = append(healthy, cand)
-		}
-	}
-
 	var lastErr error
 	var lastBox, lastModel string
 	var lastFailed *failedUnifiedAttempt
@@ -906,9 +869,35 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		}
 	}
 
+	// refused is the first 400 of a box and model that has never served a call, whose engine may be
+	// refusing every call. The next box gets the call, and when one answers, each such 400 was the
+	// box's failure. When none does, the caller gets this 400, their own request's error, and no box
+	// is blamed.
+	var refused *failedUnifiedAttempt
+	var refusals []boxModel
+	settle := func(answered bool) {
+		for _, b := range refusals {
+			p.ledger(sctx, b.box, key.ID, b.model, start, http.StatusBadRequest, nil, faultBlame(answered))
+		}
+		refusals = nil
+	}
+	defer func() { settle(false) }()
+
 	handleStream := func(prep prepared, s *Stream, hasMore bool) bool {
 		record()
 		status := normalizedStreamStatus(s.Head.Status)
+		if status == http.StatusBadRequest && !hasImages && hasMore && !g.performance.book.Load().of(prep.cand.box, prep.model).served {
+			f := captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s, refusedBodyLimit)
+			if refused == nil {
+				refused = f
+			}
+			refusals = append(refusals, boxModel{prep.cand.box, prep.model})
+			return false
+		}
+		if refused != nil && status >= 400 {
+			hasMore = true // keep this error back: the refusal is the answer when no box serves the call
+		}
+		settle(status >= 200 && status <= 299)
 		if shouldFailoverStatus(status, hasImages) {
 			capUnsupported := isUnsupportedCapStatus(status)
 			visionOnly := !capUnsupported && hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
@@ -920,7 +909,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 				anyNonUnsupported = true
 			}
 			if hasMore || (capUnsupported && reqCap != proto.CapChat && !anyNonUnsupported) {
-				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s)
+				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s, failoverErrBodyLimit)
 				p.ledger(sctx, prep.cand.box, key.ID, prep.model, start, status, nil,
 					faultBlame(p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header)))
 				return false
@@ -967,9 +956,8 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			g.replicaHealth.recordFailure(cand.box, prep.model, reqCap, false, false, p.now())
 		}
 
-		// Pass 2: every live candidate in this group was busy; queue on the least-loaded one
-		// (and fail over if it drops or rejects the request). A box's health record plays no part
-		// here, so it makes no caller wait in a longer queue.
+		// Pass 2: every live candidate in this group was busy; queue on the one with the best loaded
+		// score (and fail over if it drops or rejects the request).
 		slices.SortStableFunc(busy, func(a, b prepared) int { return a.cand.queueRank - b.cand.queueRank })
 		for i, prep := range busy {
 			if ctx.Err() != nil {
@@ -987,7 +975,9 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if ctx.Err() != nil {
 				return false, false
 			}
-			g.replicaHealth.recordFailure(prep.cand.box, prep.model, reqCap, false, false, p.now())
+			if !errors.Is(err, ErrBusy) { // a queue that ran out of time is a busy box, which has not failed
+				g.replicaHealth.recordFailure(prep.cand.box, prep.model, reqCap, false, false, p.now())
+			}
 		}
 		return false, false
 	}
@@ -1005,6 +995,10 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		return
 	}
 
+	if ctx.Err() == nil && refused != nil {
+		writeFailedAttempt(w, refused)
+		return
+	}
 	if ctx.Err() == nil && lastFailed != nil {
 		if !anyNonUnsupported && reqCap != proto.CapChat && isUnsupportedCapStatus(lastFailed.status) {
 			writeError(w, http.StatusServiceUnavailable, "no online box currently supports "+reqCap)
@@ -1030,7 +1024,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		if lastWhy == blameFault && unrecorded == nil {
 			lastWhy = blameNone // that failure has its record already
 		}
-		p.ledger(sctx, lastBox, key.ID, lastModel, start, status, nil, lastWhy)
+		p.ledger(sctx, lastBox, key.ID, lastModel, start, status, leftMeter(lastErr), lastWhy)
 		unrecorded = nil // the row holds it
 	}
 }

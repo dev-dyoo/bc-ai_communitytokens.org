@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 	"unique"
@@ -20,25 +22,22 @@ import (
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-// How well each box performs, and its rank (ADR 0056). One computation, perfLedger.report, feeds the
-// owner's page (GET /api/boxes/{name}/performance) and the operator's admin performance. An owner
-// sees their own box and a position; the operator sees every box; no public route serves any of it.
+// How well each box performs, and its rank (ADR 0056, ADR 0058). One reading of the ledger,
+// perfLedger, feeds the pool's order (box_score.go), the owner's page (GET
+// /api/boxes/{name}/performance) and the operator's commands. An owner sees their own box in detail,
+// and the operator every box. No public route serves any of it.
 const (
-	perfMinCalls = 100                // counted calls a box needs in a window to rank there
-	perfMinKeys  = 3                  // keys those calls must come from
-	perfMinBoxes = 3                  // boxes a board must rank before an owner sees a position on it
-	perfRecent   = 7 * 24 * time.Hour // the shorter window
-	perfEvery    = time.Minute        // the owner's page reads what is new in the ledger at most once in this time
+	perfMinCalls = 20                 // counted calls a box and model needs to rank
+	perfMinBoxes = 5                  // boxes a list must rank before an owner sees a position on it
+	perfMinShare = 6                  // calls, or timed chats, a share, a median or a 90th percentile needs
+	perfRecent   = 7 * 24 * time.Hour // the shorter window of the figures
 )
 
-// perfTally is one box and model's counted calls. The covered failures among tally's faults hold no
-// key, so calls and keys leave them out.
-type perfTally struct {
-	tally store.HealthTally
-	calls int                 // counted calls with a known key: served, failed or abandoned
-	keys  map[string]struct{} // the keys they came from, perfMinKeys at most
-}
+// perfTally is one box and model's calls over a window, by how they ended.
+type perfTally struct{ tally store.HealthTally }
 
+// add counts c when the gateway judged how it ended. An older row gives its time to the first
+// answer word alone: a 5xx there may be a planned rest.
 func (t *perfTally) add(c store.PerfCall) {
 	if c.WordMS != nil {
 		t.tally.WordMS = append(t.tally.WordMS, *c.WordMS)
@@ -54,19 +53,6 @@ func (t *perfTally) add(c store.PerfCall) {
 	case store.OutcomeAbandoned:
 		t.tally.Abandoned++
 	}
-	if !c.Covered {
-		t.calls++
-		t.addKey(c.Key)
-	}
-}
-
-func (t *perfTally) addKey(key string) {
-	if t.keys == nil {
-		t.keys = map[string]struct{}{}
-	}
-	if len(t.keys) < perfMinKeys {
-		t.keys[key] = struct{}{}
-	}
 }
 
 func (t *perfTally) merge(o *perfTally) {
@@ -74,41 +60,19 @@ func (t *perfTally) merge(o *perfTally) {
 	t.tally.Faults += o.tally.Faults
 	t.tally.Abandoned += o.tally.Abandoned
 	t.tally.WordMS = append(t.tally.WordMS, o.tally.WordMS...)
-	t.calls += o.calls
-	for k := range o.keys {
-		t.addKey(k)
-	}
 }
 
-// judged is how many calls the reliability is a share of.
-func (t *perfTally) judged() int { return t.tally.Served + t.tally.Faults + t.tally.Abandoned }
-
-// reliability is the calls served, in tenths of a percent of those served, failed and abandoned;
-// -1 for fewer than healthMinCalls. It rounds down, so 100% means every call.
-func (t *perfTally) reliability() int { return permille(t.tally.Served, t.judged()) }
-
-// within is how many first answer words came within firstContentWithin, and quick their share as
-// reliability gives its own.
-func (t *perfTally) within() int {
-	n := 0
-	for _, ms := range t.tally.WordMS {
-		if ms <= firstContentWithin {
-			n++
-		}
-	}
-	return n
-}
-func (t *perfTally) quick() int { return permille(t.within(), len(t.tally.WordMS)) }
-
+// permille is k of n in tenths of a percent, rounded down so that 100% means every one; -1 when n is
+// too few for a share.
 func permille(k, n int) int {
-	if n < healthMinCalls {
+	if n < perfMinShare {
 		return -1
 	}
 	return k * 1000 / n
 }
 
-// perfModel is one model on one box: its calls since the box was created, and since when the ledger
-// holds each kind of figure for it.
+// perfModel is one model on one box: its calls since the box was created, since when the ledger
+// holds each kind of figure for it, and the record its score comes from.
 type perfModel struct {
 	box     string
 	created int64 // the box's, so a name's next holder starts afresh
@@ -117,14 +81,42 @@ type perfModel struct {
 	judged  int64 // arrival of its first call with a record of faults and abandoned chats; 0 for none
 	timed   int64 // and of its first with a time to the first answer word
 	before  int   // calls it answered from before that record
+
+	record scoreRecord
+	since  int64 // the box-health-reset the record starts after, in Unix seconds; 0 for none
+}
+
+func (m *perfModel) add(c store.PerfCall) {
+	m.all.add(c)
+	if c.Judged && (m.judged == 0 || c.TS < m.judged) {
+		m.judged = c.TS
+	}
+	if c.WordMS != nil && (m.timed == 0 || c.TS < m.timed) {
+		m.timed = c.TS
+	}
+	if !c.Judged && c.Outcome == store.OutcomeServed {
+		m.before++
+	}
+	m.resetAt(c.HealthSince)
+	if c.TS > c.HealthSince {
+		m.record.add(c)
+	}
+}
+
+// resetAt starts the score's record afresh when the box has been reset since it began.
+func (m *perfModel) resetAt(since int64) {
+	if m.since != since {
+		m.record, m.since = scoreRecord{}, since
+	}
 }
 
 // perfLedger is what one process has read of the ledger so far. Each read adds what is new, so the
 // first is the long one, and the store's connection is free between its batches.
 type perfLedger struct {
 	at     store.PerfCursor
-	models map[[2]string]*perfModel // by box and model
-	recent []perfCall               // the calls of the last perfRecent
+	last   time.Time // when the last read began
+	models map[boxModel]*perfModel
+	recent []perfCall // the calls of the last perfRecent
 }
 
 type perfCall struct {
@@ -133,6 +125,10 @@ type perfCall struct {
 }
 
 func (l *perfLedger) read(ctx context.Context, st *store.Store, now time.Time) error {
+	if now.Before(l.last) { // the clock was ahead, and calls that belong in recent were dropped: read anew
+		*l = perfLedger{}
+	}
+	l.last = now
 	since := now.Add(-perfRecent).Unix()
 	l.recent = slices.DeleteFunc(l.recent, func(c perfCall) bool { return c.call.TS < since })
 	for {
@@ -143,16 +139,7 @@ func (l *perfLedger) read(ctx context.Context, st *store.Store, now time.Time) e
 		l.at = next
 		for _, c := range calls {
 			m := l.modelOf(c)
-			m.all.add(c)
-			if c.Judged && (m.judged == 0 || c.TS < m.judged) {
-				m.judged = c.TS
-			}
-			if c.WordMS != nil && (m.timed == 0 || c.TS < m.timed) {
-				m.timed = c.TS
-			}
-			if !c.Judged {
-				m.before++
-			}
+			m.add(c)
 			if c.TS >= since {
 				c.Box, c.Model = m.box, m.model // one copy of each text, for the rows are kept
 				c.Key, c.Outcome = unique.Make(c.Key).Value(), unique.Make(c.Outcome).Value()
@@ -167,166 +154,145 @@ func (l *perfLedger) read(ctx context.Context, st *store.Store, now time.Time) e
 
 // modelOf is c's model on c's box, made afresh when the name has a new holder since.
 func (l *perfLedger) modelOf(c store.PerfCall) *perfModel {
-	k := [2]string{c.Box, c.Model}
+	k := boxModel{c.Box, c.Model}
 	m := l.models[k]
 	if m == nil || m.created != c.BoxCreated {
-		m = &perfModel{box: c.Box, created: c.BoxCreated, model: c.Model}
+		m = &perfModel{box: c.Box, created: c.BoxCreated, model: c.Model, since: c.HealthSince}
 		if l.models == nil {
-			l.models = map[[2]string]*perfModel{}
+			l.models = map[boxModel]*perfModel{}
 		}
 		l.models[k] = m
 	}
 	return m
 }
 
-// perfWindow is a box's or a model's figures over one window, and a box's place there.
-type perfWindow struct {
-	perfTally
-	rank, of int // 0 when the box does not rank
+// rankedModel is one model a box shares now, with its score and its place among those that do the
+// same kind of work.
+type rankedModel struct {
+	box, display, model string
+	score               boxScore
+	size                float64 // the size part of a chat model, 0 for another
+	overall             float64 // what it ranks by: the idle score, with the size part for chat
+	outside             string  // why the pool sends it no call of its kind (outsideBlank, outsideUnlisted); "" when it does
+	position, of        int     // 0 when it does not rank
+	boxes               int     // boxes on that list
 }
 
-func (w *perfWindow) ranks() bool { return w.calls >= perfMinCalls && len(w.keys) >= perfMinKeys }
+const (
+	outsideBlank    = "blank_card" // the card lists no endpoint, and no model on it chats
+	outsideUnlisted = "not_listed" // the card lists other endpoints
+)
 
-type perfModelFigures struct {
-	*perfModel
-	all, recent perfWindow
-}
-
-type perfBox struct {
-	name        string
-	created     int64
-	media       bool // it serves images, audio or video and no chat, and ranks with its like
-	all, recent perfWindow
-	models      []perfModelFigures // by name
-}
-
-// report is the figures and ranks of every enabled box outside the tests, by name.
-func (l *perfLedger) report(boxes []store.Box) []*perfBox {
-	byName := map[string]*perfBox{}
-	var out []*perfBox
-	for _, b := range boxes {
-		if b.Disabled || isTest(b.Name) {
+// book is the scores and ranks at now: every box and model the ledger has met, and every model the
+// enabled boxes outside the tests share. A box reset or replaced since the read starts afresh.
+func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scoreBook {
+	b := &scoreBook{at: now, loadOnly: loadOnly, scores: map[boxModel]boxScore{}, lists: map[string][]rankedModel{}, models: map[boxModel]rankedModel{}}
+	held := map[string]store.Box{}
+	for _, box := range boxes {
+		held[box.Name] = box
+	}
+	for k, m := range l.models {
+		box, ok := held[k.box]
+		if !ok || box.CreatedAt.Unix() != m.created {
+			delete(l.models, k) // its box is gone; the rows of a new holder make a new one
+			continue
+		}
+		m.resetAt(box.HealthSince)
+		b.scores[k] = m.record.scoreOf(cmp.Or(m.record.kind, kindOfModel(k.model), proto.CapChat), now)
+	}
+	for _, box := range boxes {
+		if box.Disabled || isTest(box.Name) {
 			continue
 		}
 		var c proto.Card
-		_ = json.Unmarshal([]byte(b.CardJSON), &c)
-		p := &perfBox{name: b.Name, created: b.CreatedAt.Unix(), media: !slices.Contains(effectiveCapabilities(c.Capabilities), proto.CapChat)}
-		byName[b.Name] = p
-		out = append(out, p)
-	}
-	recent := map[*perfModel]*perfTally{}
-	for _, c := range l.recent {
-		t := recent[c.of]
-		if t == nil {
-			t = &perfTally{}
-			recent[c.of] = t
+		_ = json.Unmarshal([]byte(box.CardJSON), &c)
+		caps := poolCapabilities(capabilitiesForCard(c), c.Models)
+		for _, m := range c.Models {
+			k := boxModel{box.Name, m.Name}
+			if _, twice := b.models[k]; twice || m.Name == "" || kindOfModel(m.Name) == "" {
+				continue
+			}
+			r := rankedModel{box: box.Name, display: cmp.Or(box.DisplayName, box.Name), model: m.Name, score: b.of(box.Name, m.Name)}
+			if r.score.counted == 0 && len(caps) == 1 {
+				r.score = newScore(caps[0]) // its name may not show its kind, and its card does
+			}
+			r.overall = r.score.value(0)
+			if r.score.kind == proto.CapChat {
+				r.size = sizePart(m)
+				r.overall *= r.size / sizeFull
+			}
+			switch {
+			case slices.Contains(caps, r.score.kind):
+			case len(caps) == 0:
+				r.outside = outsideBlank
+			default:
+				r.outside = outsideUnlisted
+			}
+			b.models[k] = r
+			if r.outside == "" && r.score.counted >= perfMinCalls {
+				b.lists[r.score.kind] = append(b.lists[r.score.kind], r)
+			}
 		}
-		t.add(c.call)
 	}
-	for _, m := range l.models {
-		b := byName[m.box]
-		if b == nil || b.created != m.created {
-			continue
+	for _, list := range b.lists {
+		slices.SortFunc(list, func(x, y rankedModel) int {
+			return cmp.Or(cmp.Compare(y.overall, x.overall), strings.Compare(x.box, y.box), strings.Compare(x.model, y.model))
+		})
+		on := map[string]bool{}
+		for _, r := range list {
+			on[r.box] = true
 		}
-		f := perfModelFigures{perfModel: m}
-		f.all.merge(&m.all)
-		if t := recent[m]; t != nil {
-			f.recent.merge(t)
+		for i := range list {
+			r := &list[i]
+			r.position, r.of, r.boxes = i+1, len(list), len(on)
+			if i > 0 && r.overall == list[i-1].overall { // equal scores share a rank
+				r.position = list[i-1].position
+			}
+			b.models[boxModel{r.box, r.model}] = *r
 		}
-		b.all.merge(&f.all.perfTally)
-		b.recent.merge(&f.recent.perfTally)
-		slices.Sort(f.all.tally.WordMS)
-		slices.Sort(f.recent.tally.WordMS)
-		b.models = append(b.models, f)
 	}
-	for _, b := range out {
-		slices.Sort(b.all.tally.WordMS)
-		slices.Sort(b.recent.tally.WordMS)
-		slices.SortFunc(b.models, func(x, y perfModelFigures) int { return strings.Compare(x.model, y.model) })
-	}
-	slices.SortFunc(out, func(x, y *perfBox) int { return strings.Compare(x.name, y.name) })
-	for _, media := range []bool{false, true} {
-		rankBoard(out, media, func(b *perfBox) *perfWindow { return &b.all })
-		rankBoard(out, media, func(b *perfBox) *perfWindow { return &b.recent })
-	}
-	return out
+	return b
 }
 
-// rankBoard ranks the boxes of one board that reach both lines in the window of gives: by
-// reliability, then, among boxes that chat, by the share of quick first words. Both compare as the
-// pages show them, to a tenth of a percent. Boxes equal on both share a rank, and the next one skips
-// as many. A box with too few timed chats for a share goes after those that have one.
-func rankBoard(boxes []*perfBox, media bool, of func(*perfBox) *perfWindow) {
-	var ranked []*perfWindow
-	for _, b := range boxes {
-		if w := of(b); b.media == media && w.ranks() {
-			ranked = append(ranked, w)
-		}
-	}
-	type standing struct{ reliability, quick int }
-	at := map[*perfWindow]standing{}
-	for _, w := range ranked {
-		s := standing{reliability: w.reliability()}
-		if !media {
-			s.quick = w.quick()
-		}
-		at[w] = s
-	}
-	better := func(a, b *perfWindow) int {
-		return cmp.Or(cmp.Compare(at[b].reliability, at[a].reliability), cmp.Compare(at[b].quick, at[a].quick))
-	}
-	slices.SortStableFunc(ranked, better)
-	for i, w := range ranked {
-		w.rank, w.of = i+1, len(ranked)
-		if i > 0 && better(ranked[i-1], w) == 0 {
-			w.rank = ranked[i-1].rank
-		}
-	}
-}
-
-// perfState is the serving gateway's reading of the ledger. An owner's request reads what is new at
-// most once in perfEvery, for every box; the others wait on mu for it, and pool calls never take mu.
+// perfState is the serving gateway's reading of the ledger, kept up by StartScores. A read holds mu,
+// as an owner's request does while it builds its answer. The pool takes no lock: it loads book.
 type perfState struct {
 	mu     sync.Mutex
-	at     time.Time // when report was made; zero before the first
 	ledger perfLedger
-	boxes  map[string]*perfBox // replaced whole by each read, and never changed once stored
-	reads  int                 // reads so far, for tests
+	book   atomic.Pointer[scoreBook] // nil before the first read
 }
 
-func (g *Gateway) performanceOf(ctx context.Context, box store.Box) (*perfBox, time.Time, error) {
+// readScores reads what is new in the ledger, with the boxes and the health-order switch, and puts a
+// fresh book in place. A read that fails leaves the book there was.
+func (g *Gateway) readScores(ctx context.Context) error {
 	p := &g.performance
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := g.now()
-	if age := now.Sub(p.at); p.at.IsZero() || age < 0 || age >= perfEvery {
-		if err := p.ledger.read(ctx, g.st, now); err != nil {
-			return nil, now, err
-		}
-		boxes, err := g.st.ListBoxes(ctx)
-		if err != nil {
-			return nil, now, err
-		}
-		p.boxes = map[string]*perfBox{}
-		for _, b := range p.ledger.report(boxes) {
-			p.boxes[b.name] = b
-		}
-		p.at = now
-		p.reads++
-	}
-	if b := p.boxes[box.Name]; b != nil && b.created == box.CreatedAt.Unix() {
-		return b, p.at, nil
-	}
-	return &perfBox{name: box.Name, created: box.CreatedAt.Unix()}, p.at, nil // newer than the read, or a test box
+	return p.read(ctx, g.st, g.now())
 }
 
-// performanceView is GET /api/boxes/{name}/performance: one box's figures, for its owner. It names
-// no other box and carries none of their figures; a rank is a position and a count.
+func (p *perfState) read(ctx context.Context, st *store.Store, now time.Time) error {
+	v, err := st.Setting(ctx, settingHealthOrder)
+	if err != nil {
+		return err
+	}
+	if err := p.ledger.read(ctx, st, now); err != nil {
+		return err
+	}
+	boxes, err := st.ListBoxes(ctx)
+	if err != nil {
+		return err
+	}
+	p.book.Store(p.ledger.book(boxes, !healthOrderOn(v), now))
+	return nil
+}
+
+// performanceView is GET /api/boxes/{name}/performance: one box's figures, for its owner.
 type performanceView struct {
-	Box      string       `json:"box"`
-	Hardware hardwareView `json:"hardware"`
-	ReadAt   time.Time    `json:"read_at"`
-	Board    string       `json:"board"` // "chat", or "media" for a box that serves no chat
+	Box         string       `json:"box"`
+	Hardware    hardwareView `json:"hardware"`
+	ReadAt      time.Time    `json:"read_at"`
+	HealthOrder bool         `json:"health_order"` // false while the operator has the pool order by load alone
 	// Since when the ledger holds this box's faults and abandoned chats, and its times to the first
 	// answer word; null while it holds none.
 	RecordedFrom *time.Time `json:"recorded_from"`
@@ -334,16 +300,14 @@ type performanceView struct {
 	// AnsweredBefore is the calls answered before that record; no reliability counts them.
 	AnsweredBefore int             `json:"answered_before"`
 	Lines          perfLines       `json:"lines"`
-	AllTime        perfWindowView  `json:"all_time"`
-	LastSevenDays  perfWindowView  `json:"last_7_days"`
-	HealthOrder    *bool           `json:"health_order"` // whether the pool tries unhealthy boxes last; null when unknown
+	AllTime        perfFigures     `json:"all_time"`
+	LastSevenDays  perfFigures     `json:"last_7_days"`
 	Models         []perfModelView `json:"models"`
 }
 
 type perfLines struct {
-	Calls  int `json:"calls"`
-	Keys   int `json:"keys"`
-	Boxes  int `json:"boxes"`
+	Calls  int `json:"calls"` // counted calls a model needs to rank
+	Boxes  int `json:"boxes"` // boxes a list needs before it shows a position
 	Share  int `json:"share"` // calls, or timed chats, a share needs
 	WordMS int `json:"word_ms"`
 }
@@ -366,19 +330,30 @@ type perfRankView struct {
 	Of       int `json:"of"`
 }
 
-type perfWindowView struct {
-	Rank        *perfRankView `json:"rank"`
-	CallsNeeded int           `json:"calls_needed"`
-	KeysNeeded  int           `json:"keys_needed"`
-	perfFigures
+type perfModelView struct {
+	Model string `json:"model"`
+	Kind  string `json:"kind"` // the kind of work it is scored on
+	// Score is null for a model the box shares no longer, or that the gateway does not score.
+	Score    *perfScoreView `json:"score"`
+	AllTime  perfFigures    `json:"all_time"`
+	LastWeek perfFigures    `json:"last_7_days"`
 }
 
-type perfModelView struct {
-	Model         string      `json:"model"`
-	AllTime       perfFigures `json:"all_time"`
-	LastSevenDays perfFigures `json:"last_7_days"`
-	GoesLast      *bool       `json:"goes_last"` // null when the pool's order is unknown
-	Why           string      `json:"why"`       // pastLine's words when it goes last
+// perfScoreView is one model's score with what it is made of. Its counts run since the box was
+// created or last reset.
+type perfScoreView struct {
+	Score       float64       `json:"score"`
+	SizePct     *int          `json:"size_pct"`      // a chat model's size part, null for other work
+	ForAuto     *float64      `json:"auto_score"`    // the score with the size part in it
+	Rank        *perfRankView `json:"rank"`          // null short of a line
+	Counted     int           `json:"counted_calls"` // the calls the score rests on
+	CallsNeeded int           `json:"calls_needed"`  // more counted calls before it ranks
+	Answered    int           `json:"answered"`
+	Failed      int           `json:"failed"`
+	Abandoned   int           `json:"abandoned"`
+	WaitedS     float64       `json:"waited_s"`   // seconds callers waited on the abandoned chats
+	StandardS   *float64      `json:"standard_s"` // seconds for a standard job; null with no timed call
+	Outside     string        `json:"outside_pool"`
 }
 
 // figures is t as an owner sees it. judged and timed say whether the ledger holds that kind of
@@ -391,27 +366,45 @@ func (t *perfTally) figures(judged, timed bool) perfFigures {
 		v := float64(p) / 10
 		return &v
 	}
+	h := t.tally
+	slices.Sort(h.WordMS)
 	var f perfFigures
 	if judged {
-		f.Answered, f.Failed, f.Abandoned = &t.tally.Served, &t.tally.Faults, &t.tally.Abandoned
-		f.Reliability = pct(t.reliability())
+		f.Answered, f.Failed, f.Abandoned = &h.Served, &h.Faults, &h.Abandoned
+		f.Reliability = pct(permille(h.Served, h.Served+h.Faults+h.Abandoned))
 	}
 	if timed {
-		n, quick := len(t.tally.WordMS), t.within()
-		f.Timed, f.Quick, f.QuickShare = &n, &quick, pct(t.quick())
-		if n >= healthMinCalls {
-			p50, p90 := nearestRank(t.tally.WordMS, 50), nearestRank(t.tally.WordMS, 90)
+		n, quick := len(h.WordMS), 0
+		for _, ms := range h.WordMS {
+			if ms <= firstContentWithin {
+				quick++
+			}
+		}
+		f.Timed, f.Quick, f.QuickShare = &n, &quick, pct(permille(quick, n))
+		if n >= perfMinShare {
+			p50, p90 := nearestRank(h.WordMS, 50), nearestRank(h.WordMS, 90)
 			f.P50MS, f.P90MS = &p50, &p90
 		}
 	}
 	return f
 }
 
-func (w *perfWindow) view(judged, timed bool) perfWindowView {
-	v := perfWindowView{CallsNeeded: max(0, perfMinCalls-w.calls), KeysNeeded: perfMinKeys - len(w.keys),
-		perfFigures: w.figures(judged, timed)}
-	if w.rank > 0 && w.of >= perfMinBoxes {
-		v.Rank = &perfRankView{Position: w.rank, Of: w.of}
+// tenth rounds v to a tenth, as the page shows it.
+func tenth(v float64) float64 { return math.Round(v*10) / 10 }
+
+func (r rankedModel) view(rec scoreRecord) *perfScoreView {
+	v := &perfScoreView{Score: tenth(r.score.value(0)), Counted: r.score.counted, CallsNeeded: max(0, perfMinCalls-r.score.counted),
+		Answered: rec.served, Failed: rec.failed, Abandoned: rec.abandoned, WaitedS: tenth(rec.waited), Outside: r.outside}
+	if r.size > 0 {
+		pct, auto := int(math.Round(100*r.size/sizeFull)), tenth(r.overall)
+		v.SizePct, v.ForAuto = &pct, &auto
+	}
+	if rec.jobs+rec.abandoned > 0 {
+		s := tenth(r.score.standard)
+		v.StandardS = &s
+	}
+	if r.position > 0 && r.boxes >= perfMinBoxes {
+		v.Rank = &perfRankView{Position: r.position, Of: r.of}
 	}
 	return v
 }
@@ -426,132 +419,168 @@ func earliest(ts ...int64) *time.Time {
 	return &t
 }
 
-// boxPerformance serves GET /api/boxes/{name}/performance to the box's own owner key. Every other
-// key gets one answer, whether or not the box exists or has figures.
-func (g *Gateway) boxPerformance(w http.ResponseWriter, r *http.Request) {
-	sctx := context.WithoutCancel(r.Context())
-	k, ok := g.authKey(sctx, w, r, "performance auth")
+// authThisBox passes the owner key of the enabled box in the address, and returns the box. Every
+// other enabled key gets one 403, whether or not that box exists; a missing, unknown, disabled or
+// expired key gets authKey's 401.
+func (g *Gateway) authThisBox(ctx context.Context, w http.ResponseWriter, r *http.Request, what string) (store.Box, bool) {
+	k, ok := g.authKey(ctx, w, r, what+" auth")
 	if !ok {
-		return
+		return store.Box{}, false
 	}
 	if k.OwnerBox == "" || k.OwnerBox != r.PathValue("name") {
 		writeError(w, http.StatusForbidden, "this takes the owner key of the box in the address")
-		return
+		return store.Box{}, false
 	}
-	b, err := g.st.GetBox(sctx, k.OwnerBox)
+	b, err := g.st.GetBox(ctx, k.OwnerBox)
 	if errors.Is(err, store.ErrNoRows) || (err == nil && b.Disabled) {
 		writeError(w, http.StatusForbidden, "box is disabled")
-		return
+		return store.Box{}, false
 	}
 	if err != nil {
-		internalError(w, "performance box", err)
+		internalError(w, what, err)
+		return store.Box{}, false
+	}
+	return b, true
+}
+
+// boxPerformance serves GET /api/boxes/{name}/performance to the box's own owner key.
+func (g *Gateway) boxPerformance(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	b, ok := g.authThisBox(sctx, w, r, "performance")
+	if !ok {
 		return
 	}
-	p, at, err := g.performanceOf(sctx, b)
+	v, err := g.performanceOf(sctx, b)
 	if err != nil {
 		internalError(w, "performance", err)
 		return
 	}
-	last, order := g.goLast(sctx)
-	writeJSON(w, http.StatusOK, p.view(b, at, last, order))
+	writeJSON(w, http.StatusOK, v)
 }
 
-func (p *perfBox) view(b store.Box, at time.Time, last map[boxModel]string, order poolOrder) performanceView {
+// performanceOf is b's figures as the last read of the ledger left them.
+func (g *Gateway) performanceOf(ctx context.Context, b store.Box) (performanceView, error) {
+	p := &g.performance
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.book.Load() == nil { // asked before the first read
+		if err := p.read(ctx, g.st, g.now()); err != nil {
+			return performanceView{}, err
+		}
+	}
+	return p.ledger.view(b, p.book.Load()), nil
+}
+
+// view is what b's owner sees: the box's own rows and its places, and nothing of another box.
+func (l *perfLedger) view(b store.Box, book *scoreBook) performanceView {
 	var c proto.Card
 	_ = json.Unmarshal([]byte(b.CardJSON), &c)
-	v := performanceView{Box: b.Name, Hardware: hardwareOf(c.Hardware), ReadAt: at.UTC(), Board: "chat", Models: []perfModelView{},
-		Lines: perfLines{Calls: perfMinCalls, Keys: perfMinKeys, Boxes: perfMinBoxes, Share: healthMinCalls, WordMS: firstContentWithin}}
-	if p.media {
-		v.Board = "media"
-	}
-	if order != orderUnknown {
-		on := order == orderHealth
-		v.HealthOrder = &on
-	}
-	line := func(model string) perfModelView {
-		m := perfModelView{Model: model, Why: last[boxModel{b.Name, model}]}
-		if order != orderUnknown {
-			goes := m.Why != ""
-			m.GoesLast = &goes
+	v := performanceView{Box: b.Name, Hardware: hardwareOf(c.Hardware), ReadAt: book.at.UTC(), HealthOrder: !book.loadOnly, Models: []perfModelView{},
+		Lines: perfLines{Calls: perfMinCalls, Boxes: perfMinBoxes, Share: perfMinShare, WordMS: firstContentWithin}}
+
+	recent := map[*perfModel]*perfTally{}
+	for _, r := range l.recent {
+		if r.of.box != b.Name {
+			continue
 		}
-		return m
+		if recent[r.of] == nil {
+			recent[r.of] = &perfTally{}
+		}
+		recent[r.of].add(r.call)
 	}
+	names := map[string]bool{}
+	for k := range l.models {
+		names[k.model] = names[k.model] || k.box == b.Name
+	}
+	for _, m := range c.Models {
+		names[m.Name] = m.Name != ""
+	}
+	var all, week perfTally
 	var judged, timed []int64
-	listed := map[string]bool{}
-	for _, m := range p.models {
+	for name, ours := range names {
+		if !ours {
+			continue
+		}
+		m := l.models[boxModel{b.Name, name}]
+		if m == nil || m.created != b.CreatedAt.Unix() { // no call yet, or an earlier holder's
+			m = &perfModel{}
+		}
+		mv := perfModelView{Model: name, Kind: cmp.Or(m.record.kind, kindOfModel(name))}
+		mv.AllTime = m.all.figures(m.judged != 0, m.timed != 0)
+		var w perfTally
+		if t := recent[m]; t != nil {
+			w = *t
+		}
+		mv.LastWeek = w.figures(m.judged != 0, m.timed != 0)
+		if r, ok := book.models[boxModel{b.Name, name}]; ok {
+			mv.Kind, mv.Score = r.score.kind, r.view(m.record)
+		}
+		v.Models = append(v.Models, mv)
+		all.merge(&m.all)
+		week.merge(&w)
 		judged, timed = append(judged, m.judged), append(timed, m.timed)
 		v.AnsweredBefore += m.before
-		mv := line(m.model)
-		mv.AllTime, mv.LastSevenDays = m.all.figures(m.judged != 0, m.timed != 0), m.recent.figures(m.judged != 0, m.timed != 0)
-		v.Models = append(v.Models, mv)
-		listed[m.model] = true
-	}
-	for k := range last { // a model that goes last on calls the figures leave out, such as the owner's own
-		if k.box == b.Name && !listed[k.model] {
-			v.Models = append(v.Models, line(k.model))
-		}
 	}
 	slices.SortFunc(v.Models, func(x, y perfModelView) int { return strings.Compare(x.Model, y.Model) })
 	v.RecordedFrom, v.TimedFrom = earliest(judged...), earliest(timed...)
-	v.AllTime = p.all.view(v.RecordedFrom != nil, v.TimedFrom != nil)
-	v.LastSevenDays = p.recent.view(v.RecordedFrom != nil, v.TimedFrom != nil)
+	v.AllTime = all.figures(v.RecordedFrom != nil, v.TimedFrom != nil)
+	v.LastSevenDays = week.figures(v.RecordedFrom != nil, v.TimedFrom != nil)
 	return v
 }
 
-// adminPerformance runs admin performance: every enabled box outside the tests in rank order, over
-// all time and over the last 7 days, with the figures its owner sees. It reads the whole ledger, in
+// workNames names the kinds of work for the operator, in the order the command lists them.
+var workNames = []struct{ kind, name string }{{proto.CapChat, "Chat"}, {proto.CapImages, "Images"}, {proto.CapSpeech, "Speech"},
+	{proto.CapTranscriptions, "Transcription"}, {proto.CapVideos, "Video"}}
+
+// adminPerformance runs admin performance: every model the enabled boxes outside the tests share, by
+// kind of work and in rank order, with the figures its owner sees. It reads the whole ledger, in
 // batches, in a process of its own.
 func adminPerformance(ctx context.Context, st *store.Store, rest []string, out io.Writer, now time.Time) error {
 	if len(rest) != 0 {
 		return fmt.Errorf("performance takes no argument\n%s", AdminUsage)
 	}
-	var l perfLedger
-	if err := l.read(ctx, st, now); err != nil {
+	var p perfState
+	if err := p.read(ctx, st, now); err != nil {
 		return err
 	}
-	list, err := st.ListBoxes(ctx)
+	boxes, err := st.ListBoxes(ctx)
 	if err != nil {
 		return err
 	}
-	boxes := l.report(list)
+	book := p.book.Load()
+	rows := map[string][]perfRow{}
+	for _, b := range boxes {
+		for _, m := range p.ledger.view(b, book).Models {
+			if r, ok := book.models[boxModel{b.Name, m.Model}]; ok {
+				rows[r.score.kind] = append(rows[r.score.kind], perfRow{r, m})
+			}
+		}
+	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Boxes by reliability, then by the share of first answer words within %d s. Test boxes, disabled boxes and calls with a box's own key are left out.\n"+
-		"A box ranks from %d counted calls made with %d keys; NEEDS says what is missing. FAILED includes the failures the pool covered on another box, whose record has no key.\n"+
-		"BEFORE is calls answered before faults were recorded, which no other figure but the times counts. A dash stands for no record, or fewer than %d calls.\n",
-		firstContentWithin/1000, perfMinCalls, perfMinKeys, healthMinCalls)
-	for _, win := range []struct {
-		title string
-		of    func(*perfBox) *perfWindow
-	}{
-		{"All time", func(b *perfBox) *perfWindow { return &b.all }},
-		{"Last 7 days", func(b *perfBox) *perfWindow { return &b.recent }},
-	} {
-		for _, board := range []struct {
-			title string
-			media bool
-		}{{"boxes that serve chat", false}, {"boxes that serve images, audio or video alone", true}} {
-			var on []*perfBox
-			for _, p := range boxes {
-				if p.media == board.media {
-					on = append(on, p)
-				}
-			}
-			if len(on) == 0 {
-				continue
-			}
-			slices.SortStableFunc(on, func(x, y *perfBox) int { // the unranked last
-				rx, ry := win.of(x).rank, win.of(y).rank
-				return cmp.Or(trueFirst(rx > 0, ry > 0), cmp.Compare(rx, ry))
-			})
-			fmt.Fprintf(&b, "\n%s, %s\n", win.title, board.title)
-			tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "RANK\tBOX\tRELIABLE\tANSWERED\tFAILED\tABANDONED\tCHATS\tWITHIN 3 S\tP50 MS\tP90 MS\tBEFORE\tRECORD FROM\tNEEDS")
-			for _, p := range on {
-				_, _ = fmt.Fprintln(tw, strings.Join(p.row(win.of(p), win.title == "All time"), "\t"))
-			}
-			_ = tw.Flush() // into b, which takes every write
+	fmt.Fprintf(&b, "Every shared model by its score, which the pool's order follows. Test boxes, disabled boxes and calls with a box's own key are left out.\n"+
+		"SCORE, SERVED, FAILED, LEFT and WAITED run since the box was created or last reset. STANDARD is seconds for a standard job: 300 answer tokens, one image,\n"+
+		"300 characters of speech or 10 s of audio. RANKED is SCORE with the model's SIZE part in it, for chat. A model ranks from %d counted calls, and an owner sees a\n"+
+		"position once %d boxes rank on its list. RELIABLE, 7 DAYS, IN 3 S, P50 and P90 are the history the owner sees, which a reset leaves alone. A dash stands for no record, or too few calls.\n",
+		perfMinCalls, perfMinBoxes)
+	if book.loadOnly {
+		b.WriteString("health-order is off: the pool orders by load alone.\n")
+	}
+	for _, work := range workNames {
+		list := rows[work.kind]
+		if len(list) == 0 {
+			continue
 		}
+		slices.SortStableFunc(list, func(x, y perfRow) int {
+			return cmp.Or(trueFirst(x.position > 0, y.position > 0), cmp.Compare(x.position, y.position), cmp.Compare(y.overall, x.overall), strings.Compare(x.box, y.box))
+		})
+		fmt.Fprintf(&b, "\n%s\n", work.name)
+		tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "RANK\tBOX\tMODEL\tSCORE\tSIZE\tRANKED\tSERVED\tFAILED\tLEFT\tWAITED\tSTANDARD\tRELIABLE\t7 DAYS\tIN 3 S\tP50 MS\tP90 MS\tNOTE")
+		for _, r := range list {
+			_, _ = fmt.Fprintln(tw, strings.Join(r.cells(), "\t"))
+		}
+		_ = tw.Flush() // into b, which takes every write
 	}
 	if _, err := io.WriteString(out, b.String()); err != nil {
 		return fmt.Errorf("writing the performance list failed: %w", err)
@@ -559,46 +588,43 @@ func adminPerformance(ctx context.Context, st *store.Store, rest []string, out i
 	return nil
 }
 
-// row is one box's line in admin performance over w.
-func (p *perfBox) row(w *perfWindow, allTime bool) []string {
-	var judged, timed []int64
-	before := 0
-	for _, m := range p.models {
-		judged, timed, before = append(judged, m.judged), append(timed, m.timed), before+m.before
+// perfRow is one line of admin performance.
+type perfRow struct {
+	rankedModel
+	view perfModelView
+}
+
+// dashed is v through show, or a dash when the figure is missing.
+func dashed[T any](v *T, show func(T) string) string {
+	if v == nil {
+		return "-"
 	}
-	from := earliest(judged...)
-	v := w.view(from != nil, earliest(timed...) != nil)
-	count := func(n *int) string {
-		if n == nil {
-			return "-"
-		}
-		return strconv.Itoa(*n)
+	return show(*v)
+}
+
+func (r perfRow) cells() []string {
+	one := func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
+	pct := func(v float64) string { return one(v) + "%" }
+	rank, s, a := "-", r.view.Score, r.view.AllTime
+	if r.position > 0 {
+		rank = strconv.Itoa(r.position)
 	}
-	share := func(f *float64) string {
-		if f == nil {
-			return "-"
-		}
-		return strconv.FormatFloat(*f, 'f', 1, 64) + "%"
+	return []string{rank, r.box, r.model, one(s.Score), dashed(s.SizePct, func(v int) string { return strconv.Itoa(v) + "%" }), one(tenth(r.overall)),
+		strconv.Itoa(s.Answered), strconv.Itoa(s.Failed), strconv.Itoa(s.Abandoned),
+		(time.Duration(s.WaitedS) * time.Second).String(), dashed(s.StandardS, func(v float64) string { return one(v) + " s" }),
+		dashed(a.Reliability, pct), dashed(r.view.LastWeek.Reliability, pct), dashed(a.QuickShare, pct),
+		dashed(a.P50MS, strconv.Itoa), dashed(a.P90MS, strconv.Itoa), r.note()}
+}
+
+// note says why a model does not rank, or is out of the pool; a dash for one that ranks.
+func (r rankedModel) note() string {
+	switch {
+	case r.outside == outsideBlank:
+		return "outside the pool: the card lists no endpoint and no model on it chats; its owner updates ct-agent"
+	case r.outside == outsideUnlisted:
+		return "outside the pool for this work: the card does not list it"
+	case r.position == 0:
+		return fmt.Sprintf("%d of %d calls", r.score.counted, perfMinCalls)
 	}
-	rank, since, needs, old := "-", "-", []string{}, "-"
-	if w.rank > 0 {
-		rank = strconv.Itoa(w.rank)
-	}
-	if from != nil {
-		since = from.Format("2006-01-02")
-	}
-	if v.CallsNeeded > 0 {
-		needs = append(needs, fmt.Sprintf("%d calls", v.CallsNeeded))
-	}
-	if v.KeysNeeded > 0 {
-		needs = append(needs, fmt.Sprintf("%d keys", v.KeysNeeded))
-	}
-	if len(needs) == 0 {
-		needs = []string{"-"}
-	}
-	if allTime {
-		old = strconv.Itoa(before)
-	}
-	return []string{rank, p.name, share(v.Reliability), count(v.Answered), count(v.Failed), count(v.Abandoned), count(v.Timed),
-		share(v.QuickShare), count(v.P50MS), count(v.P90MS), old, since, strings.Join(needs, ", ")}
+	return "-"
 }

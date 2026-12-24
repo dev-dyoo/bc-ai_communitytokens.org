@@ -38,7 +38,7 @@ type healthAnswer func(a *fakeAgent, f proto.Frame) int
 func newHealthPool(t *testing.T, opts ...func(*proto.Card)) *healthPool {
 	t.Helper()
 	p := &healthPool{log: &logLines{}}
-	p.gwEnv = newGatewayEnv(t, newFakeClock(), quietHub, func(g *Gateway) { g.hub.logf = p.log.logf })
+	p.gwEnv = newGatewayEnv(t, newFakeClock(), quietHub, func(g *Gateway) { g.hub.logf, g.random = p.log.logf, takeTurns() })
 	for name, h := range map[string]*atomic.Value{"box-bad": &p.bad, "box-good": &p.good} {
 		h.Store(healthAnswer(func(*fakeAgent, proto.Frame) int { return http.StatusOK }))
 		card := unifiedCard("host-"+name, []string{healthModel, "flux"}, []string{"chat", "images"}, opts...)
@@ -52,6 +52,21 @@ func newHealthPool(t *testing.T, opts ...func(*proto.Card)) *healthPool {
 	}
 	p.key = issueConsumerKey(t, p.gwEnv)
 	return p
+}
+
+// takeTurns is a draw for two free boxes that gives equal ones the first place in turn, and a box
+// whose score is 1.3 times the other's both times.
+func takeTurns() func() float64 {
+	var n atomic.Int64
+	return func() float64 { return []float64{0.6, 0.4, 0.4, 0.6}[(n.Add(1)-1)%4] }
+}
+
+// readScores reads what is new in the ledger, as the background read does every scoreEvery.
+func (e *gwEnv) readScores() {
+	e.t.Helper()
+	if err := e.gw.readScores(e.t.Context()); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 // post sends one call: to box's own host, or to the pool when box is "".
@@ -83,15 +98,18 @@ func (p *healthPool) seed(n int, u store.Usage) {
 	}
 }
 
-// fresh gives the subtest t the pool with no record: no ledger rows, no covered failures, and the
-// gateway's last health read out of date. One environment then serves a whole table of cases.
+// fresh gives the subtest t the pool with no record: no ledger rows, no covered failures and no
+// reading of them. One environment then serves a whole table of cases.
 func (p *healthPool) fresh(t *testing.T) {
 	t.Helper()
 	parent := p.t
 	p.t = t
 	t.Cleanup(func() { p.t = parent })
-	p.exec(`DELETE FROM usage; DELETE FROM relay_failures`)
-	p.clock.set(p.clock.Now().Add(healthEvery))
+	p.exec(`DELETE FROM usage; DELETE FROM relay_failures; UPDATE boxes SET health_since=0`)
+	p.gw.performance.mu.Lock()
+	p.gw.performance.ledger = perfLedger{}
+	p.gw.performance.mu.Unlock()
+	p.clock.set(p.clock.Now().Add(time.Second))
 }
 
 // word is the row of a served chat whose first answer word came ms after its slot.
@@ -107,14 +125,22 @@ func fault(status int, isFault bool) store.Usage {
 // abandoned is the row of a chat its caller left after a long wait with no answer.
 func abandoned() store.Usage {
 	u := fault(499, false)
-	u.Abandoned = true
+	u.Abandoned, u.DurationMS = true, 60_000
 	return u
 }
 
-// turns sends two pool calls, one after the other, and names the boxes that answered. The pool
-// starts each call one box further on, so two equal boxes get one each.
+// answered is the row of a chat served in secs seconds with tokens answer tokens, in one body.
+func answered(secs, tokens int) store.Usage {
+	u := fault(200, false)
+	u.DurationMS, u.CompletionTokens = secs*1000, &tokens
+	return u
+}
+
+// turns reads the ledger, sends two pool calls one after the other, and names the boxes that
+// answered. Two equal boxes get one each (takeTurns).
 func (p *healthPool) turns(model, path string) string {
 	p.t.Helper()
+	p.readScores()
 	var boxes []string
 	for range 2 {
 		boxes = append(boxes, p.post(p.t.Context(), "", path, model).want(p.t, 200).hdr.Get("X-CT-Box"))
@@ -126,17 +152,18 @@ func (p *healthPool) turns(model, path string) string {
 const (
 	normalTurns = "box-bad box-good"
 	goesLast    = "box-good box-good"
-	slowWord    = int(healthWordLine/time.Millisecond) + 1
 )
 
-// TestPoolTriesUnhealthyBoxLast (#391): a box and model that failed more than one call in
-// healthFaultOneIn, failed or was left waiting on more than one in healthBadOneIn, or whose usual
-// first answer word comes after healthWordLine, is tried after every ordinary box. What says nothing
-// about the box leaves its turns alone: too few calls, the caller's own errors, 429, other cancels,
-// slow media and slow answers in one body.
-func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
-	image := word(false, 10*slowWord)
-	image.Model, image.MediaKind = "flux", store.MediaKindImage
+// TestPoolOrderFollowsTheScore (#408): of two free boxes the one with the better record is drawn
+// first. Failures, slow answers and long waits cost a box its turns, on that model alone. What says
+// nothing about the box leaves them: the caller's own errors, 429 and short cancels.
+func TestPoolOrderFollowsTheScore(t *testing.T) {
+	image := func(secs int) store.Usage {
+		one := 1.0
+		u := fault(200, false)
+		u.Model, u.MediaKind, u.MediaUnit, u.MediaQty, u.DurationMS = "flux", store.MediaKindImage, store.MediaUnitImage, &one, secs*1000
+		return u
+	}
 	p := newHealthPool(t)
 	for _, tc := range []struct {
 		name  string
@@ -145,12 +172,10 @@ func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
 		want  string
 	}{
 		{"no record", func(*healthPool) {}, "", normalTurns},
-		{"three faults in six calls", func(p *healthPool) { p.seed(3, fault(502, true)); p.seed(3, fault(200, false)) }, "", goesLast},
-		{"two faults in six calls", func(p *healthPool) { p.seed(2, fault(502, true)); p.seed(4, fault(200, false)) }, "", normalTurns},
-		{"five calls, all faults", func(p *healthPool) { p.seed(5, fault(502, true)) }, "", normalTurns},
-		{"faults on another model", func(p *healthPool) { u := fault(502, true); u.Model = "flux"; p.seed(6, u) }, "", normalTurns},
-		{"covered relay failures", func(p *healthPool) {
-			for range 6 {
+		{"three failures", func(p *healthPool) { p.seed(3, fault(502, true)) }, "", goesLast},
+		{"failures on another model", func(p *healthPool) { u := fault(502, true); u.Model = "flux"; p.seed(6, u) }, "", normalTurns},
+		{"covered failures", func(p *healthPool) {
+			for range 3 {
 				if err := p.st.RecordRelayFailure(p.t.Context(), p.clock.Now(), "box-bad", healthModel); err != nil {
 					p.t.Fatal(err)
 				}
@@ -161,27 +186,11 @@ func TestPoolTriesUnhealthyBoxLast(t *testing.T) {
 				p.seed(6, fault(status, false))
 			}
 		}, "", normalTurns},
-		{"cancels hide no faults", func(p *healthPool) { p.seed(6, fault(502, true)); p.seed(13, fault(499, false)) }, "", goesLast},
-		{"four of six calls abandoned", func(p *healthPool) { p.seed(4, abandoned()); p.seed(2, fault(200, false)) }, "", goesLast},
-		{"half the calls abandoned", func(p *healthPool) { p.seed(3, abandoned()); p.seed(3, fault(200, false)) }, "", normalTurns},
-		{"five calls, all abandoned", func(p *healthPool) { p.seed(5, abandoned()); p.seed(1, fault(499, false)) }, "", normalTurns},
-		{"five faults and five abandoned", func(p *healthPool) { p.seed(5, fault(502, true)); p.seed(5, abandoned()) }, "", goesLast},
-		{"a quarter each", func(p *healthPool) {
-			p.seed(2, fault(502, true))
-			p.seed(2, abandoned())
-			p.seed(4, fault(200, false))
-		}, "", normalTurns},
-		{"abandoned calls hide no faults", func(p *healthPool) {
-			p.seed(5, fault(502, true)) // 5 of 14 is past the fault line, and 6 of 15 is short of half
-			p.seed(9, fault(200, false))
-			p.seed(1, abandoned())
-		}, "", goesLast},
-		{"slow streamed chat", func(p *healthPool) { p.seed(6, word(true, slowWord)) }, "", goesLast},
-		{"streamed chat on the line", func(p *healthPool) { p.seed(6, word(true, slowWord-1)) }, "", normalTurns},
-		{"half the chats slow", func(p *healthPool) { p.seed(3, word(true, slowWord)); p.seed(3, word(true, 900)) }, "", normalTurns},
-		{"five slow chats", func(p *healthPool) { p.seed(5, word(true, slowWord)); p.seed(5, fault(200, false)) }, "", normalTurns},
-		{"slow answers in one body", func(p *healthPool) { p.seed(6, word(false, slowWord)) }, "", normalTurns},
-		{"slow images", func(p *healthPool) { p.seed(6, image) }, "flux", normalTurns},
+		{"one chat abandoned after a minute", func(p *healthPool) { p.seed(1, abandoned()) }, "", goesLast},
+		{"slow answers", func(p *healthPool) { p.seed(6, answered(40, 300)) }, "", goesLast},
+		{"answers as fast as the start", func(p *healthPool) { p.seed(6, answered(10, 300)) }, "", normalTurns},
+		{"slow images", func(p *healthPool) { p.seed(6, image(240)) }, "flux", goesLast},
+		{"images at the usual pace", func(p *healthPool) { p.seed(6, image(60)) }, "flux", normalTurns},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p.fresh(t)
@@ -204,9 +213,8 @@ func TestHealthRecord(t *testing.T) {
 		name string
 		run  func(t *testing.T, p *healthPool)
 	}{
-		{"the box gets its turns back", unhealthyBoxGetsItsTurnsBack},
+		{"the box gets its turns back", boxGetsItsTurnsBack},
 		{"health-order", healthOrderSwitch},
-		{"the read is cached", healthReadIsCached},
 		{"box-health-reset", boxHealthReset},
 		{"box-health", adminBoxHealthTable},
 		{"public routes", boxHealthStaysOffPublicRoutes},
@@ -238,6 +246,7 @@ func TestUnhealthyBoxStillServes(t *testing.T) {
 func TestIdleUnhealthyBoxTakesOverflow(t *testing.T) {
 	p := newHealthPool(t, func(c *proto.Card) { c.Slots = 1 })
 	p.seed(6, fault(502, true))
+	p.readScores()
 	entered, gate := make(chan struct{}, 4), make(chan struct{})
 	p.good.Store(healthAnswer(func(*fakeAgent, proto.Frame) int { entered <- struct{}{}; <-gate; return 200 }))
 	held := make(chan string, 1)
@@ -262,25 +271,25 @@ func TestIdleUnhealthyBoxTakesOverflow(t *testing.T) {
 	}
 }
 
-// unhealthyBoxGetsItsTurnsBack (#391): results older than healthWindow count for nothing, so
-// the box gets normal turns again without an operator.
-func unhealthyBoxGetsItsTurnsBack(t *testing.T, p *healthPool) {
+// boxGetsItsTurnsBack (#408): a failure weighs half as much two days later, so a box that failed
+// gets its turns back with no operator and no new call.
+func boxGetsItsTurnsBack(t *testing.T, p *healthPool) {
 	t.Helper()
 	t0 := p.clock.Now()
 	p.seed(6, fault(502, true))
 	for _, tc := range []struct {
 		after time.Duration
 		want  string
-	}{{0, goesLast}, {healthWindow, goesLast}, {healthWindow + healthEvery, normalTurns}} {
+	}{{0, goesLast}, {scoreHalfLife, goesLast}, {4 * scoreHalfLife, normalTurns}} {
 		p.clock.set(t0.Add(tc.after))
 		if got := p.turns(healthModel, pathChatCompletions); got != tc.want {
-			t.Errorf("%v after the faults two calls went to %q, want %q", tc.after, got, tc.want)
+			t.Errorf("%v after the failures two calls went to %q, want %q", tc.after, got, tc.want)
 		}
 	}
 }
 
-// healthOrderSwitch (#391): admin health-order off gives every box normal turns within
-// healthEvery, with no restart, and on puts the order back.
+// healthOrderSwitch (#391): admin health-order off orders the pool by load alone from the next read
+// of the ledger, with no restart, and on puts the scores back.
 func healthOrderSwitch(t *testing.T, p *healthPool) {
 	t.Helper()
 	p.seed(6, fault(502, true))
@@ -289,7 +298,6 @@ func healthOrderSwitch(t *testing.T, p *healthPool) {
 		if got := p.turns(healthModel, pathChatCompletions); got != want {
 			t.Errorf("%s two calls went to %q, want %q", when, got, want)
 		}
-		p.clock.set(p.clock.Now().Add(healthEvery))
 	}
 	step("by default", goesLast)
 	if out := p.mustAdmin("health-order", "off"); !strings.Contains(out, "off") {
@@ -305,59 +313,40 @@ func healthOrderSwitch(t *testing.T, p *healthPool) {
 	}
 }
 
-// healthReadIsCached (#391): however many pool calls arrive at once, the ledger is read once
-// in healthEvery.
-func healthReadIsCached(t *testing.T, p *healthPool) {
-	t.Helper()
-	burst := func() {
-		var wg sync.WaitGroup
-		for range 6 {
-			wg.Go(func() { p.post(t.Context(), "", pathChatCompletions, healthModel) })
-		}
-		wg.Wait()
-	}
-	reads := func() int {
-		p.gw.health.mu.Lock()
-		defer p.gw.health.mu.Unlock()
-		return p.gw.health.reads
-	}
-	before := reads()
-	burst()
-	p.clock.set(p.clock.Now().Add(healthEvery - time.Second))
-	burst()
-	if n := reads() - before; n != 1 {
-		t.Errorf("%d reads within healthEvery, want 1", n)
-	}
-	p.clock.set(p.clock.Now().Add(time.Second))
-	burst()
-	if n := reads() - before; n != 2 {
-		t.Errorf("%d reads after healthEvery, want 2", n)
-	}
-}
-
-// TestHealthReadFails (#391): when the ledger cannot be read, the pool orders its boxes by load
-// alone and logs one line per read.
-func TestHealthReadFails(t *testing.T) {
+// TestScoreReadFails (#408): when the ledger cannot be read, the pool keeps the scores it has, and
+// the background read logs one line until a read succeeds.
+func TestScoreReadFails(t *testing.T) {
 	p := newHealthPool(t)
 	p.seed(6, fault(502, true))
 	if got := p.turns(healthModel, pathChatCompletions); got != goesLast {
 		t.Fatalf("two calls went to %q, want %q", got, goesLast)
 	}
 	p.exec(`ALTER TABLE relay_failures RENAME TO gone`)
-	p.clock.set(p.clock.Now().Add(healthEvery))
-	if got := p.turns(healthModel, pathChatCompletions); got != normalTurns {
-		t.Errorf("with the read failing two calls went to %q, want %q", got, normalTurns)
+	lines := func() (n int) {
+		p.log.mu.Lock()
+		defer p.log.mu.Unlock()
+		for _, l := range p.log.lines {
+			if strings.Contains(l, "box scores") {
+				n++
+			}
+		}
+		return n
 	}
-	p.log.mu.Lock()
-	defer p.log.mu.Unlock()
-	n := 0
-	for _, l := range p.log.lines {
-		if strings.Contains(l, "box health") {
-			n++
+	p.gw.StartScores(t.Context())
+	waitFor(t, "the failed read's line", func() bool { return lines() == 1 })
+	for range 2 {
+		if got := p.post(t.Context(), "", pathChatCompletions, healthModel).want(t, 200).hdr.Get("X-CT-Box"); got != "box-good" {
+			t.Errorf("with the read failing a call went to %q, want box-good", got)
 		}
 	}
-	if n != 1 {
-		t.Errorf("%d box health lines logged, want 1: %q", n, p.log.lines)
+	p.exec(`ALTER TABLE gone RENAME TO relay_failures`)
+	was := p.gw.performance.book.Load()
+	waitFor(t, "a read once the ledger is back", func() bool {
+		p.clock.Advance(scoreEvery)
+		return p.gw.performance.book.Load() != was
+	})
+	if n := lines(); n != 1 {
+		t.Errorf("%d box scores lines logged, want 1", n)
 	}
 }
 
@@ -535,6 +524,7 @@ func TestAutoFitComesBeforeHealth(t *testing.T) {
 	u := fault(502, true)
 	u.Model = "flux"
 	p.seed(6, u)
+	p.readScores()
 	for i := range 2 {
 		if r := p.post(t.Context(), "", pathImagesGenerations, "auto"); r.status != 200 || r.hdr.Get("X-CT-Box") != "box-bad" {
 			t.Errorf("call %d: %d from %q, want 200 from box-bad, the one box with an image model", i, r.status, r.hdr.Get("X-CT-Box"))
@@ -548,28 +538,42 @@ func TestAutoFitComesBeforeHealth(t *testing.T) {
 	}
 }
 
-// TestQueuedCallJoinsTheShorterQueue (#391): when every box is busy, a call queues by load alone, so
-// it waits no longer behind a box's record than it did before there was one.
-func TestQueuedCallJoinsTheShorterQueue(t *testing.T) {
-	p := newHealthPool(t, func(c *proto.Card) { c.Slots = 1 })
-	p.seed(6, fault(502, true))
-	entered, gate := make(chan struct{}, 8), make(chan struct{})
-	hold := healthAnswer(func(*fakeAgent, proto.Frame) int { entered <- struct{}{}; <-gate; return 200 })
-	p.bad.Store(hold)
-	p.good.Store(hold)
-	var wg sync.WaitGroup
-	send := func(box string) { wg.Go(func() { p.post(t.Context(), box, pathChatCompletions, healthModel) }) }
-	for _, box := range []string{"box-bad", "box-good", "box-good", "box-good"} {
-		send(box)
+// TestQueuedCallJoinsTheBestQueue (#408): when every box is busy a call queues where the score, with
+// the calls already there counted in, is best: the shorter queue of two equal boxes, and the longer
+// one of a good box over a bad one's.
+func TestQueuedCallJoinsTheBestQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		bad  int // failures on box-bad's record
+		want string
+	}{{"equal boxes", 0, "box-bad"}, {"a bad box with the shorter queue", 6, "box-good"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newHealthPool(t, func(c *proto.Card) { c.Slots = 1 })
+			p.seed(tc.bad, fault(502, true))
+			p.readScores()
+			entered, gate := make(chan struct{}, 8), make(chan struct{})
+			hold := healthAnswer(func(*fakeAgent, proto.Frame) int { entered <- struct{}{}; <-gate; return 200 })
+			p.bad.Store(hold)
+			p.good.Store(hold)
+			var wg sync.WaitGroup
+			send := func(box string) { wg.Go(func() { p.post(t.Context(), box, pathChatCompletions, healthModel) }) }
+			for _, box := range []string{"box-bad", "box-good", "box-good", "box-good"} {
+				send(box)
+			}
+			waitFor(t, "both boxes busy, two calls queued on box-good", func() bool { return len(entered) == 2 && p.hub.Queue("box-good") == 2 })
+			send("")
+			waitFor(t, "the pool call to queue", func() bool { return p.hub.Queue("box-good")+p.hub.Queue("box-bad") == 3 })
+			got := "box-good"
+			if p.hub.Queue("box-bad") == 1 {
+				got = "box-bad"
+			}
+			if got != tc.want {
+				t.Errorf("the pool call queued on %s, want %s", got, tc.want)
+			}
+			close(gate)
+			wg.Wait()
+		})
 	}
-	waitFor(t, "both boxes busy, two calls queued on box-good", func() bool { return len(entered) == 2 && p.hub.Queue("box-good") == 2 })
-	send("")
-	waitFor(t, "the pool call to queue", func() bool { return p.hub.Queue("box-good")+p.hub.Queue("box-bad") == 3 })
-	if n := p.hub.Queue("box-bad"); n != 1 {
-		t.Errorf("box-bad's queue holds %d calls and box-good's %d, want the pool call on box-bad, the shorter", n, p.hub.Queue("box-good"))
-	}
-	close(gate)
-	wg.Wait()
 }
 
 // stalledWriter is a caller who stops reading: each write waits out WriteTimeout and fails, and the
@@ -820,14 +824,14 @@ func TestCallersLeavingAtTheirTimeout(t *testing.T) {
 	if got := p.turns(healthModel, pathChatCompletions); got != goesLast {
 		t.Errorf("two calls went to %q, want %q", got, goesLast)
 	}
-	line := `(?m)^box-bad\s+qwen3:8b\s+16\s+0 of 2 \(-\)\s+14 of 16 \(88%\)\s+0\s+0\s+0\s+-\s+-\s+0 failed and 14 abandoned of 16 calls$`
+	line := `(?m)^box-bad +qwen3:8b +16 +0 of 2 \(-\) +14 of 16 \(88%\) +0 +0 +0 +- +- +[1-4]\.\d +16 +- +\d\.\d% +16 of 20 calls$`
 	if out := p.mustAdmin("box-health"); !regexp.MustCompile(line).MatchString(out) {
 		t.Errorf("box-health lacks a line matching %q:\n%s", line, out)
 	}
 }
 
-// boxHealthReset (#391): admin box-health-reset gives one box its normal turns back within
-// healthEvery, for all its models, and clears its figures. Other boxes keep their record, the
+// boxHealthReset (#391, #408): admin box-health-reset, run by a second process, puts one box back on
+// the starting score at the pool's next read, for all its models. Other boxes keep their record, the
 // public ledger keeps its rows, and new failures count as usual.
 func boxHealthReset(t *testing.T, p *healthPool) {
 	t.Helper()
@@ -852,16 +856,15 @@ func boxHealthReset(t *testing.T, p *healthPool) {
 	if out, err := p.admin("box-health-reset", "box-bad"); err != nil || !strings.Contains(out, "box-bad") {
 		t.Fatalf("box-health-reset printed %q, error %.80v", out, err)
 	}
-	if out := p.mustAdmin("box-health"); strings.Contains(out, "box-bad") || !strings.Contains(out, "box-good") {
+	if out := p.mustAdmin("box-health"); !regexp.MustCompile(`(?m)^box-bad +qwen3:8b +0 .* 45\.0 +0 +- +47\.7% +0 of 20 calls$`).MatchString(out) {
 		t.Errorf("box-health after the reset:\n%s", out)
 	}
 	if got := string(p.do("GET", "/api/ledger", nil).want(t, 200).body); got != ledger {
 		t.Errorf("the reset changed the public ledger:\n got %s\nwant %s", got, ledger)
 	}
-	p.clock.set(p.clock.Now().Add(healthEvery))
+	p.clock.set(p.clock.Now().Add(scoreEvery))
 	check("after the reset", normalTurns)
 	failSix()
-	p.clock.set(p.clock.Now().Add(healthEvery))
 	check("after new failures", goesLast)
 
 	if _, err := p.admin("box-health-reset", "nobody"); err == nil || err.Error() != "no box nobody" {
@@ -914,24 +917,22 @@ func TestAdvertises(t *testing.T) {
 	}
 }
 
-// adminBoxHealthTable (#391): admin box-health prints each box and model's calls, faults with their
-// share, cancels, and p50 and p90 to the first answer word with their count, a dash where there are
-// too few, and why a box goes last. The reason follows the pool's own window whatever HOURS is.
+// adminBoxHealthTable (#391, #408): admin box-health prints, per box and model, how the calls of the
+// last HOURS hours ended, and the score the pool orders by, with the calls it rests on, the engine's
+// tokens a second and the share of auto's first tries.
 func adminBoxHealthTable(t *testing.T, p *healthPool) {
 	t.Helper()
 	t0 := p.clock.Now()
 	p.seed(4, fault(502, true))
-	p.seed(4, fault(200, false))
+	p.seed(16, answered(10, 300))
 	p.seed(1, abandoned())
 	p.seed(14, fault(499, false))
 	p.seed(2, fault(400, false))
-	for _, u := range []store.Usage{word(true, 16_000), word(true, 17_000), word(true, 18_000), word(true, 19_000), word(true, 20_000), word(true, 21_000)} {
+	for _, ms := range []int{16_000, 17_000, 18_000, 19_000, 20_000, 21_000} {
+		u := word(true, ms)
 		u.Box = "box-good"
 		p.seed(1, u)
 	}
-	few := fault(502, true)
-	few.Box, few.Model = "box-good", "flux"
-	p.seed(1, few)
 	want := func(out string, lines ...string) {
 		t.Helper()
 		for _, l := range lines {
@@ -940,20 +941,16 @@ func adminBoxHealthTable(t *testing.T, p *healthPool) {
 			}
 		}
 	}
-	bad := `box-bad\s+qwen3:8b\s+25\s+4 of 8 \(50%\)\s+1 of 9 \(11%\)\s+14\s+2\s+0\s+-\s+-\s+`
-	good := `box-good\s+qwen3:8b\s+6\s+0 of 6 \(0%\)\s+0 of 6 \(0%\)\s+0\s+0\s+6\s+18000\s+21000\s+`
+	const score = ` +\d\d\.\d`
 	want(p.mustAdmin("box-health"),
-		`BOX\s+MODEL\s+CALLS\s+FAULTS\s+ABANDONED\s+CANCELS\s+OTHER\s+CHATS\s+P50 MS\s+P90 MS\s+GOES LAST`,
-		bad+`4 of 8 calls failed through the box`,
-		good+`the usual first answer word took 18\.0 s, past 15 s`,
-		`box-good\s+flux\s+1\s+1 of 1 \(-\)\s+0 of 1 \(-\)\s+0\s+0\s+0\s+-\s+-\s+-`)
-
+		`BOX +MODEL +CALLS +FAULTS +ABANDONED +CANCELS +OTHER +CHATS +P50 MS +P90 MS +SCORE +COUNTED +TOK/S +AUTO +NOTE`,
+		`box-bad +qwen3:8b +37 +4 of 20 \(20%\) +1 of 21 \(5%\) +14 +2 +0 +- +-`+score+` +21 +30\.0 +\d+\.\d% +-`,
+		`box-good +qwen3:8b +6 +0 of 6 \(0%\) +0 of 6 \(0%\) +0 +0 +6 +18000 +21000`+score+` +6 +- +\d+\.\d% +6 of 20 calls`,
+		`box-good +flux +0 +0 of 0 \(-\) +0 of 0 \(-\) +0 +0 +0 +- +- +45\.0 +0 +- +50\.0% +0 of 20 calls`)
 	p.clock.set(t0.Add(2 * time.Hour))
-	want(p.mustAdmin("box-health", "1"), `box-bad\s+qwen3:8b\s+0\s+0 of 0 \(-\)\s+0 of 0 \(-\)\s+0\s+0\s+0\s+-\s+-\s+4 of 8 calls failed through the box`)
+	want(p.mustAdmin("box-health", "1"), `box-bad +qwen3:8b +0 +0 of 0 .*`+score+` +21 +30\.0 .*`)
 	p.mustAdmin("health-order", "off")
-	want(p.mustAdmin("box-health"), `.*health-order is off.*`, bad+`4 of 8 calls failed through the box`)
-	p.clock.set(t0.Add(healthWindow + time.Hour))
-	want(p.mustAdmin("box-health", "48"), bad+`-`, good+`-`)
+	want(p.mustAdmin("box-health"), `health-order is off.*`)
 
 	for _, args := range [][]string{{"box-health", "0"}, {"box-health", "x"}, {"box-health", "8761"}, {"box-health", "1", "2"}} {
 		if _, err := p.admin(args...); err == nil || !strings.Contains(err.Error(), "box-health takes") {

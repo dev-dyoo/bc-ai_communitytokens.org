@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -18,105 +18,16 @@ import (
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-// The lines a box and model's record is held to (ADR 0054, which gives the reason for each). Past
-// any one the pool tries the pair after every ordinary candidate.
+// The waits, from the slot, that make leaving a chat with no answer abandonment (leftBlame).
 const (
-	healthWindow     = 24 * time.Hour   // results older than this count for nothing: the way back
-	healthMinCalls   = 6                // fewer judged calls, or fewer timed chats, give no verdict
-	healthFaultOneIn = 3                // more than one judged call in this many failed through the box
-	healthWordLine   = 15 * time.Second // the median first answer word, from the slot, comes later than this
-	healthBadOneIn   = 2                // more than one judged call in this many failed or was abandoned
-	healthWaitLine   = 60 * time.Second // the wait, from the slot, that makes leaving a chat in one body abandonment; a stream's is healthWordLine
-	healthEvery      = 15 * time.Second // the pool reads the record and the switch at most once in this time
+	healthWordLine = 15 * time.Second // for a stream
+	healthWaitLine = 60 * time.Second // for an answer in one body, which shows nothing until it ends
 )
 
 type boxModel struct{ box, model string }
 
-// healthState is the pool's copy of which boxes go last. One call in healthEvery reads the ledger
-// for it; the calls that arrive during the read order by the copy before it.
-type healthState struct {
-	mu    sync.Mutex
-	at    time.Time           // when the last read began; zero before the first
-	last  map[boxModel]string // why each goes last; replaced whole by each read, and never changed once stored
-	order poolOrder           // what that read found
-	reads int                 // reads so far, for tests
-}
-
-// poolOrder says how the pool orders boxes since the last read of the record.
-type poolOrder int
-
-const (
-	orderUnknown poolOrder = iota // no read has ended yet, or the last one failed
-	orderHealth                   // boxes past a line go last
-	orderPlain                    // admin health-order is off: every box gets normal turns
-)
-
-// goLast is the boxes and models the pool tries last, with the reason for each (pastLine). It is
-// empty while admin health-order is off, and after a read that failed, which leaves the order to
-// load alone; the poolOrder tells the three apart.
-func (g *Gateway) goLast(ctx context.Context) (map[boxModel]string, poolOrder) {
-	h, now := &g.health, g.now()
-	h.mu.Lock()
-	if age := now.Sub(h.at); !h.at.IsZero() && age >= 0 && age < healthEvery {
-		defer h.mu.Unlock()
-		return h.last, h.order
-	}
-	h.at = now // the calls behind this one take the copy at hand
-	h.reads++
-	h.mu.Unlock()
-
-	last, order, err := readGoLast(ctx, g.st, now)
-	if err != nil {
-		g.hub.logf("box health: %v; the pool orders by load alone", err)
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.last, h.order = last, order
-	return last, order
-}
-
-func readGoLast(ctx context.Context, st *store.Store, now time.Time) (map[boxModel]string, poolOrder, error) {
-	v, err := st.Setting(ctx, settingHealthOrder)
-	if err != nil {
-		return nil, orderUnknown, err
-	}
-	if !healthOrderOn(v) {
-		return nil, orderPlain, nil
-	}
-	tallies, err := st.BoxHealth(ctx, now.Add(-healthWindow))
-	if err != nil {
-		return nil, orderUnknown, err
-	}
-	last := map[boxModel]string{}
-	for _, t := range tallies {
-		if why := pastLine(t); why != "" {
-			last[boxModel{t.Box, t.Model}] = why
-		}
-	}
-	return last, orderHealth, nil
-}
-
 // healthOrderOn reads a health_order setting: on for anything but "0", unset included.
 func healthOrderOn(v string) bool { return v != "0" }
-
-// pastLine says why a box and model with record t goes last, or "" when it is ordinary. Other
-// cancels and the calls that say nothing about the box (store.HealthTally.Other) count on neither
-// side. The fault line leaves abandoned calls out of its total, so they cannot hide a fault rate
-// past it; the second line counts the two together.
-func pastLine(t store.HealthTally) string {
-	if n := t.Served + t.Faults; n >= healthMinCalls && t.Faults*healthFaultOneIn > n {
-		return fmt.Sprintf("%d of %d calls failed through the box", t.Faults, n)
-	}
-	if n := t.Served + t.Faults + t.Abandoned; n >= healthMinCalls && (t.Faults+t.Abandoned)*healthBadOneIn > n {
-		return fmt.Sprintf("%d failed and %d abandoned of %d calls", t.Faults, t.Abandoned, n)
-	}
-	if len(t.WordMS) >= healthMinCalls {
-		if p50 := nearestRank(t.WordMS, 50); p50 > int(healthWordLine/time.Millisecond) {
-			return fmt.Sprintf("the usual first answer word took %.1f s, past %.0f s", float64(p50)/1000, healthWordLine.Seconds())
-		}
-	}
-	return ""
-}
 
 // blame is what a call's end says about its box, for the box's record alone.
 type blame int
@@ -191,7 +102,7 @@ func (p *Proxy) relayFault(ctx context.Context, box string, err error) bool {
 // is the caller's mistake: the model's name must fit the endpoint, or the endpoint must be the
 // card's only one.
 func advertises(caps []string, model, reqCap string) bool {
-	eff := effectiveCapabilities(caps)
+	eff := poolCapabilities(caps, []proto.Model{{Name: model}})
 	if !slices.Contains(eff, reqCap) {
 		return false
 	}
@@ -201,18 +112,18 @@ func advertises(caps []string, model, reqCap string) bool {
 	return len(eff) == 1 || capModelRE[reqCap].MatchString(model)
 }
 
-// shareOf prints k of n with its share, a dash when n is under healthMinCalls.
+// shareOf prints k of n with its share, a dash when n is under perfMinShare.
 func shareOf(k, n int) string {
-	if n < healthMinCalls {
+	if n < perfMinShare {
 		return fmt.Sprintf("%d of %d (-)", k, n)
 	}
 	return fmt.Sprintf("%d of %d (%d%%)", k, n, int(math.Round(100*float64(k)/float64(n))))
 }
 
 // adminBoxHealth runs admin box-health [HOURS]: per box and model over the last HOURS hours (24 by
-// default), test rows left out, how the calls ended, the time to the first answer word, and why the
-// pool tries the box last. The reason comes from the pool's own window, healthWindow, whatever
-// HOURS is. The figures are for the operator, and no public route serves them (ADR 0035).
+// default), test rows left out, how the calls ended and the time to the first answer word, with the
+// score the pool orders by. The score reads the whole ledger, whatever HOURS is. The figures are
+// for the operator, and no public route serves them (ADR 0035).
 func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.Writer, now time.Time) error {
 	hours, err := hoursArg("box-health", rest)
 	if err != nil {
@@ -223,11 +134,12 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 	if err != nil {
 		return err
 	}
-	judged, err := st.BoxHealth(ctx, now.Add(-healthWindow))
-	if err != nil {
+	var p perfState
+	if err := p.read(ctx, st, now); err != nil {
 		return err
 	}
-	v, err := st.Setting(ctx, settingHealthOrder)
+	book := p.book.Load()
+	shares, err := idleShares(ctx, st, book)
 	if err != nil {
 		return err
 	}
@@ -235,11 +147,9 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 	for _, t := range shown {
 		listed[boxModel{t.Box, t.Model}] = true
 	}
-	why := map[boxModel]string{}
-	for _, t := range judged {
-		k := boxModel{t.Box, t.Model}
-		if why[k] = pastLine(t); why[k] != "" && !listed[k] { // quiet for HOURS and still last
-			shown = append(shown, store.HealthTally{Box: t.Box, Model: t.Model})
+	for k := range book.models { // quiet for HOURS, and still scored
+		if !listed[k] {
+			shown = append(shown, store.HealthTally{Box: k.box, Model: k.model})
 		}
 	}
 	slices.SortStableFunc(shown, func(a, b store.HealthTally) int {
@@ -249,28 +159,78 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 	var b strings.Builder
 	fmt.Fprintf(&b, "Calls since %s (%d hours), or since the box's last box-health-reset, test boxes left out. Times run from "+
 		"the call's slot on the box to the first answer word of a streamed chat.\nABANDONED is chats the caller left with no answer "+
-		"after %.0f s streamed or %.0f s in one body. A dash stands for fewer than %d calls. GOES LAST reads the last %.0f hours.\n",
-		since.UTC().Format("2006-01-02 15:04 UTC"), hours, healthWordLine.Seconds(), healthWaitLine.Seconds(), healthMinCalls, healthWindow.Hours())
-	if !healthOrderOn(v) {
-		b.WriteString("health-order is off: the pool gives every box normal turns, and GOES LAST says what on would do.\n")
+		"after %.0f s streamed or %.0f s in one body. A dash stands for fewer than %d calls. SCORE is what the pool orders by, on COUNTED calls\n"+
+		"since the box was created or reset, whatever HOURS is. TOK/S is the engine's own token count over the answers' time. AUTO is the share of first tries\n"+
+		"for auto a connected box gets while every box is idle.\n",
+		since.UTC().Format("2006-01-02 15:04 UTC"), hours, healthWordLine.Seconds(), healthWaitLine.Seconds(), perfMinShare)
+	if book.loadOnly {
+		b.WriteString("health-order is off: the pool orders by load alone, and SCORE and AUTO say what on would do.\n")
 	}
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "BOX\tMODEL\tCALLS\tFAULTS\tABANDONED\tCANCELS\tOTHER\tCHATS\tP50 MS\tP90 MS\tGOES LAST")
+	_, _ = fmt.Fprintln(tw, "BOX\tMODEL\tCALLS\tFAULTS\tABANDONED\tCANCELS\tOTHER\tCHATS\tP50 MS\tP90 MS\tSCORE\tCOUNTED\tTOK/S\tAUTO\tNOTE")
 	for _, t := range shown {
+		k := boxModel{t.Box, t.Model}
 		n := t.Served + t.Faults
-		p50, p90, reason := "-", "-", why[boxModel{t.Box, t.Model}]
-		if len(t.WordMS) >= healthMinCalls {
+		p50, p90, tokens, share, note := "-", "-", "-", "-", "-"
+		if len(t.WordMS) >= perfMinShare {
 			p50, p90 = strconv.Itoa(nearestRank(t.WordMS, 50)), strconv.Itoa(nearestRank(t.WordMS, 90))
 		}
-		if reason == "" {
-			reason = "-"
+		if m := p.ledger.models[k]; m != nil && m.record.tokenSeconds > 0 {
+			tokens = strconv.FormatFloat(float64(m.record.tokens)/m.record.tokenSeconds, 'f', 1, 64)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n", t.Box, t.Model, n+t.Abandoned+t.Cancels+t.Other,
-			shareOf(t.Faults, n), shareOf(t.Abandoned, n+t.Abandoned), t.Cancels, t.Other, len(t.WordMS), p50, p90, reason)
+		if s, ok := shares[k]; ok {
+			share = strconv.FormatFloat(100*s, 'f', 1, 64) + "%"
+		}
+		score := book.of(t.Box, t.Model)
+		if r, ok := book.models[k]; ok {
+			score, note = r.score, r.note()
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%.1f\t%d\t%s\t%s\t%s\n", t.Box, t.Model, n+t.Abandoned+t.Cancels+t.Other,
+			shareOf(t.Faults, n), shareOf(t.Abandoned, n+t.Abandoned), t.Cancels, t.Other, len(t.WordMS), p50, p90, score.value(0), score.counted, tokens, share, note)
 	}
 	_ = tw.Flush() // into b, which takes every write
 	if _, err := io.WriteString(out, b.String()); err != nil {
 		return fmt.Errorf("writing the box health failed: %w", err)
 	}
 	return nil
+}
+
+// idleShares is how often each connected box, on the model "auto" picks there, would be the first
+// one tried for each kind of work while every box is idle.
+func idleShares(ctx context.Context, st *store.Store, book *scoreBook) (map[boxModel]float64, error) {
+	boxes, err := st.ListBoxes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	connected, err := st.ConnectedBoxes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[boxModel]float64{}
+	for _, work := range workNames {
+		var cands []unifiedCandidate
+		for _, b := range boxes {
+			var c proto.Card
+			_ = json.Unmarshal([]byte(b.CardJSON), &c)
+			caps := capabilitiesForCard(c)
+			if b.Disabled || b.SwitchedOff || isTest(b.Name) || !connected[b.Name] || !slices.Contains(poolCapabilities(caps, c.Models), work.kind) {
+				continue
+			}
+			if m := pickAutoModel(c.Models, work.kind, caps, nil); m != "" {
+				cands = append(cands, unifiedCandidate{box: b.Name, model: m, snap: boxSnapshot{models: c.Models}})
+			}
+		}
+		weigh(cands, book, work.kind, true)
+		if slices.ContainsFunc(cands, func(c unifiedCandidate) bool { return c.fits }) {
+			cands = slices.DeleteFunc(cands, func(c unifiedCandidate) bool { return !c.fits })
+		}
+		weights, sum := drawWeights(cands), 0.0
+		for _, w := range weights {
+			sum += w
+		}
+		for i, c := range cands {
+			out[boxModel{c.box, c.model}] += weights[i] / sum
+		}
+	}
+	return out, nil
 }
