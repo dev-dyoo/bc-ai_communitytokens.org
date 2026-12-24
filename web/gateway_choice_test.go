@@ -20,7 +20,7 @@ func TestGatewayChoiceStartsTheForm(t *testing.T) {
 		last = i
 	}
 	for _, want := range []string{`call("GET", "/api/constellation")`, `card.href = origin + "/#share-your-computer";`,
-		`card.rel = "noopener noreferrer";`, `part("bdi", "gateway-name"`, `part("bdi", "gateway-place"`,
+		`card.rel = "noopener noreferrer";`, `part("bdi", "gateway-name"`, `part("bdi", "gateway-place"`, `part("span", "gateway-id", "ID: " + gw.id)`,
 		`call("POST", "/api/enroll/start"`} {
 		if !strings.Contains(app, want) {
 			t.Errorf("app.js lacks %q", want)

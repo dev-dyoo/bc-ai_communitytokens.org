@@ -122,6 +122,10 @@
       card.append(el);
     };
     part("bdi", "gateway-name", gw.name || gw.id || siteHost);
+    // A gateway sets its own name. Its id is fixed at the hub from enrollment on.
+    if (!gw.self && typeof gw.id === "string" && gw.id) {
+      part("span", "gateway-id", "ID: " + gw.id);
+    }
     if (typeof gw.location === "string" && gw.location) {
       part("bdi", "gateway-place", gw.location);
     }

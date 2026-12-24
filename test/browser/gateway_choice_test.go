@@ -6,17 +6,24 @@ package browser
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/security"
+	"github.com/chromedp/chromedp"
 
 	"github.com/past5/communitytokens.org/internal/gateway"
 )
@@ -67,12 +74,12 @@ func joinHub(t *testing.T, s *chatSite, id, name, place, origin string, online b
 	post("/api/constellation/heartbeat", enrolled.Token, gateway.ConstellationHeartbeatReq{Payload: string(hb), Signature: gateway.SignConstellationPayload(priv, hb)})
 }
 
-// choices reads the list as one line a gateway: its name, place, state, address, and the link's
+// choices reads the list as one line a gateway: its name, id, place, state, address, and the link's
 // address or "chosen" or "no link".
 const choices = `[...document.querySelectorAll("#gateway-list > li")].map((li) => {
 	const a = li.querySelector("a");
 	const t = (s) => li.querySelector(s) ? li.querySelector(s).textContent : "";
-	return [t(".gateway-name"), t(".gateway-place"), t(".gateway-state"), t(".gateway-host"),
+	return [t(".gateway-name"), t(".gateway-id"), t(".gateway-place"), t(".gateway-state"), t(".gateway-host"),
 		a ? a.href + " " + a.rel + " " + (a.target || "same tab") : li.querySelector('[aria-current="true"]') ? "chosen" : "no link"].join("|");
 }).join("\n")`
 
@@ -106,7 +113,7 @@ func TestGatewayChoice(t *testing.T) {
 			p := newChatTab(t, vp)
 			p.open(s.origin + "/")
 			p.wait("the list", listed, 10*time.Second)
-			if got, want := p.eval("choices", choices), "Vancouver Community Gateway||Online, 0 of 0 boxes online|"+host(s.origin)+"|chosen"; got != want {
+			if got, want := p.eval("choices", choices), "Vancouver Community Gateway|||Online, 0 of 0 boxes online|"+host(s.origin)+"|chosen"; got != want {
 				t.Errorf("one gateway:\n%s\nwant\n%s", got, want)
 			}
 			if got, want := p.eval("the form's gateway", enrollsOn), "This form enrolls on Vancouver Community Gateway, "+host(s.origin)+"."; got != want {
@@ -119,9 +126,9 @@ func TestGatewayChoice(t *testing.T) {
 			p.open(s.origin + "/?ref=friendbox")
 			p.wait("the list", listed, 10*time.Second)
 			want := strings.Join([]string{
-				"Vancouver Community Gateway||Online, 0 of 0 boxes online|" + host(s.origin) + "|chosen",
-				"Frankfurt Community Gateway|Frankfurt|Online, 2 of 5 boxes online|" + host(peer.origin) + "|" + peer.origin + "/#share-your-computer noopener noreferrer same tab",
-				"<b>Singapore</b>\u202e|Singapore|Offline, 0 of 0 boxes online|singapore.example.org|no link",
+				"Vancouver Community Gateway|||Online, 0 of 0 boxes online|" + host(s.origin) + "|chosen",
+				"Frankfurt Community Gateway|ID: frankfurt|Frankfurt|Online, 2 of 5 boxes online|" + host(peer.origin) + "|" + peer.origin + "/#share-your-computer noopener noreferrer same tab",
+				"<b>Singapore</b>\u202e|ID: singapore|Singapore|Offline, 0 of 0 boxes online|singapore.example.org|no link",
 			}, "\n")
 			if got := p.eval("choices", choices); got != want {
 				t.Errorf("three gateways:\n%s\nwant\n%s", got, want)
@@ -185,5 +192,68 @@ func TestGatewayChoice(t *testing.T) {
 				t.Error(pr)
 			}
 		})
+	}
+}
+
+// TestGatewayChoiceBadAddresses: on an https page, as production serves it, an entry of the list
+// becomes a link only when its address is a bare https origin. An http one, one with a user, a path,
+// a query or a fragment, and a javascript: or data: one are left out and counted.
+func TestGatewayChoiceBadAddresses(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	entries := []map[string]any{{"id": "self", "self": true, "name": "Vancouver Community Gateway", "public_url": "https://communitytokens.org",
+		"status": "online", "open_to_members": true}}
+	for id, u := range map[string]string{
+		"good":       "https://frankfurt.example.org",
+		"plain-http": "http://frankfurt.example.org",
+		"with-user":  "https://communitytokens.org@evil.example.org",
+		"with-path":  "https://frankfurt.example.org/enroll",
+		"with-query": "https://frankfurt.example.org/?a=b",
+		"with-hash":  "https://frankfurt.example.org/#x",
+		"script":     "javascript:document.title='owned'",
+		"data":       "data:text/html,owned",
+		"relative":   "/enroll",
+		"empty":      "",
+	} {
+		entries = append(entries, map[string]any{"id": id, "name": id, "public_url": u, "status": "online", "open_to_members": true})
+	}
+	list, err := json.Marshal(map[string]any{"gateways": entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var site http.Handler
+	startChatSiteWith(t, func(h http.Handler) http.Handler {
+		site = h
+		return h
+	})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/constellation" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(list)
+			return
+		}
+		site.ServeHTTP(w, r)
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // Chrome's first tries refuse the test certificate
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	p := newChatTab(t, chatViewport{name: "gateways-bad-1280x900", width: 1280, height: 900, scale: 1})
+	p.do("accept the test server's certificate", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, security.SetIgnoreCertificateErrors, security.SetIgnoreCertificateErrorsParams{Ignore: true})
+		return err
+	}))
+	p.open("https://" + chatDomain + ":" + srv.URL[strings.LastIndex(srv.URL, ":")+1:] + "/")
+	p.wait("the list", `document.querySelectorAll("#gateway-list > li").length > 0`, 10*time.Second)
+	if got := p.eval("the page's scheme", `location.protocol`); got != "https:" {
+		t.Fatalf("the page is on %s", got)
+	}
+	got := p.eval("the links", `[...document.querySelectorAll("#gateway-list > li")].map((li) => li.querySelector(".gateway-name").textContent + " " +
+		(li.querySelector("a") ? li.querySelector("a").href : "no link")).join("\n")`)
+	if want := "Vancouver Community Gateway no link\ngood https://frankfurt.example.org/#share-your-computer"; got != want {
+		t.Errorf("the list shows:\n%s\nwant\n%s", got, want)
+	}
+	if got, want := p.text("#gateway-status"), "9 more gateways are listed on the dashboard."; got != want {
+		t.Errorf("status %q, want %q", got, want)
 	}
 }

@@ -889,6 +889,7 @@ a.gateway-option .gateway-name {
   text-decoration: underline;
 }
 
+.gateway-id,
 .gateway-host {
   font-family: var(--mono);
 }
