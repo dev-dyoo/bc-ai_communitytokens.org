@@ -19,7 +19,7 @@ and the landing page.
 
 - **The pool answers any origin.** `/v1` on `gateway.<domain>` and on the apex
   sends `Access-Control-Allow-Origin: *`, on preflights, answers and refusals.
-- **No browser credentials.** The answer never sends
+- **The key is the only credential.** The answer never sends
   `Access-Control-Allow-Credentials`. A call is known by the key in its
   `Authorization` header, which a page has to be given. The gateway sets no
   cookie, so another site has nothing of a visitor's to use.
