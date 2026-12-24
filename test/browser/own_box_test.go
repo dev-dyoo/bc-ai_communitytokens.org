@@ -68,6 +68,18 @@ func TestOwnBoxWindows(t *testing.T) {
 	}
 	performed(t, s, "young", "qwen3.5:4b", now, 12, 1200)
 	performed(t, s, "young", "qwen3.5:4b", now, 1, 0)
+	keys["both"] = enrollCardOverHTTP(t, s, "both", "", proto.Card{Hostname: "host-both", Engine: proto.EngineInfo{Name: "Ollama"},
+		Models: []proto.Model{{Name: "qwen3.5:9b"}}, Hardware: card.Hardware, Capabilities: []string{"chat", "speech"}})
+	performed(t, s, "both", "qwen3.5:9b", now, 20, 9500)
+	for i := range 3 {
+		served, spoken := false, 300.0
+		if err := s.st.InsertUsage(t.Context(), store.Usage{ID: "speech-" + strconv.Itoa(i), TS: now, Box: "both", KeyID: "k1", Model: "qwen3.5:9b", Status: 200, DurationMS: 2000,
+			BoxFault: &served, Work: "speech", MediaKind: store.MediaKindSpeech, MediaUnit: store.MediaUnitCharacter, MediaQty: &spoken}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys["embed"] = enrollCardOverHTTP(t, s, "embed", "", proto.Card{Hostname: "host-embed", Engine: proto.EngineInfo{Name: "Ollama"},
+		Models: []proto.Model{{Name: "nomic-embed-text"}}, Hardware: card.Hardware, Capabilities: []string{"chat"}})
 	keys["blank"] = enrollCardOverHTTP(t, s, "blank", "", proto.Card{Hostname: "host-blank", Engine: proto.EngineInfo{Name: "bridge"},
 		Models: []proto.Model{{Name: "z-image-turbo"}}, Hardware: card.Hardware})
 
@@ -121,16 +133,17 @@ func TestOwnBoxWindows(t *testing.T) {
 				t.Errorf("the focus is on %q, want PerformanceRanking.exe's title", got)
 			}
 			// 192 of 200 answered; 180 of 192 first words within 3 s. The second model left the card.
-			has("#own-perf", "Apple M4 Max", "40 cores", "48 GB", "qwen3.5:4b: chat", "Position2nd of 5for chat", "180 of 180",
-				"A standard answer", "300 answer tokens", "Reliability96.0%96.0%", "Calls answered192192", "180 of 192 (93.7%)",
+			has("#own-perf", "Apple M4 Max", "40 cores", "48 GB", "qwen3.5:4b: chat", "Position2nd of 6for chat", "180 of 180",
+				"A standard answer4.0 s300 answer tokens", "Reliability96.0%96.0%", "Calls answered192192", "180 of 192 (93.7%)",
 				"Half of first words came within0.94 s", "9 in 10 first words came within", "qwen3.5:35b-a3b-instruct",
-				"A new box starts at 45", "A failed call counts too, also one that another box took over.")
-			hasNot("#own-perf", "percentile", "Median", "Pool turns", "NaN", "undefined", "null")
+				"A new box starts at 45", "With few new calls any score drifts back toward 45",
+				"gets the calls the others have no room for", "A failed call counts too, also one that another box took over.")
+			hasNot("#own-perf", "every free box keeps", "about", "percentile", "Median", "Pool turns", "NaN", "undefined", "null")
 			hasNot("#own-hw", "keep-alive", "refresh catalog.json")
 			has("#own-hw", "Usable for models", "estimated from the memory", "Ollama (Metal)", "ollama pull", "Fits with room to spare",
 				"Source: Artificial Analysis (https://artificialanalysis.ai)", "do not represent the views or endorsement of Artificial Analysis",
 				"reads the hardware each time it starts")
-			if got, want := strings.Join(strings.Fields(p.text("#own-top-chat")), " "), "1st apr 2nd sev (your box) 3rd bob 3rd cleo 3rd dan"; got != want {
+			if got, want := strings.Join(strings.Fields(p.text("#own-top-chat")), " "), "1st apr 2nd sev (your box) 3rd both 4th bob 4th cleo"; got != want {
 				t.Errorf("the top boxes read %q, want %q: positions and names alone", got, want)
 			}
 			checkCode(t, p)
@@ -144,7 +157,7 @@ func TestOwnBoxWindows(t *testing.T) {
 			// Close goes to the taskbar and back; closing the second clears both.
 			p.click("#own-perf-window .tb-close")
 			p.click(".taskbar button")
-			p.wait("the window back with its figures", opened+` && document.querySelector("#own-perf").textContent.includes("2nd of 5")`, 5*time.Second)
+			p.wait("the window back with its figures", opened+` && document.querySelector("#own-perf").textContent.includes("2nd of 6")`, 5*time.Second)
 			p.click("#own-perf-window .tb-close")
 			p.click("#own-hw-window .tb-close")
 			p.wait("closing both clears the page", cleared, 5*time.Second)
@@ -181,6 +194,17 @@ func TestOwnBoxWindows(t *testing.T) {
 			p.wait("the young box's windows", opened, 10*time.Second)
 			has("#own-perf", "Position–New: 13 of 20 calls. 7 more show its position.", "12 of 13", "Calls answered1212", "12 of 12 (100.0%)")
 			p.snap("below-the-line", "#own-perf-window")
+			visit("both")
+			enter(keys["both"])
+			p.wait("the windows of a box with two kinds of work", opened, 10*time.Second)
+			has("#own-perf", "qwen3.5:9b: chat", "20 of 20", "qwen3.5:9b: speech", "New: 3 of 20 calls. 17 more show its position.", "3 of 3",
+				"A standard answer–300 characters of speech: it shows once 6 calls are timed", "qwen3.5:9b, chat", "qwen3.5:9b, speech")
+			p.snap("two-kinds", "#own-perf-window")
+			visit("embed")
+			enter(keys["embed"])
+			p.wait("the windows of an embedding box", opened, 10*time.Second)
+			has("#own-perf", "nomic-embed-text", "The pool does not score this kind of model, so it has no position.")
+			hasNot("#own-perf", "The score joins", "starts at 45")
 			visit("blank")
 			enter(keys["blank"])
 			p.wait("the blank card's windows", opened, 10*time.Second)

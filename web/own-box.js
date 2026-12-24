@@ -168,7 +168,8 @@
       ["Calls answered", s.counted_calls > 0 ? num(s.answered) + " of " + num(s.counted_calls) : DASH, s.failed > 0 ? num(s.failed) + " failed" : ""],
     ];
     if (work.job) {
-      rows.push(["A standard answer", isNum(s.standard_s) ? "about " + unbroken(s.standard_s.toFixed(1) + " s") : DASH, work.job]);
+      const known = isNum(s.standard_s);
+      rows.push(["A standard answer", known ? unbroken(s.standard_s.toFixed(1) + " s") : DASH, work.job + (known ? "" : ": it shows once " + num(r.lines.share) + " calls are timed")]);
     }
     if (m.kind === "chat") {
       rows.push(["Lost to long waits", s.abandoned > 0 ? span(s.waited_s) : unbroken("0 s"), s.abandoned > 0 ? plural(s.abandoned, "chat", "chats") + " callers gave up on" : ""]);
@@ -194,18 +195,24 @@
     for (const m of scored) {
       nodes.push(...modelScore(m, r));
     }
+    for (const m of models.filter((x) => x.shared && !x.kind)) {
+      nodes.push(el("h3", "", text(m.model)), el("p", "", "The pool does not score this kind of model, so it has no position."));
+    }
 
     const notes = [
-      "The score joins the share of calls your box answers with the time it takes for a standard answer. A new box starts at 45, as if it had served 5 calls.",
-      "The pool tries better scores first more often, and every free box keeps some calls. A low score climbs back by itself: a call counts half as much after 2 days.",
+      "The score joins the share of calls your box answers with the time it takes for a standard answer. A new box starts at 45, as if it had served 5 calls at a middling pace. Those 5 count in the score and in no other figure here.",
+      "The pool tries better scores first more often. A box far below the best free one gets the calls the others have no room for.",
+      "With few new calls any score drifts back toward 45: a low one climbs and a high one sinks. A call counts half as much after 2 days.",
     ];
     if (chats) {
-      notes.push("The time runs from when your box takes a call to its last word. A chat its caller left after a long wait with no answer adds that wait.");
+      notes.push("The time runs from when your box takes a call to its last word. In the score, a chat its caller left after a long wait with no answer adds that wait.");
       notes.push("When a caller lets the pool choose the model (auto), a larger chat model counts for more. The position for chat includes that.");
     }
     notes.push("Test calls and calls with your own key do not count. A failed call counts too, also one that another box took over.");
     notes.push("After a repair, the operator can put your box back on the starting score. The history below stays as it is.");
-    nodes.push(notesList(notes));
+    if (scored.length > 0) {
+      nodes.push(notesList(notes));
+    }
 
     for (const top of Array.isArray(r.top_boxes) ? r.top_boxes : []) {
       nodes.push(...topBoxes(top));
@@ -230,7 +237,8 @@
       nodes.push(...table("own-models-title", "History by model", heads, models.map((m) => {
         const a = m.all_time;
         const w = m.last_7_days;
-        const cells = [text(m.model), two(pct(a.reliability_pct), pct(w.reliability_pct))];
+        const kinds = models.filter((x) => x.model === m.model).length > 1; // the model's name alone would stand twice
+        const cells = [text(m.model) + (kinds ? ", " + (WORK[m.kind] || { name: text(m.kind) }).name : ""), two(pct(a.reliability_pct), pct(w.reliability_pct))];
         if (words) {
           cells.push(two(share(a), share(w)), two(time(a.p50_ms), time(w.p50_ms)), two(time(a.p90_ms), time(w.p90_ms)));
         }
