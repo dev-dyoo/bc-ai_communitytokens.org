@@ -163,7 +163,7 @@ flowchart LR
 | Enroll | Config store | reads an old token, saves the new config | `internal/agent/agent.go:762`, `:787-788` |
 | Status | Config store | reads | `internal/agent/agent.go:921` |
 | Run loop | Config store | reads at start and after a refused token | `internal/agent/agent.go:1006`, `:1269`, `:1276` |
-| Run loop | Run lock | takes before serving, naming the box in the lock file | `internal/agent/agent.go:1023-1031` |
+| Run loop | Run lock | takes before serving, naming the box and the gateway in the lock file | `internal/agent/agent.go:1023-1031` |
 | Enroll, Run loop | Engine client | `/api/show`; the native chat check, in `run` only | `internal/agent/agent.go:726-733`, `:726`, `:1097`, `:1149`; `internal/agent/ollama_native.go:824-842` |
 | Run loop | Engine client | on Ollama, while connected: `GET /api/ps`, the preload and the idle refreshes, both `POST /api/generate` | `internal/agent/warm.go:44-78`, `:80-160`; `internal/agent/keepalive.go:78-123` |
 | Run loop | WebSocket client | dials within 15 s | `internal/agent/agent.go:1326-1330` |
@@ -460,7 +460,7 @@ A list is written as `[]` when empty. An optional field is left out when it has 
 | `box_disabled` | the operator disabled the box |
 | `unsupported_version` | the gateway requires a newer `ct-agent` version and sent the reason and update command |
 | `confirm_timeout` | nobody pressed Confirm within 10 minutes |
-| `locked` | another run serves another box from this configuration |
+| `locked` | another run holds this configuration, and serves another box or gateway or does not say which |
 | `stopped` | a signal stopped the command before it finished |
 | `internal` | anything else |
 
@@ -522,10 +522,10 @@ ct-agent ships for windows/amd64 and windows/arm64 as `ct-agent-windows-<arch>.e
 | Path | `<config path>.lock` | `internal/agent/agent.go:1023` |
 | Mode | `0600`, created when missing | `internal/agent/lock_unix.go:19` |
 | Lock | `flock` exclusive and non-blocking, held until `run` returns or the process ends. On Windows, `LockFileEx` exclusive and failing at once, on one byte far past the contents, since a Windows lock also stops other handles reading the bytes it covers | `internal/agent/lock_unix.go:23`, `:34`; `internal/agent/lock_windows.go` |
-| Contents | The holder's process id and box name, as `PID BOX`; a reader takes up to 128 bytes | `internal/agent/lock_unix.go:26`, `:31-33` |
-| Taken already, for the same box | `another ct-agent run (process <pid>) is already serving <box> from <path> and takes any new enrollment saved there, so this run ends here`, and the run returns success, so a second install command ends with exit 0 while the open run reads the new enrollment (`reload`) | `internal/agent/agent.go:1023-1026`, `:1046-1065` |
-| Taken already, for another box | `another ct-agent run (process <pid>) is serving <old box> from <path>, which now names <box>: stop it, then run ct-agent run again` | `internal/agent/agent.go:1059-1061` |
-| Taken already, with no box in the lock | The older text: `another ct-agent run (process <pid>) is already serving <box> from <path>: stop it first, since two runs on one box token knock each other offline`; the lock file of an agent older than this change names no box | `internal/agent/agent.go:1063-1064` |
+| Contents | The holder's process id, box name and gateway, as `PID BOX SERVER`; a reader takes up to 1024 bytes. `run` empties it when it ends. `ct-agent` before 0.1.23 wrote `PID BOX` | `internal/agent/lock_unix.go:26`, `:31-33` |
+| Taken already, for the same box on the same gateway | `another ct-agent run (process <pid>) is already serving <box> from <path> and takes any new enrollment saved there, so this run ends here`, and the run returns success, so a second install command ends with exit 0 while the open run reads the new enrollment (`reload`) | `internal/agent/agent.go:1023-1026`, `:1046-1065` |
+| Taken already, for another box or gateway | `another ct-agent run (process <pid>) is serving <old box> on <old gateway>. <path> now names <box> on <gateway>. To serve that, restart ct-agent:`, then the commands: `ct-agent stop`, and the installed service's restart (`launchctl kickstart -k ...` or `systemctl --user restart ct-agent.service`) or `ct-agent run`. The run fails with the code `locked`. `enroll` prints the same after it saves the configuration | `lockedOut` in `internal/agent/agent.go`; `restartText` and `restartCommands` in `internal/agent/lifecycle.go` |
+| Taken already, with no gateway in the lock | As above, with `is serving <box>, and its lock file does not say on which gateway (ct-agent before 0.1.23 leaves that out)`; with no box either, `is open, and its lock file does not say which box it serves`. The open run may serve another gateway, so the run fails for the same box too | `restartText` in `internal/agent/lifecycle.go` |
 | Platforms | macOS, Linux and Windows; a build for another system takes no lock | `internal/agent/lock_unix.go:1`; `internal/agent/lock_windows.go:1`; `internal/agent/lock_other.go:1-7` |
 
 ### Secrets the agent handles

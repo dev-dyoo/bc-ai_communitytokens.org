@@ -280,7 +280,7 @@ sequenceDiagram
     newagent->>gateway: GET /api/enroll/token
     gateway-->>newagent: 200 with box token T2
     newagent->>cfg: save T2 through a temporary file and a rename
-    Note over newagent: install.sh starts ct-agent run, which finds the old run's lock for the same box,<br/>says the old run takes any new enrollment saved there, and exits 0
+    Note over newagent: install.sh starts ct-agent run, which finds the old run's lock for the same box and gateway,<br/>says the old run takes any new enrollment saved there, and exits 0
     oldrun->>cfg: read the configuration again
     cfg-->>oldrun: token T2 with the same server and box<br/>(a changed engine address or model list makes it read the engine again)
     oldrun->>gateway: dial /agent/connect with T2, then hello with the card
@@ -297,7 +297,7 @@ sequenceDiagram
 | 9 | 200 `{box, owner_key_kept: true, message, address}`; the page shows "This box keeps its owner key: the one you have still works." | `internal/gateway/enroll.go:603-606`, `web/app.js:366-370` |
 | 10, 11 | After its reconnect delay (1 s when the connection had lasted 15 s or more), the old run dials with T1 and gets 401, since Confirm cleared the hash. It prints that the gateway refused the token and waits again before reading the file | `internal/agent/agent.go:1441-1442`, `internal/agent/agent.go:1342-1346`, `internal/gateway/hub.go:482-485` |
 | 12 to 14 | The new enroll collects T2 on its next poll and saves it | `internal/gateway/enroll.go:625-653`, `internal/agent/agent.go:837-847`, `internal/agent/agent.go:130-138` |
-| after 14 | `install.sh` runs `exec ct-agent run`. The old run holds the lock, and the lock file names the box it serves. For the same box the new run prints `another ct-agent run (process <pid>) is already serving <box> from <path> and takes any new enrollment saved there, so this run ends here` and exits 0, so the install command ends well | `deploy/install.sh:121`, `internal/agent/agent.go:1108-1111`, `internal/agent/agent.go:1134-1146`, `internal/agent/lock_unix.go:14-35` |
+| after 14 | `install.sh` runs `exec ct-agent run`. The old run holds the lock, and the lock file names the box and the gateway it serves. For the same two the new run prints `another ct-agent run (process <pid>) is already serving <box> from <path> and takes any new enrollment saved there, so this run ends here` and exits 0, so the install command ends well. For another box or gateway, or a lock from `ct-agent` before 0.1.23, which names no gateway, it prints the commands that restart the agent and exits 1 (ADR 0063) | `deploy/install.sh:121`, `internal/agent/agent.go:1108-1111`, `internal/agent/agent.go:1134-1146`, `internal/agent/lock_unix.go:14-35` |
 | 15, 16 | The old run reads `config.json` again; while the file still holds T1 it reads it up to two more times, 3 s apart. It takes T2 when the server and box are unchanged. When the engine address or the shared models changed, it prints `<path> holds a new enrollment for <box>, sharing <models>; reading the engine again` and runs the start-up detection again before it connects; otherwise it prints that the file has a new box token | `internal/agent/agent.go:1351-1359`, `internal/agent/agent.go:1363-1409` |
 | 17, 18 | The old run connects with T2, sends `hello`, and gets `welcome` | `internal/agent/agent.go:1429-1468`, `internal/gateway/hub.go:472-558` |
 
