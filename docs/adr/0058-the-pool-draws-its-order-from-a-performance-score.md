@@ -164,7 +164,7 @@ than ADR 0054's rule. The floor is what lets a repaired box show itself.
 - **Always the best box first.** It gave the shortest waits in the simulation,
   nearly idled the slowest boxes and was slower to notice a repair.
 - **Taking a bad box out of the pool.** The maintainer ruled it out.
-- **No floor.** See "Measured": a box at the bottom would have no way to show
+- **A floor of 0.** See "Measured": a box at the bottom would have no way to show
   that it works again.
 - **A table of model tiers.** The size formula needs no upkeep.
 - **Queueing on a good full box while another is free.** An image call could
