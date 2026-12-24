@@ -424,3 +424,57 @@ func TestBlankCard(t *testing.T) {
 		t.Errorf("box-health does not say why kk-macbook is outside the pool:\n%s", out)
 	}
 }
+
+// TestPoolOrderRoute (#408): GET /api/pool/order gives a key the boxes and models for a kind of work
+// in the pool's order, drawn as a call's is, with the pool's filters and with nothing of the scores
+// behind it. It counts against the key's limits as a call does.
+func TestPoolOrderRoute(t *testing.T) {
+	e := newPerfEnv(t)
+	for _, name := range []string{"good", "bad", "resting", "off", "blank", "pic", "closed"} {
+		card := unifiedCard("host-"+name, []string{"m:7b"}, []string{"chat"})
+		switch name {
+		case "blank":
+			card = unifiedCard("host-"+name, []string{"z-image"}, nil)
+		case "pic":
+			card = unifiedCard("host-"+name, []string{"flux"}, []string{"images"})
+		case "closed":
+			card.VouchedOnly = true
+		}
+		en := e.enroll(name, card, "")
+		e.keys[name] = en.ownerKey
+		e.connectCard(name, en.token, true, &card)
+	}
+	e.mustAdmin("box-off", "off")
+	bad := fault(502, true)
+	bad.Model = "m:7b"
+	e.rows("bad", 6, bad)
+	e.readScores()
+	e.gw.replicaHealth.recordFailure("resting", "m:7b", proto.CapChat, false, false, e.clock.Now())
+	key := issueConsumerKey(t, e.gwEnv)
+	get := func(query, key string) apiResp {
+		t.Helper()
+		return e.do("GET", "/api/pool/order"+query, nil, "Authorization", "Bearer "+key)
+	}
+	r := get("?kind=chat", key).want(t, 200)
+	if got, want := strings.TrimSpace(string(r.body)), `{"kind":"chat","boxes":[{"box":"good","model":"m:7b"},{"box":"bad","model":"m:7b"},{"box":"resting","model":"m:7b"}]}`; got != want {
+		t.Errorf("the order is\n %s\nwant\n %s", got, want)
+	}
+	if cc := r.hdr.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control %q, want no-store", cc)
+	}
+	if got := string(get("?kind=chat", e.keys["closed"]).want(t, 200).body); !strings.Contains(got, `"closed"`) {
+		t.Errorf("the owner of a vouched-only box does not find it: %s", got)
+	}
+	if got := strings.TrimSpace(string(get("?kind=images", key).want(t, 200).body)); got != `{"kind":"images","boxes":[{"box":"pic","model":"flux"}]}` {
+		t.Errorf("for images: %s", got)
+	}
+	if got := strings.TrimSpace(string(get("?kind=videos", key).want(t, 200).body)); got != `{"kind":"videos","boxes":[]}` {
+		t.Errorf("with no box for it: %s", got)
+	}
+	get("?kind=poems", key).wantError(t, 400, "kind")
+	get("", key).wantError(t, 400, "kind")
+	get("?kind=chat", "ctk_unknown").wantError(t, 401, "invalid key")
+	e.mustAdmin("rate-limit", "1", "1")
+	e.clock.Advance(3 * time.Second) // past the limits' own cache
+	get("?kind=chat", key).wantError(t, 429, "rate limit")
+}

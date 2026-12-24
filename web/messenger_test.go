@@ -296,16 +296,16 @@ func TestChatBidiIsolation(t *testing.T) {
 	}
 }
 
-// TestChatAutoLabel: the pool's model menu names "auto" for what the router picks on each box, a
-// model the box has loaded, else its smallest chat model: "fastest available", with the count of
-// online boxes.
+// TestChatAutoLabel (#408, ADR 0058): the pool's model menu names "auto" for what the router weighs, a
+// box's speed, the calls it answers and its model's size: "best available", with the count of online
+// boxes.
 func TestChatAutoLabel(t *testing.T) {
 	js := readChat(t, "messenger.js")
-	if !strings.Contains(js, `return "auto (fastest available · " + n + (n === 1 ? " box" : " boxes") + ")";`) {
-		t.Error(`messenger.js does not label auto "fastest available" with the count of boxes`)
+	if !strings.Contains(js, `return "auto (best available · " + n + (n === 1 ? " box" : " boxes") + ")";`) {
+		t.Error(`messenger.js does not label auto "best available" with the count of boxes`)
 	}
-	if strings.Contains(js, "best available") {
-		t.Error(`messenger.js still says "best available"`)
+	if strings.Contains(js, "fastest available") {
+		t.Error(`messenger.js still says "fastest available"`)
 	}
 }
 
@@ -686,7 +686,7 @@ func TestChatPanelDeadlines(t *testing.T) {
 	js := readChat(t, "messenger.js")
 	for _, want := range []string{
 		`const PANEL_SIZE = 5;`, `const PANEL_ENOUGH = 2;`, `const PANEL_GRACE_MS = 8000;`,
-		`const PANEL_WAIT_MS = 45000;`, `const PANEL_LAST_WAIT_MS = 150000;`,
+		`const PANEL_ORDER_WAIT_MS = 2000;`, `const PANEL_WAIT_MS = 45000;`, `const PANEL_LAST_WAIT_MS = 150000;`,
 		`const SYNTHESIS_WAIT_MS = 45000;`, `const SYNTHESIS_TRIES = 3;`, `const VOICE_SPEECH_WAIT_MS = 60000;`,
 		`const VOICE_CHAT_WAIT_MS = 120000;`, `const VOICE_HEAR_WAIT_MS = 120000;`, `const VOICE_IMAGE_WAIT_MS = 300000;`,
 	} {

@@ -141,6 +141,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/boxes/{name}/performance", g.boxPerformance)
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
+	m.HandleFunc("GET /api/pool/order", g.poolOrder)
 	m.HandleFunc("GET /api/ledger", g.ledger)
 	m.HandleFunc("GET /api/stats", g.serveStats)
 	m.HandleFunc("GET /api/banter", g.getBanter)

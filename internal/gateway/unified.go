@@ -711,6 +711,51 @@ func (g *Gateway) orderByLoad(cands []unifiedCandidate, reqCap string, auto bool
 	return cands
 }
 
+// poolOrder serves GET /api/pool/order?kind=chat to any key the pool takes: the boxes and models an
+// "auto" call for that kind of work would try now, in an order drawn as the call's would be. A page
+// that asks several boxes at once, as the messenger's quorum does, takes its boxes from it. images=1
+// says that the call carries pictures. The answer holds no score, and the request counts against the
+// key's limits, so nobody can cheaply work the scores out from many draws.
+func (g *Gateway) poolOrder(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	key, ok := g.authKey(sctx, w, r, "pool order auth")
+	if !ok {
+		return
+	}
+	kind := r.URL.Query().Get("kind")
+	if _, ok := jobs[kind]; !ok {
+		writeError(w, http.StatusBadRequest, "kind takes chat, images, speech, transcriptions or videos")
+		return
+	}
+	ok, err := g.proxy.allow(sctx, key.ID, g.now())
+	if err != nil {
+		internalError(w, "pool order limit", err)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusTooManyRequests, "rate limit")
+		return
+	}
+	cands, _, _, err := g.unifiedCandidates(sctx, key, kind, unifiedModelAuto, false)
+	if err != nil {
+		internalError(w, "pool order", err)
+		return
+	}
+	type entry struct {
+		Box   string `json:"box"`
+		Model string `json:"model"`
+	}
+	out := struct {
+		Kind  string  `json:"kind"`
+		Boxes []entry `json:"boxes"`
+	}{kind, []entry{}}
+	healthy, cooled := g.orderPool(cands, kind, unifiedModelAuto, r.URL.Query().Get("images") == "1")
+	for _, c := range slices.Concat(healthy, cooled) {
+		out.Boxes = append(out.Boxes, entry{c.box, c.model})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // trueFirst compares two answers for a sort that puts true ahead of false.
 func trueFirst(a, b bool) int {
 	switch {

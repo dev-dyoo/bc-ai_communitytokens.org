@@ -132,6 +132,7 @@
   // more; PANEL_WAIT_MS after the calls went out the page goes on with any reply in hand; with
   // none, it takes the first to come until PANEL_LAST_WAIT_MS.
   const PANEL_SIZE = 5;
+  const PANEL_ORDER_WAIT_MS = 2000; // for the pool's order of the boxes; after it the page uses its own
   const PANEL_ENOUGH = 2;
   const PANEL_GRACE_MS = 8000;
   const PANEL_WAIT_MS = 45000;
@@ -935,7 +936,7 @@
       if (state.box && state.box.isPool) {
         if (name === "auto") {
           const n = state.box.onlineCount;
-          return "auto (fastest available · " + n + (n === 1 ? " box" : " boxes") + ")";
+          return "auto (best available · " + n + (n === 1 ? " box" : " boxes") + ")";
         }
         const count = state.box.modelReplicas ? (state.box.modelReplicas.get(name) || 0) : 0;
         return count > 1 ? isolated(name) + " (" + count + " boxes)" : isolated(name);
@@ -1122,13 +1123,13 @@
       const bearer = arguments.length > 2 ? arguments[2] : "";
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), READ_TIMEOUT);
-      const init = { cache: "no-store", signal: ctl.signal };
+      const init = { cache: "no-store", signal: ctl.signal, headers: {} };
+      if (bearer) {
+        init.headers.Authorization = "Bearer " + bearer;
+      }
       if (body !== undefined) {
         init.method = "POST";
-        init.headers = { "Content-Type": "application/json" };
-        if (bearer) {
-          init.headers.Authorization = "Bearer " + bearer;
-        }
+        init.headers["Content-Type"] = "application/json";
         init.body = JSON.stringify(body);
       }
       try {
@@ -2886,6 +2887,30 @@
       return free.length >= 3 ? free : free.concat(candidates.filter((b) => b.busy));
     }
 
+    // inPoolOrder puts the boxes in the order the gateway draws for the pool's next call, best boxes
+    // first more often (ADR 0058), with the model it names for each. A box it leaves out takes no call
+    // from this key now. Without an answer in PANEL_ORDER_WAIT_MS the boxes come back in the order
+    // own, the page's.
+    async function inPoolOrder(boxes, withImages, own) {
+      const url = "/api/pool/order?kind=chat" + (withImages ? "&images=1" : "");
+      const r = await Promise.race([
+        getJSON(url, undefined, key).catch(() => null),
+        new Promise((done) => setTimeout(done, PANEL_ORDER_WAIT_MS, null)),
+      ]);
+      const named = r && r.ok && r.data && Array.isArray(r.data.boxes) ? r.data.boxes : [];
+      const out = [];
+      for (const n of named) {
+        const b = boxes.find((x) => n && x.name === n.box);
+        if (!b || typeof n.model !== "string" || !n.model) {
+          continue;
+        }
+        const card = state.boxes.find((c) => c && c.name === b.name);
+        const model = card && Array.isArray(card.models) ? card.models.find((m) => m && m.name === n.model) : null;
+        out.push(Object.assign({}, b, { model: n.model, ctx: model && typeof model.context_length === "number" ? model.context_length : b.ctx }));
+      }
+      return out.length ? out : own;
+    }
+
     // askPanel runs ask(box, signal) on every box at once and resolves to the replies, quickest
     // first, and the boxes left behind, whose calls it ends. ask resolves to a reply, or to null
     // when the box gave none. The constants PANEL_* set how long it waits; stop ends it at once.
@@ -2923,6 +2948,10 @@
           late = true;
           check();
         }, PANEL_WAIT_MS), setTimeout(end, PANEL_LAST_WAIT_MS));
+        if (stop.aborted) { // stopped while the page was choosing the boxes
+          end();
+          return;
+        }
         for (const b of boxes) {
           open.set(b, new AbortController());
         }
@@ -3048,21 +3077,21 @@
         endVoiceTurn(p, "failed", "The chat boxes are all offline.");
         return;
       }
-      const panel = freeFirst(candidates).slice(0, PANEL_SIZE);
       const convo = convos[p.id];
       clearRetries(convo);
       if (!(opts && opts.skipUserLine)) {
         const label = rawLine && rawLine.startsWith("/") ? rawLine : ("/quorum " + effectivePrompt);
         line(p, "You", "you").textContent = label;
       }
-      note(p, "meta", "Quorum: asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " in parallel (" + panel.map((b) => b.name).join(", ") + ")...");
-      voiceWorking(p, "Asking " + panel.length + (panel.length === 1 ? " box..." : " boxes..."));
-      const waiting = startWaiting(p, "Running quorum across " + panel.map((b) => b.name).join(", "), state.box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
+      const panel = freeFirst(await inPoolOrder(candidates, attached.length > 0, candidates)).slice(0, PANEL_SIZE);
+      note(p, "meta", "Quorum: asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " in parallel (" + panel.map((b) => b.name).join(", ") + ")...");
+      voiceWorking(p, "Asking " + panel.length + (panel.length === 1 ? " box..." : " boxes..."));
+      const waiting = startWaiting(p, "Running quorum across " + panel.map((b) => b.name).join(", "), state.box);
       const t0 = performance.now();
       let ending = "done"; // how the turn ends in hands-free voice, and what the page says
       let words = "";
@@ -3253,8 +3282,7 @@
         }
         return b.ctx - a.ctx;
       });
-      const reviewers = pool.slice(0, 2);
-      if (!reviewers.length) {
+      if (!pool.length) {
         note(p, "system", "Online peer boxes are required to verify an answer.");
         endVoiceTurn(p, "failed", "The other boxes are offline, so the answer could not be checked.");
         return;
@@ -3264,13 +3292,14 @@
       if (opts && opts.userLine) {
         line(p, "You", "you").textContent = opts.userLine;
       }
-      voiceWorking(p, "Checking the answer with " + reviewers.length + (reviewers.length === 1 ? " box..." : " boxes..."));
-      const waiting = startWaiting(p, "Peer-reviewing across " + reviewers.map((b) => b.name).join(", "), state.box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
+      const reviewers = freeFirst(await inPoolOrder(pool, Array.isArray(images) && images.length > 0, pool)).slice(0, 2);
+      voiceWorking(p, "Checking the answer with " + reviewers.length + (reviewers.length === 1 ? " box..." : " boxes..."));
+      const waiting = startWaiting(p, "Peer-reviewing across " + reviewers.map((b) => b.name).join(", "), state.box);
       const t0 = performance.now();
       let ending = "done"; // how the turn ends in hands-free voice, and what the page says
       let words = "";
