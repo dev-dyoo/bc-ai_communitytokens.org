@@ -2,10 +2,12 @@ package gateway
 
 import (
 	"fmt"
+	mathrand "math/rand/v2"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -73,8 +75,8 @@ func (e *gwEnv) broken(box string) {
 
 // TestSpeedTuner (#392): 90 of a box's last 100 chats at 10 seconds or less for a standard answer,
 // from 3 keys. The time runs from the slot and goes by the answer's length. Chats with no token
-// count, pictures, the box's own calls and test calls are no part of the 100. The badge dates from
-// the end of the call that met the rule.
+// count, pictures, transcripts that report tokens, the box's own calls and test calls are no part of
+// the 100. The badge dates from the end of the call that met the rule.
 func TestSpeedTuner(t *testing.T) {
 	quick, slow := spent(10_000, 300, false), spent(10_001, 300, false)
 	for _, tc := range []struct {
@@ -119,6 +121,10 @@ func TestSpeedTuner(t *testing.T) {
 			e.ledgerRun(box, 20, test, threeKeys...)
 			e.ledgerRun(box, 20, fault(200, false), threeKeys...) // no token count
 			e.ledgerRun(box, 20, drawn(1), threeKeys...)
+			e.broken(box)
+			transcript := quick
+			transcript.Work = proto.CapTranscriptions
+			e.ledgerRun(box, 20, transcript, threeKeys...)
 		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -221,6 +227,7 @@ func TestUptimeHero(t *testing.T) {
 		{"at-the-mark", [][2]float64{{0, 100}, {108.4, open}}, 167.99, 168},
 		{"a-gap-too-long", [][2]float64{{0, 100}, {108.5, open}}, 268.09, 268.1}, // when the gap starts to leave the 7 days
 		{"late-start", [][2]float64{{20, open}}, 179.59, 179.6},
+		{"back-after-day-7", [][2]float64{{20, 170}, {171, open}}, 180.59, 180.6},
 		{"overlap", [][2]float64{{0, 80}, {0, 80}, {90, open}}, 249.59, 249.6},
 		{"long-ago", [][2]float64{{0, 200}}, 0, 168},
 		{"on-and-off", [][2]float64{{0, 50}, {55, 105}, {110, 160}, {165, 215}, {220, 270}, {275, 325}}, 1000, 0},
@@ -254,6 +261,57 @@ func TestUptimeHero(t *testing.T) {
 			e.wantPerformance(tc.name, "uptime-hero")
 			wantAt(t, e, tc.name, "uptime-hero", hour(tc.at))
 		})
+	}
+}
+
+// TestFirstStretch (#392): on random histories firstStretch gives the moment a count minute by minute
+// gives. Every edge is on a whole minute, so the first moment that meets the rule is on one too.
+func TestFirstStretch(t *testing.T) {
+	seeded := mathrand.New(mathrand.NewPCG(5, 6)) //nolint:gosec // G404: a test's draw
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	minute := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+	var never, first, later int
+	for range 20_000 {
+		stretch := 5 + seeded.IntN(20)
+		need := 1 + seeded.IntN(stretch)
+		from, to := seeded.IntN(5), 10+seeded.IntN(90)
+		online := make([]bool, to) // by minute, whether the box was connected in it
+		var spans []store.Span
+		for at := seeded.IntN(10); at < to; {
+			end := min(at+1+seeded.IntN(30), to)
+			spans = append(spans, store.Span{From: minute(at), To: minute(end)})
+			for m := at; m < end; m++ {
+				online[m] = true
+			}
+			at = end + 1 + seeded.IntN(8)
+		}
+		var want time.Time
+		for end := from + stretch; end <= to && want.IsZero(); end++ {
+			n := 0
+			for _, on := range online[end-stretch : end] {
+				if on {
+					n++
+				}
+			}
+			if n >= need {
+				want = minute(end)
+			}
+		}
+		switch {
+		case want.IsZero():
+			never++
+		case want.Equal(minute(from + stretch)):
+			first++
+		default:
+			later++
+		}
+		got, met := firstStretch(spans, minute(from), minute(to), time.Duration(stretch)*time.Minute, time.Duration(need)*time.Minute)
+		if !got.Equal(want) || met == want.IsZero() {
+			t.Fatalf("%d of %d minutes from %v to %v over %v: got %v, %t, want %v", need, stretch, minute(from), minute(to), spans, got, met, want)
+		}
+	}
+	if min(never, first, later) < 1000 {
+		t.Errorf("the draw is lopsided: %d never met it, %d at the first stretch, %d later", never, first, later)
 	}
 }
 
