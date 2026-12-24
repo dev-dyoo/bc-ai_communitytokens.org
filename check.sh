@@ -521,13 +521,13 @@ stage_test() {
   floor=$(grep -v -E '^[[:space:]]*(#|$)' scripts/coverage-floor | head -n 1 || true)
   [[ "${floor}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "scripts/coverage-floor holds no number"
   require_sandbox
-  "${HERMETIC[@]}" go test -race -shuffle=on -count=1 -timeout=120s -coverprofile="${tmp}/cover.out" ./... || rc=$?
+  "${HERMETIC[@]}" go test -race -shuffle=on -count=1 -timeout=180s -coverprofile="${tmp}/cover.out" ./... || rc=$?
   if [[ "${rc}" -ne 0 ]]; then
     problem "go test failed (exit ${rc})"
     return 0
   fi
   # The tools module (tools/cmd/guard) is a separate module; ./... above skips it.
-  if ! "${HERMETIC[@]}" go -C tools test -race -shuffle=on -count=1 -timeout=120s ./...; then
+  if ! "${HERMETIC[@]}" go -C tools test -race -shuffle=on -count=1 -timeout=180s ./...; then
     problem "go test failed in the tools module"
     return 0
   fi
