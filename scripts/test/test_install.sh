@@ -263,6 +263,19 @@ for bad in "-x" "abc;touch ${work}/pwned" "abc def" '$(id)'; do
 	expect "code ${bad}: nothing downloaded or run" untouched
 done
 
+# The message sends a producer back to the gateway they are enrolling at.
+for server in https://frankfurt.communitytokens.org https://frankfurt.communitytokens.org/ ""; do
+	page=${server:-https://communitytokens.org}
+	page=${page%/}
+	newhome
+	run_install "${home}" /bin/sh "CT_SERVER=${server}" --
+	expect "CT_SERVER '${server}': a missing code points to ${page}" failed_with "from ${page}: it ends with the code"
+	newhome
+	run_install "${home}" /bin/sh "CT_SERVER=${server}" -- "bad code!"
+	expect "CT_SERVER '${server}': a malformed code points to ${page}" failed_with "from ${page} again."
+	expect "CT_SERVER '${server}': nothing downloaded or run" untouched
+done
+
 # The checksum tool: either one works; with neither, nothing is installed.
 for tool in sha256sum shasum; do
 	newhome

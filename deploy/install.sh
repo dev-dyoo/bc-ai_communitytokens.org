@@ -14,7 +14,7 @@
 # ~/.communitytokens/bin/ct-agent run. When a ct-agent run is already serving this computer's box,
 # it takes the new enrollment from the configuration, and the run here says so and exits 0.
 #
-# CT_SERVER changes the server for local tests: https://HOST[:PORT], or http://127.0.0.1:PORT.
+# CT_SERVER names another gateway: https://HOST[:PORT], or http://127.0.0.1:PORT in local tests.
 #
 # Everything happens in main, called on the last line, so a download cut short runs nothing.
 
@@ -26,20 +26,6 @@ fail() {
 }
 
 main() {
-	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
-		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from https://communitytokens.org: it ends with the code."
-	fi
-	mode=enroll
-	code=$1
-	if [ "${code}" = "--update" ]; then
-		mode=update
-	else
-		case ${code} in
-		-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from https://communitytokens.org again." ;;
-		*) ;;
-		esac
-	fi
-
 	server=${CT_SERVER:-https://communitytokens.org}
 	server=${server%/}
 	case ${server} in
@@ -61,6 +47,20 @@ main() {
 	'' | *[!A-Za-z0-9.:-]*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
 	*) ;;
 	esac
+
+	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from ${server}: it ends with the code."
+	fi
+	mode=enroll
+	code=$1
+	if [ "${code}" = "--update" ]; then
+		mode=update
+	else
+		case ${code} in
+		-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from ${server} again." ;;
+		*) ;;
+		esac
+	fi
 
 	system=$(uname -s)
 	machine=$(uname -m)
