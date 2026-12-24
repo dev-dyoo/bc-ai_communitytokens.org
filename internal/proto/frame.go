@@ -159,7 +159,7 @@ type Hardware struct {
 	GPUVendor          string `json:"gpu_vendor,omitempty"`          // "apple", "nvidia", "amd", "intel"
 	GPUCount           int    `json:"gpu_count,omitempty"`           // number of detected GPUs
 	GPUVRAMGB          int    `json:"gpu_vram_gb,omitempty"`         // total discrete GPU VRAM in GB
-	GPUAllocatableGB   int    `json:"gpu_allocatable_gb,omitempty"`  // usable GPU memory budget in GB
+	GPUAllocatableGB   int    `json:"gpu_allocatable_gb,omitempty"`  // detected GPU memory limit in GB: discrete VRAM, or the limit a Mac's owner set; 0 when none was
 }
 
 // The values of EngineInfo.Name that detection gives. A server that names itself in its Server
