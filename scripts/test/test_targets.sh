@@ -38,7 +38,11 @@ case $2 in
 *" start "*) echo 20261224T000000Z-1234567 ;;
 *"follow 20261224T000001Z-rollback"*) exit "${STUB_ROLLBACK:-0}" ;;
 *" follow "*) exit "${STUB_JOB:-0}" ;;
-*readlink* | *"/release") echo /opt/ct-releases/20261224T000000Z-1234567 ;;
+*readlink*) # /opt/ct, which a server lacks before its first deploy
+	if [[ "${STUB_READLINK:-0}" != 0 ]]; then exit "${STUB_READLINK}"; fi
+	echo /opt/ct-releases/20261224T000000Z-1234567
+	;;
+*"/release") echo /opt/ct-releases/20261224T000000Z-1234567 ;;
 *) ;;
 esac
 SH
@@ -193,15 +197,42 @@ check "a dry run for the hub succeeds and reaches no host or site" "0 " "${rc} $
 says "it names the hub's 22 files and host" "upload 22 files to ${hub}"
 if grep -q '^[+-]' "${work}/out"; then fail "it fills nothing in for the hub"; else pass "it fills nothing in for the hub"; fi
 
+# A dry run is of a deploy: with another mode, in either order, it stops before the first connection.
+for mode in "--rollback" "--status" "--follow 20261224T000000Z-1234567"; do
+	read -r -a words <<<"${mode}"
+	for order in before after; do
+		if [[ "${order}" = before ]]; then deploy_run --dry-run "${words[@]}"; else deploy_run "${words[@]}" --dry-run; fi
+		check "--dry-run ${order} ${words[0]} is refused and reaches no host or site" "1 " "${rc} $(cat "${work}/ssh" "${work}/scp" "${work}/curl")"
+		says "--dry-run ${order} ${words[0]}: the message" "--dry-run goes with a deploy alone"
+	done
+done
+
 # A first deploy that fails has no release to go back to.
 stub=(STUB_JOB=1)
 deploy_run --target frankfurt
 check "a failed job fails the deploy" 1 "${rc}"
 says "the message names the command that reads the job again" "deploy/deploy.sh --target frankfurt --status"
-stub=(STUB_SUMS=other STUB_ROLLBACK=1)
+stub=(STUB_SUMS=other STUB_ROLLBACK=1 STUB_READLINK=1)
 deploy_run --target frankfurt
 check "a failed site check fails the deploy" 1 "${rc}"
 says "with no earlier release it says what to do next" "a first deploy has no earlier release to go back to"
+
+# With an earlier release, a rollback that fails has another cause, which its log gives.
+stub=(STUB_SUMS=other STUB_ROLLBACK=1)
+for name in "" frankfurt; do
+	deploy_run ${name:+--target "${name}"}
+	check "a failed rollback fails the ${name:-hub}'s deploy" 1 "${rc}"
+	says "it says that the rollback failed and how to look" "the rollback failed (the reason is above): see deploy/deploy.sh${name:+ --target ${name}} --status"
+	if grep -q 'a first deploy' "${work}/out"; then fail "it speaks of no first deploy"; else pass "it speaks of no first deploy"; fi
+done
+stub=(STUB_SUMS=other)
+deploy_run
+check "a rollback that works still fails the deploy" 1 "${rc}"
+if grep -qE 'a first deploy|the rollback failed' "${work}/out"; then fail "it reports no failed rollback"; else pass "it reports no failed rollback"; fi
+stub=(STUB_READLINK=255)
+deploy_run
+check "a connection lost before the upload stops the deploy" "1 " "${rc} $(cat "${work}/scp")"
+says "it says what could not be read" "could not read /opt/ct on the host"
 stub=(STUB_JOB=0)
 
 # Refusals: each stops before the first connection.

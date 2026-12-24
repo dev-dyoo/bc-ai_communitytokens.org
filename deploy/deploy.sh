@@ -14,7 +14,7 @@
 # as they are.
 #
 # --dry-run makes the checks on this computer, prints what a deploy would upload and what it filled in,
-# and connects to no server.
+# and connects to no server. It is refused with --rollback, --status and --follow.
 #
 # Before it touches the host, a deploy refuses: 2026-12-16 in Vancouver (the demo) without
 # --demo-day-override; a working tree with changes; a commit on no branch the release gate accepts,
@@ -429,12 +429,12 @@ site_checks() { # site_checks MODE: the site answers from here; after a deploy i
 }
 
 main() {
-	local mode=deploy follow_id='' name='' current
+	local mode=deploy dry_run=0 follow_id='' name='' current
 	while [[ $# -gt 0 ]]; do
 		case $1 in
 		--demo-day-override) demo_day_override=1 ;;
 		--rollback) mode=rollback ;;
-		--dry-run) mode=dry-run ;;
+		--dry-run) dry_run=1 ;;
 		--status) mode=status ;;
 		--target)
 			[[ $# -ge 2 && -n "$2" ]] || die "--target needs a name, as in deploy/aws/NAME.env"
@@ -458,6 +458,10 @@ main() {
 		esac
 		shift
 	done
+	if [[ "${dry_run}" = 1 ]]; then
+		[[ "${mode}" = deploy ]] || die "--dry-run goes with a deploy alone: leave out --${mode}, or --dry-run"
+		mode=dry-run
+	fi
 	load_infra "${name}"
 
 	case ${mode} in
@@ -496,10 +500,17 @@ main() {
 		init_ssh
 		render_config
 		connect
+		# Empty on a first deploy: readlink exits 1 when there is no /opt/ct, and ssh 255 when it fails.
+		current=$(on_host readlink /opt/ct) || [[ $? -eq 1 ]] || die "could not read /opt/ct on the host"
 		host_deploy "${rev}"
 		if ! site_checks deploy; then
-			host_rollback "${deployed}" ||
-				say "a first deploy has no earlier release to go back to: check that ${DOMAIN} leads to ${ELASTIC_IP}, then deploy again"
+			if ! host_rollback "${deployed}"; then
+				if [[ -z "${current}" ]]; then
+					say "a first deploy has no earlier release to go back to: check that ${DOMAIN} leads to ${ELASTIC_IP}, then deploy again"
+				else
+					say "the rollback failed (the reason is above): see ${self} --status"
+				fi
+			fi
 			die "the site failed its checks from this computer"
 		fi
 		step "Done"
