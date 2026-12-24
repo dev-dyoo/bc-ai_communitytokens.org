@@ -95,11 +95,11 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 |---|---|---|---|
 | Producer | Person | Someone who shares a language model engine on a computer they own. They start on the landing page with an invite, run the install command it gives, and leave `ct-agent run` serving. | `web/index.html:171-280`; `deploy/install.sh:2-10`; `internal/gateway/enroll.go:215-296` |
 | Consumer | Person | Someone who uses a shared model. They take an API key from the landing page, then call a box from their own code, from the dashboard's Try it, or in the messenger. | `web/index.html:297-348`; `internal/gateway/api.go:478-518`; `web/dashboard.js:1480-1486`; `web/chat/messenger.js:1537-1540` |
-| Operator | Person | Whoever holds the server's SSH key and the AWS profile. Creates the AWS resources, deploys releases and runs the admin commands. | `deploy/aws/create-infra.sh:10`; `deploy/deploy.sh:6-9`; `deploy/admin.sh:1-13`; `internal/gateway/admin.go:22-62` |
+| Operator | Person | Whoever holds the server's SSH key and the AWS profile. Creates the AWS resources, deploys releases and runs the admin commands. | `deploy/aws/create-infra.sh:8-9`; `deploy/deploy.sh:6-9`; `deploy/admin.sh:1-13`; `internal/gateway/admin.go:22-62` |
 | Community Tokens | The system | The pages, the gateway with its database, Caddy, and ct-agent. | `cmd/ct-gateway/main.go:114-133`; `deploy/Caddyfile:38-57`; `cmd/ct-agent/main.go:29-45` |
 | Ollama, LM Studio, vLLM or llama.cpp's llama-server | Outside system, on the producer's computer | The language model engine. ct-agent looks for Ollama at `http://127.0.0.1:11434`, then LM Studio at `http://127.0.0.1:1234`, vLLM at `http://127.0.0.1:8000` and llama.cpp's llama-server at `http://127.0.0.1:8080`. It probes the four ports together; when more than one answers, the producer chooses, and with no terminal the engine that has a model loaded wins (`--engine URL` names one). It names each engine from the server's own replies. | `internal/engine/engine.go:22-40` |
 | OpenAI-compatible client | Outside system, on the consumer's computer | Any program that speaks the OpenAI chat completions API. The landing page shows two, filled in with the new key: a `curl` command and the `openai` Python library. | `web/app.js:509-532`; `internal/gateway/proxy.go:258-262` |
-| AWS | Outside system | Region `ca-central-1` (Canada): one EC2 `t4g.small` server (Ubuntu 24.04, arm64, 20 GB disk), an Elastic IP, a security group, and Route 53 records for `communitytokens.org` and `*.communitytokens.org`. | `deploy/aws/create-infra.sh:2-5`, `:13`, `:38-56`, `:61-79` |
+| AWS | Outside system | For the gateway that runs today, region `ca-central-1` (Canada): one EC2 `t4g.small` server (Ubuntu 24.04, arm64, 20 GB disk), an Elastic IP, a security group, and Route 53 records for `communitytokens.org` and `*.communitytokens.org`. | `deploy/aws/create-infra.sh:3-6`, `:177`, `:194-229`, `:234-265` |
 | Let's Encrypt | Outside system | The certificate authority Caddy uses, with no account email. | `deploy/Caddyfile:7-8` |
 | GitHub | Outside system | Holds the public repository `economyofwisdom/communitytokens.org`, runs CI on every push and the nightly checks, and hosts the Caddy release the server installs. | `deploy/deploy.sh:59`; `.github/workflows/ci.yml:23-26`; `.github/workflows/nightly.yml:18-22`; `deploy/remote.sh:297` |
 | Ubuntu package mirror | Outside system | The package source the server's Ubuntu image comes set up with; we haven't found apt settings in the repository. | `deploy/remote.sh:320-324` |
@@ -115,10 +115,10 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 | 4 | Consumer | Community Tokens | HTTPS, TCP 443, in a browser | `POST /api/keys` with `"accept": true` and a private label; the key comes back once. The dashboard reads `/api/stats`, `/api/boxes`, `/api/activity` and `/api/ledger`. The messenger and the dashboard's Try it send chat calls with the key to `<box>.communitytokens.org/v1/chat/completions`. | `web/app.js:432`; `internal/gateway/api.go:130-135`, `:151`, `:174-182`; `web/dashboard.js:1480-1486`; `web/chat/messenger.js:1537-1540` |
 | 5 | Consumer | OpenAI-compatible client | Outside the system | The key and a box's API address, which the landing page writes into its `curl` and Python examples. | `web/app.js:486-529` |
 | 6 | OpenAI-compatible client | Community Tokens | HTTPS, TCP 443, to `<box>.communitytokens.org` | `GET /v1/models`, `POST /v1/chat/completions` and, for boxes that share them, `POST /v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/videos` with `GET` of a video job, each with `Authorization: Bearer ctk_your_key`. The answer comes back as JSON or as a server-sent event stream. Each key gets 120 chat calls in any minute and 2000 in any 24 hours by default. | `internal/gateway/proxy.go:35-36`, `:164`, `:225-236`, `internal/gateway/ratewindow.go:22-44`, `internal/gateway/proxy.go:238-358`, `:537-560` |
-| 7 | Operator | Community Tokens | SSH, TCP 22, as `ubuntu`, host key pinned in `deploy/aws/known_hosts`; HTTPS GETs | `deploy.sh` uploads a release and starts a deploy job. `admin.sh` runs `ct-gateway admin` with one of `invite`, `pause-keys`, `key-rate`, `max-tokens`, `thinking-tokens`, `disable-key`, `disable-box`, `box-off`, `box-on`, `rotate-owner-key`, `release-name`, `donate-url`, `gateway-name`, `award`, `revoke`, `badges`, `title`, `profile`, `timings`, `box-health`, `box-health-reset`, `health-order`, `mcp-counts`, `vouch` and `revoke-vouch` (for a box, key or node), `add-node`, `disable-node`, `enable-node`, `nodes`, `approve-plugin`, `disable-plugin`, `enable-plugin`, `bind-plugin`, `unbind-plugin`, `plugins`, `pause-tools`, `tool-calls` or `tool-refusals`; an invite prints once on the operator's terminal. After a deploy, `deploy.sh` reads `/api/boxes`, `/install.sh` and `/dl/SHA256SUMS` over HTTPS. | `deploy/aws/create-infra.sh:88`; `deploy/deploy.sh:303-312`, `:347`, `:366-375`; `deploy/admin.sh:47-56`; `internal/gateway/admin.go:22-62` |
-| 8 | Operator | AWS | HTTPS through the `aws` CLI, profile `communitytokens` | `create-infra.sh` imports the SSH public key and creates the security group, the server, the Elastic IP and the two DNS records. A GET of `checkip.amazonaws.com` reads the operator's address for the SSH rule. | `deploy/aws/create-infra.sh:10-21`, `:24-79`; `deploy/deploy.sh:149-150` |
+| 7 | Operator | Community Tokens | SSH, TCP 22, as `ubuntu`, host key pinned in `deploy/aws/known_hosts`; HTTPS GETs | `deploy.sh` uploads a release and starts a deploy job. `admin.sh` runs `ct-gateway admin` with one of `invite`, `pause-keys`, `key-rate`, `max-tokens`, `thinking-tokens`, `disable-key`, `disable-box`, `box-off`, `box-on`, `rotate-owner-key`, `release-name`, `donate-url`, `gateway-name`, `award`, `revoke`, `badges`, `title`, `profile`, `timings`, `box-health`, `box-health-reset`, `health-order`, `mcp-counts`, `vouch` and `revoke-vouch` (for a box, key or node), `add-node`, `disable-node`, `enable-node`, `nodes`, `approve-plugin`, `disable-plugin`, `enable-plugin`, `bind-plugin`, `unbind-plugin`, `plugins`, `pause-tools`, `tool-calls` or `tool-refusals`; an invite prints once on the operator's terminal. After a deploy, `deploy.sh` reads `/api/boxes`, `/install.sh` and `/dl/SHA256SUMS` over HTTPS. | `deploy/aws/create-infra.sh:100`; `deploy/deploy.sh:303-312`, `:347`, `:366-375`; `deploy/admin.sh:47-56`; `internal/gateway/admin.go:22-62` |
+| 8 | Operator | AWS | HTTPS through the `aws` CLI, profile `communitytokens` | `create-infra.sh` imports the SSH public key and creates the security group, the server, the Elastic IP and the two DNS records. A GET of `checkip.amazonaws.com` reads the operator's address for the SSH rule. | `deploy/aws/create-infra.sh:8-9`, `:188-265`; `deploy/deploy.sh:149-150` |
 | 9 | Operator | GitHub | git to the `origin` remote; HTTPS through `gh api` | Pushes; `git fetch` and `git ls-remote` to prove the commit is pushed; two kinds of read-only GET, every page of the commit's `ci-status` check runs and of its workflow runs, which make up the release gate. | `CLAUDE.md:50`; `deploy/deploy.sh:177-203`, `:206-255` |
-| 10 | Community Tokens | AWS | Hosting; DNS | The server runs on the EC2 instance, behind a security group with TCP 80 and 443 open to all and TCP 22 open to the operator's address. Route 53 answers `communitytokens.org` and `*.communitytokens.org` with the Elastic IP (TTL 300), so every box name reaches the same server. | `deploy/aws/create-infra.sh:38-56`, `:73-75` |
+| 10 | Community Tokens | AWS | Hosting; DNS | The server runs on the EC2 instance, behind a security group with TCP 80 and 443 open to all and TCP 22 open to the operator's address. Route 53 answers `communitytokens.org` and `*.communitytokens.org` with the Elastic IP (TTL 300), so every box name reaches the same server. | `deploy/aws/create-infra.sh:194-229`, `:63-70` |
 | 11 | Community Tokens (Caddy) | Let's Encrypt | ACME over HTTPS | Certificate requests for `communitytokens.org` and `www.communitytokens.org`, and for each box host on its first visit once the gateway's ask endpoint answers 200 for that name. | `deploy/Caddyfile:7-14`, `:38-57`; `internal/gateway/api.go:332-358` |
 | 12 | Community Tokens (deploy job on the server) | GitHub | HTTPS | Caddy 2.11.9 for linux/arm64, checked against a pinned SHA-256 and SHA-512, fetched only when the installed Caddy is another version. | `deploy/remote.sh:41-46`, `:291-308` |
 | 13 | GitHub (Actions) | Community Tokens | HTTPS, TCP 443 | Every night at 10:17 UTC: `GET /`, `GET /api/boxes`, `GET /dashboard`, and a TLS handshake that checks the certificate has more than 14 days left. | `.github/workflows/nightly.yml:18-22`, `:172-201`; `check.sh:95`, `:823-890` |
@@ -137,9 +137,47 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 
 ## Direction: community gateways
 
-This section describes a plan. Today there is one gateway, on the AWS host described above, and the site shows it as the "Vancouver Community Gateway" (the `gateway_name` setting, [ADR 0009](../adr/0009-operator-settings-in-the-database.md)). Every producer's agent dials out to that one gateway.
+Part of this section is built and part is a plan. Today one gateway runs, on the AWS host described above, and the site shows it as the "Vancouver Community Gateway" (the `gateway_name` setting, [ADR 0009](../adr/0009-operator-settings-in-the-database.md)). It is also the hub: the other gateways enroll with it, and its dashboard lists them ([ADR 0052](../adr/0052-constellation-of-community-gateways.md)). Every producer's agent dials out to the gateway its box enrolled at.
 
-The plan is one gateway per community ([#55](https://github.com/economyofwisdom/communitytokens.org/issues/55)). A community gateway sits in a community centre and aggregates the compute its community has nearby, from a small data centre to the computers people share. An AI user connects to the gateway of their own community. Community gateways can also network with each other, so an AI user in one community can reach compute in another.
+### City gateways
+
+The same scripts deploy each city's gateway ([ADR 0062](../adr/0062-regional-gateways-from-one-set-of-scripts.md)). Each is a server of its own with its own database, keys, invites and backup bucket. A person picks a gateway by its address, and an invite, a code or a key works at the gateway that issued it.
+
+| Gateway | Address | AWS region | Status |
+|---|---|---|---|
+| Vancouver Community Gateway, the hub | `communitytokens.org`; `vancouver.communitytokens.org` sends a page load there and answers the API and the agents directly, from the first deploy that holds ADR 0062 | `ca-central-1` | Running |
+| Frankfurt Community Gateway | `frankfurt.communitytokens.org` | `eu-central-1` | Planned: the scripts are built, the server is not made |
+| Singapore Community Gateway | `singapore.communitytokens.org` | `ap-southeast-1` | Planned: the scripts are built, the server is not made |
+
+```mermaid
+flowchart LR
+  subgraph vanc["Vancouver, ca-central-1"]
+    hub["Vancouver Community Gateway<br/>communitytokens.org, the hub"]
+  end
+  subgraph fra["Frankfurt, eu-central-1"]
+    fgate["Frankfurt Community Gateway<br/>frankfurt.communitytokens.org"]
+  end
+  subgraph sin["Singapore, ap-southeast-1"]
+    sgate["Singapore Community Gateway<br/>singapore.communitytokens.org"]
+  end
+  vbox["Boxes enrolled at Vancouver"]
+  fbox["Boxes enrolled at Frankfurt"]
+  sbox["Boxes enrolled at Singapore"]
+  vbox -->|"agent dials out"| hub
+  fbox -->|"agent dials out"| fgate
+  sbox -->|"agent dials out"| sgate
+  fgate -->|"signed heartbeat, counts only"| hub
+  sgate -->|"signed heartbeat, counts only"| hub
+
+  classDef planned fill:#fff1c7,stroke:#a07800,color:#111111
+  class fgate,sgate,fbox,sbox planned
+```
+
+Yellow boxes are planned. Enrollment at the hub, heartbeats and the list of gateways are built. Sending a call from one gateway to another is planned ([#58](https://github.com/economyofwisdom/communitytokens.org/issues/58)).
+
+### Gateways in community centres
+
+The plan is one gateway per community ([#55](https://github.com/economyofwisdom/communitytokens.org/issues/55)). A community gateway sits in a community centre and aggregates the compute its community has nearby, from a small data centre to the computers people share. An AI user connects to the gateway of their own community. Community gateways are also planned to network with each other, so an AI user in one community can reach compute in another.
 
 ```mermaid
 flowchart LR
@@ -174,9 +212,10 @@ Yellow boxes are planned. The Vancouver Community Gateway and the people's compu
 | Part of the plan | Status | Tracked in |
 |---|---|---|
 | One gateway per community, each in its community centre, aggregating local compute | Planned | [#55](https://github.com/economyofwisdom/communitytokens.org/issues/55) |
-| Deploy a gateway for a named community | Planned | [#56](https://github.com/economyofwisdom/communitytokens.org/issues/56) |
+| Deploy a gateway for a named community | Built for city gateways, first servers planned ([ADR 0062](../adr/0062-regional-gateways-from-one-set-of-scripts.md)) | [#56](https://github.com/economyofwisdom/communitytokens.org/issues/56) |
+| A gateway enrolls at the hub, sends signed heartbeats and appears in the hub's list | Built ([ADR 0052](../adr/0052-constellation-of-community-gateways.md)) | [#56](https://github.com/economyofwisdom/communitytokens.org/issues/56) |
 | An AI user or compute provider finds and joins the local gateway | Planned | [#57](https://github.com/economyofwisdom/communitytokens.org/issues/57) |
-| Community gateways network with each other | Planned | [#58](https://github.com/economyofwisdom/communitytokens.org/issues/58) |
+| Community gateways send calls to each other | Planned | [#58](https://github.com/economyofwisdom/communitytokens.org/issues/58) |
 | Who runs a community gateway | Planned | [#59](https://github.com/economyofwisdom/communitytokens.org/issues/59) |
 | A direct encrypted tunnel becomes the default connection, with gateways based in communities | Planned | [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2) |
 

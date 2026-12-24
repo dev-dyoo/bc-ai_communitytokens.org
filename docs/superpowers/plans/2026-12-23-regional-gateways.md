@@ -25,9 +25,9 @@
 
 ## Tasks
 
-- [ ] **1. Targets and guards.** The scripts above, with tests against stub `aws`, `ssh` and `curl`. The hub's uploads are compared byte for byte with those of the previous scripts.
-- [ ] **2. Beacon unit.** Unit, install, restart, rollback, tests in `scripts/test/test_remote_switch.sh`.
-- [ ] **3. Install command, the alias, reserved names, copy.** Tests first in `internal/gateway`, `web` and `scripts/test/test_install.sh`.
-- [ ] **4. Docs.** ADR 0062, a runbook in `docs/operations.md` for adding a region, and the diagrams: `docs/architecture/1-system-context.md` (enrollment, heartbeats and listing are built, routing between gateways is planned), `2-containers.md`, `4-deployment.md`, `6-security-privacy-and-limits.md`. Frankfurt and Singapore are marked planned until they run.
+- [x] **1. Targets and guards.** The scripts above, with tests against stub `aws`, `ssh` and `curl`. The hub's uploads are compared byte for byte with those of the previous scripts.
+- [x] **2. Beacon unit.** Unit, install, restart, rollback, tests in `scripts/test/test_remote_switch.sh`.
+- [x] **3. Install command, the alias, reserved names, copy.** Tests first in `internal/gateway`, `web` and `scripts/test/test_install.sh`.
+- [x] **4. Docs.** ADR 0062, a runbook in `docs/operations.md` for adding a region, and the diagrams: `docs/architecture/1-system-context.md` (enrollment, heartbeats and listing are built, routing between gateways is planned), `2-containers.md`, `4-deployment.md`, `6-security-privacy-and-limits.md`. Frankfurt and Singapore are marked planned until they run.
 
 Nothing in this plan creates an AWS resource. Sev sees the exact list first.
