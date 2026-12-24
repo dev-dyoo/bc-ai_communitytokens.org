@@ -220,11 +220,12 @@ func hoverWalk(t *testing.T, vp viewport) {
 	p.wait("the messenger", `!!document.querySelector("#send") && document.fonts.status === "loaded"`, 10*time.Second)
 	fine = eval[bool](p, "hover media", `matchMedia("(hover: hover)").matches`)
 
+	// Every button rests grey but the chosen one of a pair of modes, which is navy.
 	green = eval[[]string](p, "resting faces", `[...document.querySelectorAll("button.btn")]
-		.filter((e) => getComputedStyle(e).backgroundColor !== "`+hoverGrey+`")
+		.filter((e) => getComputedStyle(e).backgroundColor !== (e.matches('.btn-mode[aria-pressed="true"]') ? "rgb(0, 0, 128)" : "`+hoverGrey+`"))
 		.map((e) => "#" + e.id + " " + getComputedStyle(e).backgroundColor)`)
 	if len(green) > 0 {
-		t.Errorf("messenger buttons that do not rest grey: %q", green)
+		t.Errorf("messenger buttons that do not rest grey, or navy for the chosen mode: %q", green)
 	}
 
 	hoverShot(p, vp, "messenger", "rest", ".compose")
