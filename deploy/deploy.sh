@@ -33,7 +33,9 @@
 # recorded, an atomic switch of /opt/ct, restart, health checks, a switch back on failure). The
 # units and Caddyfile go back with the release: a job that fails before its release is healthy, the
 # switch back included, puts back the ones the old release ran under, and a rollback puts back the
-# ones of the release it returns to (deploy/remote.sh). deploy.sh
+# ones of the release it returns to (deploy/remote.sh). Once the release is healthy the job installs
+# the nightly copy of the database to S3 (deploy/ct-backup.sh, its unit and timer, and
+# deploy/aws/backup.env); a fault there prints a warning and the release stays live. deploy.sh
 # prints the job's log as it runs. A Ctrl-C here or a dropped connection leaves the job to finish on
 # the host; --follow JOB prints its log again. Last, deploy.sh checks the site from here and starts
 # a rollback job when that fails.
@@ -41,8 +43,8 @@
 # --rollback starts a rollback job: /opt/ct goes back to the previous release. A rollback names the
 # release it expects to leave (after a failed site check, the one this deploy made live; with
 # --rollback, the one /opt/ct names when asked), and the host refuses when /opt/ct has moved on, so
-# a late rollback never undoes a later deploy. --status prints the host's state, the lock and recent
-# jobs; it and --follow work on any day.
+# a late rollback never undoes a later deploy. --status prints the host's state, the last nightly
+# copy in S3 with a warning past 36 hours, the lock and recent jobs; it and --follow work on any day.
 #
 # SSH is ubuntu@ELASTIC_IP with ~/.ssh/id_rsa (CT_SSH_KEY names another key), no agent or port
 # forwarding. The security group admits SSH only from the operator's address: when this computer's
@@ -308,6 +310,10 @@ host_deploy() { # host_deploy REV: upload the release, start the deploy job, fol
 	files=()
 	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
 	for f in remote.sh Caddyfile ct-gateway.service caddy.service; do files+=("${config}/${f}"); done
+	# The nightly copy to S3 (ADR 0061). A missing part leaves the deploy to go on, and the host warns.
+	for f in ct-backup.sh ct-backup.service ct-backup.timer aws/backup.env; do
+		if [[ -f "${config}/${f}" ]]; then files+=("${config}/${f}"); else say "WARNING: deploy/${f} is missing"; fi
+	done
 	scp -q "${ssh_opts[@]}" "${files[@]}" "${target}:${staging}/"
 	say "uploaded ${#files[@]} files to ${target}:${staging}"
 
