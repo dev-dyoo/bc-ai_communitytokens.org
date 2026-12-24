@@ -27,7 +27,7 @@ A community token is "a piece of compute that is dedicated towards the community
     - Ollama has an open bug: a reply that stops without `</think>` comes back as thinking (#20230, Q-35). The demo runs with thinking off, and the conformance check tests it.
     - Ollama 0.40.21's OpenAI-compatible API ignores `"think": false`, so the agent serves a model that thinks through Ollama's native chat with thinking off. A request carrying a field that translation cannot carry (tools, `response_format`, the caller's own `think` or `reasoning_effort`, `logprobs`, an image) goes to the OpenAI-compatible API unchanged, with thinking on.
     - LM Studio 1.2.6 with the MLX build is the fallback engine on macOS (Q-36).
-6. **Cards show what each machine is and offers, and whether it is online or offline.**
+6. **Cards show what each machine is and offers, and whether it is online, paused or offline.** Paused means connected and taking no new work (ADR 0026).
 7. **The code lives in the private repo past5/communitytokens.org.**
 8. **AWS account 319027079032, region ca-central-1** (profile `communitytokens`, IAM user `sgcli`). The account holds the communitytokens.org hosted zone (Route 53, registered 2026-12-11 UTC).
 9. **A signed receipt service can serve as the ledger** later: a signed, timestamped receipt per usage record. Out of the demo.
@@ -98,7 +98,7 @@ One row per call: time, box, model, the consumer key's short label, prompt and c
 
 | Block | Fields | Source |
 |---|---|---|
-| Box | name, address, status (online or offline), last seen, hours online | gateway |
+| Box | name, address, status (online, paused or offline), last seen, hours online | gateway |
 | Producer | display name, short description | declared by the producer |
 | Hardware | chip, memory, GPU cores, OS | detected by the agent (on macOS: `sysctl`, `system_profiler`) |
 | Engine | name and version | detected by the agent |

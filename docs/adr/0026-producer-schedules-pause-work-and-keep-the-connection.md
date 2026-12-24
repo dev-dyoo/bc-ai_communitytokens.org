@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed
+Proposed. Amended 2026-12-24 (#229): one message carries the state with a reason, a drain uses
+it too, and the pages show a paused box.
 
 ## Context
 
@@ -33,21 +34,33 @@ not know (`Hub.read`).
   reads it again every 30 seconds. `enroll`, `configure` and `run` each
   write the flag to the file, so the latest write wins.
 - Outside the schedule the agent keeps its websocket and takes no work. It
-  reports its state in the hello and in a new `avail` frame (`serving` or
-  `paused`, and the time of the next change). The agent is the authority for
-  its state; the gateway mirrors it.
+  reports its state in one field, `avail`, on the first hello of a connection
+  and on a new `avail` frame: `serving` or `paused`, the reason for a pause,
+  and the time of the next change when it knows one. The agent is the
+  authority for its state; the gateway mirrors it. A first hello without the
+  field means serving, as from every older agent, and a later hello leaves
+  the state alone. An unknown reason still pauses the box, and an unknown
+  state changes nothing.
+- A drain (ADR 0038) is a pause with the reason `drain` and no time. The
+  agent says so before its first refusal, and each call it refuses carries
+  `Retry-After: 30`.
 - At the end of a window, calls in flight get 2 minutes, then the agent
-  cancels them.
+  cancels them. The `error` frame that ends such a call names the reason, so
+  the gateway counts no failure against the box.
 - The gateway routes no new work to a paused box and answers 503 with
   `Retry-After`. The gate sits in `Hub.acquire`, which every call passes
   through; the checks before it keep reading `Online` (connected). Reads of a video job the box already took (its status and
   `/content`) pass, since an async job outlives the grace. A pause closes
   the box's connection row and a resume opens a new one, so online hours
   count serving time only. The box keeps the time its connection last ended
-  in its own column, so an offline card's `last_seen` stays right after a
-  paused disconnect.
-- The card carries the schedule (declared) and the read API carries the
-  status `paused` and the next change, for the pages to use later.
+  in its own column, and an offline card's `last_seen` is the later of that
+  and its last closed row, so it stays right after a paused disconnect.
+- A pause leaves no mark in the pool: the refusal counts as no failure, and a
+  resume ends the box's rests.
+- The card carries the schedule (declared), the status `paused` and the next
+  change. The dashboard, the profile page and the messenger say that the box
+  is paused, and when it is back in the reader's own time zone. The map shows
+  it as offline.
 - The parser lives in `internal/schedule`, apart from the agent, so ct-exec
   (ADR 0017) can use it.
 
@@ -56,6 +69,11 @@ not know (`Hub.read`).
 - A connection row now means a serving period. A box that pauses each night
   has one row per window.
 - A paused box holds an open websocket on the gateway, as an online box does.
+- ADR 0038 says that the relay protocol has no frame for a draining box. It has
+  one now, and the pool passes a draining box by from its first moment. A
+  drain closes the connection row when it begins.
+- Uptime Hero counts the time a box serves, so a box with nightly hours
+  cannot earn it.
 - With an older gateway a paused box answers 503 itself, and its online
   hours include paused time until the gateway updates.
 - A schedule change takes up to 30 seconds to apply.

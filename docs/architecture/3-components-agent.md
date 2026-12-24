@@ -348,6 +348,7 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 | `cancel` | gateway to agent | `id` | `internal/agent/agent.go:1454-1460` |
 | `ping` | both ways | `t` | `internal/agent/agent.go:1404`, `:1428` |
 | `pong` | both ways | `t` | `internal/agent/agent.go:1433` |
+| `avail` | agent to gateway | `avail`: `state` (`serving` or `paused`), optional `reason` and `until`. A drain sends `paused` with the reason `drain` before it refuses a call (ADR 0026) | `internal/agent/avail.go` |
 | `loaded` | agent to gateway | `loaded`: the shared models Ollama has loaded, in card order, left out when none is; on Ollama, at each connection's start and whenever the list changes | `internal/agent/warm.go:134-139` |
 
 The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the agent does not handle are ignored (`internal/agent/agent.go:1427-1461`).
@@ -394,7 +395,7 @@ A flag given to a command that does not define it fails with `flag provided but 
 |---|---|---|
 | Success, help, version | 0 | `cmd/ct-agent/main.go:88-93`, `:270` |
 | Ctrl-C during `run` (on Windows also closing the console, logging off or shutting down): the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go` (`watchStops`); `internal/agent/agent.go` (`serve`) |
-| SIGTERM during `run` (on Windows, Ctrl-Break): a drain. New calls get 503 `box is shutting down`, the calls in flight finish, then the WebSocket closes with reason `ct-agent stopped` and `run` returns. The gateway's call limits end a call that runs long with a `cancel` frame, so the drain lasts no longer than the gateway would wait. Not connected, `run` returns at once | 0 | `cmd/ct-agent/main.go` (`watchStops`); `internal/agent/agent.go` (`Run`, `serve`) |
+| SIGTERM during `run` (on Windows, Ctrl-Break): a drain. The agent tells the gateway that the box is paused (`avail`), a call that still comes gets 503 `box is shutting down` with `Retry-After: 30`, the calls in flight finish, then the WebSocket closes with reason `ct-agent stopped` and `run` returns. The gateway's call limits end a call that runs long with a `cancel` frame, so the drain lasts no longer than the gateway would wait. Not connected, `run` returns at once | 0 | `cmd/ct-agent/main.go` (`watchStops`); `internal/agent/agent.go` (`Run`, `serve`) |
 | SIGTERM or Ctrl-Break to `enroll`, `configure` or `status` | stops it as Ctrl-C does | `cmd/ct-agent/main.go` (`watchStops`) |
 | A signal during a drain, or a second Ctrl-C | stops at once; one more ends the program at once | `cmd/ct-agent/main.go` (`watchStops`) |
 | Missing or unknown command, flag error, wrong count of positional arguments, negative keep-alive, both `--token-stdin` and `--token-fd`, `--token-fd` below 0 or naming standard output or error | 2 | `cmd/ct-agent/main.go:84`, `:97`, `:158`, `:163`, `:204`, `:209` |

@@ -1,6 +1,9 @@
 # Producer schedules for ct-agent
 
-Status: proposed, for review. ADR 0026 records the decision.
+Status: proposed, for review. ADR 0026 records the decision. The work comes in
+two pull requests (`docs/superpowers/plans/2026-12-24-agent-schedule.md`): the
+first lets a connected box say that it takes no new work, and a drain uses it;
+the second adds the schedule.
 
 ## Why
 
@@ -45,8 +48,6 @@ stops ct-agent. Two things follow:
 
 ## Out of scope
 
-- Page changes. Today's pages show any status other than `online` as offline,
-  which is correct for a paused box until the pages learn the new state.
 - ct-exec. It is on the MCP stack (#214, #215), which has yet to merge. The
   schedule code lives in its own package so ct-exec can use it after.
 - A manual pause command, and holidays and dated exceptions.
@@ -71,9 +72,9 @@ stops ct-agent. Two things follow:
    them, so a new frame type is safe with an older gateway. The agent also
    refuses work while paused, so an older gateway that still routes calls
    gets a clear 503.
-4. **The pages treat any status other than `online` as offline**
-   (`web/dashboard.js`, `web/app.js`). A new status value shows as offline on
-   today's pages.
+4. **The pages treated any status other than `online` as offline**
+   (`web/dashboard.js`, `web/app.js`), so a page loaded before this change
+   shows a paused box as offline.
 5. **Every route to a box passes through the hub.** `proxy.go` and
    `unified.go` check `Hub.Online`, take a slot through `Hub.acquire`, and
    pick boxes from `Hub.onlineSnapshots`. One gate in the hub covers them
@@ -185,21 +186,27 @@ imports nothing from the agent:
   none is found it is the UTC offset, such as `-07:00`. The card is stored
   in `boxes.card_json`, so the gateway keeps the schedule while the box is
   offline.
-- The hello frame's `Header` gains `state` (`serving` or `paused`) and
-  `until` (RFC 3339 in UTC, the next change; absent for a box with no
-  schedule). An older gateway ignores them.
-- A new frame type, `avail`, from agent to gateway, with the same two header
-  fields plus `spec` and `zone` (the schedule now; both absent for a box
-  with no schedule). The comment on `Frame` lists it. `avail` carries the
-  schedule so a change never waits on the hello limit (`CardEvery`).
+- `Frame.Avail`, JSON `avail`, holds the box's state: `state` (`serving` or
+  `paused`), `reason` (why it is paused: `drain`, and `schedule` with the
+  second pull request) and `until` (RFC 3339 in UTC, the next change; absent
+  when the agent knows none). An older gateway ignores it.
+- The first hello of a connection carries it. A first hello without it means
+  serving, as from every older agent. A later hello leaves the state alone.
+- A new frame type, `avail`, from agent to gateway, carries it at each change.
+  With the second pull request it holds the schedule too (`spec` and `zone`),
+  so a change never waits on the hello limit (`CardEvery`).
+- An unknown `reason` still pauses the box. An unknown `state` changes nothing.
+- `Frame.Reason`, JSON `reason`, on an `error` frame says that the agent ended
+  the call for a pause. The gateway then counts no failure against the box.
 
 ### Gateway
 
-- `boxState` gains `paused bool` and `until time.Time`. Each `agentConn`
-  holds its own connection row id (0 while paused), changed under the hub's
-  lock, so a connection closes only its own row.
-- `ServeAgent` reads `state` and `until` from the hello. It opens a
-  connection row only for a serving box.
+- Each `agentConn` holds the state its agent gave and its own connection row
+  id (0 while paused), so a replaced connection changes neither the state nor
+  the row of the one after it.
+- `ServeAgent` reads `avail` from the first hello. It opens a connection row
+  only for a serving box.
+- `until` is dropped when it is past or more than 8 days ahead.
 - `Hub.read` handles `avail` and applies each one at once: the state,
   `until`, and the schedule on the card (in memory and in `card_json`). An
   `avail` that repeats the state writes no connection row. An honest agent
@@ -232,9 +239,10 @@ imports nothing from the agent:
   disconnects at 10 h would show 1 h. A new column, `boxes.last_disconnect`
   (Unix seconds, null until first set), holds the time the box's connection
   last ended. The hub writes it at every disconnect, paused or serving, and
-  at gateway shutdown for each connected box. The offline card reads
-  `last_seen` from it, and from `MAX(disconnected_at)` for a box with no
-  value yet. A serving box's disconnect writes the same time to both, so its
+  at gateway shutdown for each connected box. The offline card's `last_seen`
+  is the later of the column and `MAX(disconnected_at)`, which also covers a
+  box with no value yet and a gateway that was rolled back for a while. A
+  serving box's disconnect writes the same time to both, so its
   card reads as today. A zero-length connection row at the disconnect would
   fix `last_seen` too, but it adds a `box_online` and `box_offline` pair to
   the feed, so this design keeps the time on the box.
@@ -253,6 +261,8 @@ imports nothing from the agent:
   503 "box offline" and no `Retry-After`, and `ErrPaused` would come up only
   in a race. The unified host's video read keeps its `Online` check
   (`unified.go:1236`) for the same reason.
+- **The pool.** `ErrPaused` counts as no failure of the box. A resume ends
+  the box's rests, which can otherwise outlast the pause by 30 minutes.
 - Checks that choose a box for new work move to `Serving`:
   `onlineSnapshots` skips paused boxes, so the unified router never picks
   one, `POST /v1/videos` among its calls (`unified.go`), and the
@@ -272,20 +282,35 @@ imports nothing from the agent:
   writes its ledger row with the agent's status. A new `POST /v1/videos` is
   new work and gets 503.
 
-### Read API, for the pages later
+### A drain
+
+SIGTERM drains `ct-agent run` (ADR 0038): the calls in flight finish and new
+ones are refused. The agent now sends `avail` with `paused` and the reason
+`drain` before the first refusal, so the gateway routes new calls elsewhere at
+once. A drain has no known end, so the frame has no `until`, and a call that
+the agent still refuses carries `Retry-After: 30`. Ctrl-C stops at once, as
+before.
+
+### Read API and pages
 
 On `GET /api/boxes` and `GET /api/boxes/{name}`, each card gains:
 
 | Field | Values | Source |
 |---|---|---|
-| `status` | `online`, `paused` or `offline`; `paused` means connected and off schedule | counted by the gateway |
+| `status` | `online`, `paused` or `offline`; `paused` means connected and taking no new work | counted by the gateway |
 | `schedule` | `{"spec": ..., "zone": ...}` or null | declared by the producer |
 | `next_change` | RFC 3339 time of the next pause or resume while connected, else null | reported live by the agent |
 
 `GET /api/stats` counts serving boxes in `boxes_online` and adds
 `boxes_paused`. The memory and GPU totals there count serving boxes. The
 `box_online` and `box_offline` events on `/api/activity` follow the
-connection rows above.
+connection rows above. A box host's `/_/status` gains `next_change` and the
+same `status` values, and the MCP directory tools list a paused box as
+`paused`.
+
+The dashboard card, the profile page and the messenger say "Paused", with the
+time the box is back in the reader's own zone when it gave one. The messenger
+takes no message for a paused box. The map shows it as offline.
 
 ## Compatibility
 
