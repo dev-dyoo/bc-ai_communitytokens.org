@@ -1,6 +1,6 @@
 #!/bin/bash
 # shellcheck disable=SC2310,SC2312 # check compares what a command printed, so a failed read shows as the wrong text
-# Tests deploy/ct-backup.sh, the nightly copy of a gateway's database to S3, with real sqlite3, gzip
+# Tests deploy/ct-backup.sh, the nightly copy of a gateway's database to S3, with sqlite3, gzip
 # and curl against a loopback stand-in for the metadata address and S3 (fake_s3.py), which checks
 # the request's signature and checksums for itself. Stubs on PATH record curl's arguments and
 # environment, and make an integrity check fail or a disk look full.

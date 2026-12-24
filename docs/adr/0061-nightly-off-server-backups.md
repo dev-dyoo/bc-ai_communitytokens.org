@@ -78,7 +78,8 @@ a file of its own and stays on the server.
   leave the live database.
 - Every program on the server that can reach the instance metadata address can
   take the role. `ct-gateway` cannot: its unit allows loopback alone. A thief
-  of the role can add files under `db/` and can harm no copy.
+  of the role can add files under `db/`, a false newest copy among them, and
+  the earlier copies stay as they are.
 - The copy holds hashes and private fields, so whoever holds the operator's
   AWS profile can read them.
 - One PUT takes 5 GB at most. A compressed copy near that size needs a
