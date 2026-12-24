@@ -20,7 +20,7 @@ A target's gateway has the same parts as the hub, on its own server, with these 
 
 | What | For the hub | For a target | Source |
 |---|---|---|---|
-| Uploaded files | the checkout's, as they are | a temporary copy of the Caddyfile, `ct-gateway.service` and `remote.sh` with the target's domain and name filled in | `deploy/deploy.sh:95-118` |
+| Uploaded files | the checkout's, as they are | a temporary copy of the Caddyfile, `ct-gateway.service` and `remote.sh` with the target's domain and name filled in | `deploy/deploy.sh:98-121` |
 | `ct-gateway serve` | `--alias vancouver.communitytokens.org` | `--domain` and `--gateway-name` in its place | `deploy/ct-gateway.service:11-17` |
 | Heartbeat to the hub | none: the hub keeps the list | `ct-beacon.service`, started once the gateway is enrolled at the hub | `deploy/deploy.sh:338-339`; `deploy/remote.sh:357-393` |
 | Names in AWS | `ct-gateway` | `ct-gateway-NAME` | `deploy/aws/create-infra.sh:180` |
@@ -129,8 +129,8 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | Chat calls relayed down the WebSocket | the box proxy checks the key and limits, relays through the hub and writes one ledger row per relayed call | `internal/gateway/proxy.go:57-60` |
 | ct-agent to Ollama on loopback | Ollama at `http://127.0.0.1:11434`; the engine client dials loopback addresses only | `internal/engine/engine.go:22-25`; `internal/agent/agent.go:327-342` |
 | `~/.communitytokens/config.json`, mode 0600 | what enroll saves and run reads, the box token included | `internal/agent/agent.go:84-94`, `:130` |
-| Operator to sshd | `ssh` as `ubuntu`, `StrictHostKeyChecking=yes` against `deploy/aws/known_hosts` | `deploy/deploy.sh:132-138`; `deploy/aws/infra.env:7` |
-| Operator to GitHub | two paginated `gh api` GETs, the release gate | `deploy/deploy.sh:242`, `:260` |
+| Operator to sshd | `ssh` as `ubuntu`, `StrictHostKeyChecking=yes` against `deploy/aws/known_hosts` | `deploy/deploy.sh:135-141`; `deploy/aws/infra.env:7` |
+| Operator to GitHub | two paginated `gh api` GETs, the release gate | `deploy/deploy.sh:245`, `:263` |
 
 ## How a producer's laptop reaches the network
 
@@ -171,9 +171,9 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 
 | Resource | Value | Source |
 |---|---|---|
-| S3 bucket | in the gateway's region; public access blocked, TLS required, SSE-S3, versions kept | `deploy/aws/create-backup.sh:175-193` |
-| Expiry | copies after 35 days, each month's first copy after 400, a deleted copy's old version after 7 more | `deploy/aws/create-backup.sh:33`, `:194-199` |
-| Instance role and profile | named after the bucket; may only `s3:PutObject` under `db/` of that bucket, to a key that is free | `deploy/aws/create-backup.sh:202-232` |
+| S3 bucket | `communitytokens-backup-GATEWAY-REGION`, where `GATEWAY` is `hub` or the target's name, in the gateway's region; public access blocked, TLS required, SSE-S3, versions kept | `deploy/aws/create-backup.sh:185-203` |
+| Expiry | copies after 35 days, each month's first copy after 400, a deleted copy's old version after 7 more | `deploy/aws/create-backup.sh:37`, `:204-209` |
+| Instance role and profile | named after the bucket; may only `s3:PutObject` under `db/` of that bucket, to a key that is free | `deploy/aws/create-backup.sh:212-242` |
 
 ### Firewall (security group ingress)
 
@@ -183,7 +183,7 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 | TCP 443 | anywhere, IPv4 and IPv6 | Caddy: the site, every box, the agent WebSocket, downloads | `deploy/aws/create-infra.sh:211` |
 | TCP 22 | the operator's single address, a /32 range, read from `https://checkip.amazonaws.com` when the script ran | sshd, for `deploy.sh` and `admin.sh` | `deploy/aws/create-infra.sh:183`, `:212` |
 
-UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only to a group that has none, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops and tells the operator to report and leave the group as it is (`deploy/aws/create-infra.sh:196-213`; `deploy/deploy.sh:169-175`).
+UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only to a group that has none, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops and tells the operator to report and leave the group as it is (`deploy/aws/create-infra.sh:196-213`; `deploy/deploy.sh:172-178`).
 
 ### DNS
 
@@ -254,7 +254,7 @@ flowchart TB
 
 | User | Created by | Runs | Source |
 |---|---|---|---|
-| `ubuntu` | the Ubuntu image | the SSH login for `deploy.sh` and `admin.sh`, which both connect with `ssh -o BatchMode=yes`; over that login `deploy.sh` runs `sudo bash`, and `admin.sh` runs `sudo -u ct` and, after `beacon enroll`, `sudo systemctl restart ct-beacon.service` | `deploy/aws/infra.env:7`; `deploy/deploy.sh:134-138`, `:344`; `deploy/admin.sh:64-85` |
+| `ubuntu` | the Ubuntu image | the SSH login for `deploy.sh` and `admin.sh`, which both connect with `ssh -o BatchMode=yes`; over that login `deploy.sh` runs `sudo bash`, and `admin.sh` runs `sudo -u ct` and, after `beacon enroll`, `sudo systemctl restart ct-beacon.service` | `deploy/aws/infra.env:7`; `deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:64-85` |
 | `root` | | `remote.sh` and every deploy or rollback job | `deploy/remote.sh:3`, `:141-143` |
 | `ct` | `useradd --system --user-group --home-dir /var/lib/ct --no-create-home --shell /usr/sbin/nologin` | `ct-gateway.service`, `ct-backup.service`, the SQLite backups, `ct-gateway admin` | `deploy/remote.sh:397-401`, `:441`, `:501`; `deploy/ct-gateway.service:15-16`; `deploy/admin.sh:64` |
 | `caddy` | the same `useradd` form, home `/var/lib/caddy` | `caddy.service`, and Caddyfile validation during setup | `deploy/remote.sh:393-395`, `:442`; `deploy/caddy.service:12-13` |
@@ -379,13 +379,13 @@ sequenceDiagram
 
 | Stage | Where | Stops when | Source |
 |---|---|---|---|
-| Host address | operator | `infra.env`, or the target's file, lacks a dotted `ELASTIC_IP` or a valid `SSH_USER`; a target's file gives another domain than `NAME.communitytokens.org`; the target is a name the hub answers. The file is read as `KEY=VALUE` lines and never run | `deploy/target.sh`; `deploy/deploy.sh:84-93` |
-| Demo-day refusal | operator | the Vancouver date is 2026-12-16 and `--demo-day-override` is absent | `deploy/deploy.sh:60`, `:117-124`, `:466` |
-| Clean and on the gate's branch | operator | the working tree has changes; HEAD is on no branch the gate accepts after a pruning fetch. Once the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, only `origin/main` counts; until then `origin/main` or `origin/build/demo` does, and no other branch ever does | `deploy/deploy.sh:15-27`, `:60-64`, `:192-226`, `:282-299` |
-| Release gate | operator | `gh` is missing; zero `ci-status` check runs; any attempt not completed with success; any workflow run for the commit still queued or in progress. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; docs/operations.md, "When CI cannot run", gives the way back | `deploy/deploy.sh:229-279`, `:300-302`, `:26-28` |
-| Build matches | operator | a `dist/` file is missing; `SHA256SUMS` fails; `dist/install.sh` differs from `deploy/install.sh`; `BUILDINFO` names another revision; this computer's agent binary prints another version line | `deploy/deploy.sh:304-322` |
-| SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:132-138`, `:169-175` |
-| Upload and start | host | the revision is not 7 hex characters; the staging folder holds no `remote.sh`; the lock is held | `deploy/deploy.sh:330-349`; `deploy/remote.sh:148-155` |
+| Host address | operator | `infra.env`, or the target's file, lacks a dotted `ELASTIC_IP` or a valid `SSH_USER`; a target's file gives another domain than `NAME.communitytokens.org`; the target is a name the hub answers. The file is read as `KEY=VALUE` lines and never run | `deploy/target.sh`; `deploy/deploy.sh:87-96` |
+| Demo-day refusal | operator | the Vancouver date is 2026-12-16 and `--demo-day-override` is absent | `deploy/deploy.sh:63`, `:120-127`, `:498` |
+| Clean and on the gate's branch | operator | the working tree has changes; HEAD is on no branch the gate accepts after a pruning fetch. Once the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, only `origin/main` counts; until then `origin/main` or `origin/build/demo` does, and no other branch ever does | `deploy/deploy.sh:18-30`, `:63-67`, `:195-229`, `:285-302` |
+| Release gate | operator | `gh` is missing; zero `ci-status` check runs; any attempt not completed with success; any workflow run for the commit still queued or in progress. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; docs/operations.md, "When CI cannot run", gives the way back | `deploy/deploy.sh:232-282`, `:303-305`, `:29-31` |
+| Build matches | operator | a `dist/` file is missing; `SHA256SUMS` fails; `dist/install.sh` differs from `deploy/install.sh`; `BUILDINFO` names another revision; this computer's agent binary prints another version line | `deploy/deploy.sh:307-325` |
+| SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:135-141`, `:172-178` |
+| Upload and start | host | the revision is not 7 hex characters; the staging folder holds no `remote.sh`; the lock is held | `deploy/deploy.sh:359-370`; `deploy/remote.sh:148-155` |
 | Lock | host job | another job holds `/run/ct-deploy.lock`; the job keeps the lock until it ends | `deploy/remote.sh:110-119`, `:219` |
 | Setup | host job | the host is other than `aarch64`; the Caddy download fails either pinned checksum; `systemd-analyze verify caddy.service` complains; the Caddyfile fails `caddy validate`. Before it installs either unit or the Caddyfile, setup copies the installed ones into the job folder's `before/` | `deploy/remote.sh:431-492`, `:415-422`, `:253-260`, `:449-452` |
 | Release check | host job | the upload fails `sha256sum --check --strict`; the gateway's version line names another revision; `BUILDINFO` is missing or names another revision | `deploy/remote.sh:598-614` |
@@ -393,7 +393,7 @@ sequenceDiagram
 | Switch | host job | the forward switch writes `PREVIOUS` first, then replaces `/opt/ct` in one rename | `deploy/remote.sh:509-519`, `:636` |
 | Health check | host job | any of the six checks below fails. With a release before, the job switches back, puts back the units and Caddyfile from `before/`, restarts the gateway, deletes the new release, checks the old one, and fails either way. A job that fails before its release is healthy puts those units and Caddyfile back as it ends (`finish`), so the old release never runs under a unit or Caddyfile made for the new one. On a first deploy, with no release before, it stops with an error, says what to do next and leaves the new release linked | `deploy/remote.sh:196-205`, `:261-391`, `:637-665` |
 | Nightly copy | host job | the job goes on whatever happens here. After the release is healthy it installs `ct-backup.sh`, its unit and timer and `backup.env`; when a part is missing or bad it prints a warning, the earlier parts go back, and the job still succeeds. `ct-beacon.service` goes the same way on a gateway that has it, and is restarted when the gateway is enrolled at the hub | `deploy/remote.sh:292-391`, `:224-226` |
-| Site checks | operator | `GET /api/boxes` fails 30 tries; `GET /install.sh` or `GET /dl/SHA256SUMS` answers bytes other than the file in `dist/`: deploy.sh starts a rollback job | `deploy/deploy.sh:376-408`, `:471-475` |
+| Site checks | operator | `GET /api/boxes` fails 30 tries; `GET /install.sh` or `GET /dl/SHA256SUMS` answers bytes other than the file in `dist/`: deploy.sh starts a rollback job | `deploy/deploy.sh:397-429`, `:505-514` |
 
 ### Health check on the host
 
@@ -410,7 +410,7 @@ sequenceDiagram
 
 ### Rolling back by hand
 
-`deploy/deploy.sh --rollback` reads the release `/opt/ct` names, uploads this checkout's `remote.sh`, and starts a rollback job that expects to leave that release (`deploy/deploy.sh:354-374`, `:454-464`). The host refuses when `/opt/ct` has moved on, so a late rollback leaves a later deploy in place (`deploy/remote.sh:157-173`). The job takes the lock, backs up the database as `ct-UTC-before-rollback.db`, points `/opt/ct` at the release in `PREVIOUS`, records the release it left in `PREVIOUS` so a second rollback returns to it, puts back the units and Caddyfile that release kept in its `config/` (when it has one), restarts and runs the same health check (`deploy/remote.sh:669-723`). The demo-day refusal applies here too; `--status` and `--follow JOB` run on any day (`deploy/deploy.sh:48-52`, `:442-453`).
+`deploy/deploy.sh --rollback` reads the release `/opt/ct` names, uploads this checkout's `remote.sh`, and starts a rollback job that expects to leave that release (`deploy/deploy.sh:375-395`, `:486-496`). The host refuses when `/opt/ct` has moved on, so a late rollback leaves a later deploy in place (`deploy/remote.sh:157-173`). The job takes the lock, backs up the database as `ct-UTC-before-rollback.db`, points `/opt/ct` at the release in `PREVIOUS`, records the release it left in `PREVIOUS` so a second rollback returns to it, puts back the units and Caddyfile that release kept in its `config/` (when it has one), restarts and runs the same health check (`deploy/remote.sh:669-723`). The demo-day refusal applies here too; `--status` and `--follow JOB` run on any day (`deploy/deploy.sh:51-55`, `:474-485`).
 
 Once the release it returns to is healthy, a rollback puts back the nightly copy's script and units from that release's `config/`, when it has them, and keeps the host's `backup.env`; it also restarts `ct-beacon.service` on a gateway that has it. A fault there prints a warning (`deploy/remote.sh:324-343`, `:681-682`).
 
@@ -442,11 +442,11 @@ Both deploy and rollback switch binaries and leave the database file in place. A
 | `/var/lib/ct-backup/` | ct, 0700 | `last-success`, which status reads; `monthly`, the last month with a monthly copy; and a working copy while a run lasts | the nightly copy | `deploy/ct-backup.service:24-25`; `deploy/ct-backup.sh:155-193` |
 | `/etc/systemd/system/ct-beacon.service` | root, 0644 | from `deploy/ct-beacon.service`, on a gateway other than the hub | a healthy deploy, when it changed | `deploy/remote.sh:360-393` |
 | `/var/lib/ct-beacon/` | ct, 0700 | `constellation-beacon.json`, mode 0600: the heartbeat's signing key and token | `admin.sh beacon enroll` | `deploy/remote.sh:380`; `deploy/admin.sh:66-75` |
-| `/usr/local/lib/ct/deploy-remote.sh` | root, 0755 | the installed `remote.sh`, which `deploy.sh --status` runs | setup, when it changed | `deploy/remote.sh:448`; `deploy/deploy.sh:69`, `:446` |
+| `/usr/local/lib/ct/deploy-remote.sh` | root, 0755 | the installed `remote.sh`, which `deploy.sh --status` runs | setup, when it changed | `deploy/remote.sh:448`; `deploy/deploy.sh:72`, `:478` |
 | `/var/lib/ct-deploy/ID/` | root, 0700 | one job: `log`, `exit`, `remote.sh`, `release`, and `before/`, the units and Caddyfile installed when setup began; the uploaded files are deleted when the job ends | launch and finish | `deploy/remote.sh:132-140`, `:194-207` |
 | `/run/ct-deploy.lock` | root | the deploy lock, taken with `flock` | the job | `deploy/remote.sh:55`, `:110-119` |
 | `/run/ct-deploy.owner` | root | which job holds the lock, since when, and its process id | the job | `deploy/remote.sh:56`, `:117` |
-| `/tmp/ct-deploy.XXXXXX` | ubuntu | the upload staging folder, moved into the job folder at start | deploy.sh | `deploy/deploy.sh:330`; `deploy/remote.sh:137` |
+| `/tmp/ct-deploy.XXXXXX` | ubuntu | the upload staging folder, moved into the job folder at start | deploy.sh | `deploy/deploy.sh:359`; `deploy/remote.sh:137` |
 
 ### What is kept
 
@@ -454,14 +454,14 @@ Both deploy and rollback switch binaries and leave the database file in place. A
 |---|---|---|---|
 | Releases | the newest 5, plus the current and previous ones wherever they fall | after a healthy deploy | `deploy/remote.sh:72`, `:576-588`, `:638-649` |
 | Database backups | the newest 20 | after a healthy deploy | `deploy/remote.sh:73`, `:589-594` |
-| Copies in S3 | 35 days; each month's first copy 400 days | S3's lifecycle rules | `deploy/aws/create-backup.sh:194-199` |
+| Copies in S3 | 35 days; each month's first copy 400 days | S3's lifecycle rules | `deploy/aws/create-backup.sh:204-209` |
 | Job folders | the newest 20; a folder without a verdict stays | each time a job starts | `deploy/remote.sh:57`, `:121-130`, `:144` |
 
 ## Set outside the repository
 
 These parts of the running system come from the Ubuntu image, AWS or Caddy's defaults; the repository does not configure them.
 
-- sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:134-138`, `:344`; `deploy/admin.sh:64-85`).
+- sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:64-85`).
 - Outbound rules on the security group: `create-infra.sh` sets none, so the group keeps the rule AWS gives a new group (`deploy/aws/create-infra.sh:196-213`).
 - Caddy's redirect from HTTP on port 80 to HTTPS and its ACME challenge type are Caddy defaults; the Caddyfile sets neither (`deploy/Caddyfile:1-57`).
 - The Ubuntu package mirrors are the image's apt configuration (`deploy/remote.sh:436-440`).
