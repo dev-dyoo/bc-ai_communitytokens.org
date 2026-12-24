@@ -23,11 +23,11 @@ func Detect(ctx context.Context) (proto.Hardware, error) {
 	if err != nil {
 		return proto.Hardware{}, fmt.Errorf("read meminfo: %w", err)
 	}
-	var smi []byte
+	var smi string
 	if p, err := exec.LookPath("nvidia-smi"); err == nil {
-		smi, _ = exec.CommandContext(ctx, p, "--query-gpu=name,memory.total", "--format=csv,noheader").Output() //nolint:gosec // G204: p is nvidia-smi as exec.LookPath found it
+		smi = smiOutput(exec.CommandContext(ctx, p, "--query-gpu=name,memory.total", "--format=csv,noheader").Output()) //nolint:gosec // G204: p is nvidia-smi as exec.LookPath found it
 	}
-	h := ParseLinux(string(cpu), string(mem), string(smi))
+	h := ParseLinux(string(cpu), string(mem), smi)
 	h.OS = "Linux"
 	if b, err := os.ReadFile("/etc/os-release"); err == nil {
 		for _, l := range strings.Split(string(b), "\n") {

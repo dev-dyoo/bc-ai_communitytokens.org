@@ -147,10 +147,19 @@ func WindowsOS(major, minor, build uint32) string {
 	return fmt.Sprintf("%s (build %d)", name, build)
 }
 
+// smiOutput is nvidia-smi's output as text, "" when it exited with an error: what it printed then
+// names no GPU.
+func smiOutput(out []byte, err error) string {
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
 // parseNvidiaGPUStats reads every line of `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`,
 // groups identical (name, VRAM) cards with counts, orders groups by total VRAM descending so
 // compute GPUs appear ahead of display cards, and returns the formatted string, total GPU count
-// and total discrete VRAM in GB.
+// and total discrete VRAM in GB. An error nvidia-smi printed in place of a GPU counts for none.
 func parseNvidiaGPUStats(nvidiaSMI string) (label string, totalCount, totalVRAMGB int) {
 	type gpuKey struct {
 		name   string
@@ -165,7 +174,7 @@ func parseNvidiaGPUStats(nvidiaSMI string) (label string, totalCount, totalVRAMG
 	var groups []gpuGroup
 	for idx, line := range strings.Split(nvidiaSMI, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || proto.NVIDIAError(line) {
 			continue
 		}
 		rawName, rawMem, _ := strings.Cut(line, ",")
