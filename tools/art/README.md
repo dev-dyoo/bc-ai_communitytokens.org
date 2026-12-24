@@ -117,6 +117,17 @@ site's palette and looked at at 1× and 5× on white, grey, purple, teal and nig
 | linked-computers | Network Weaver | Screens without stands |
 | people-star | Growth Ambassador | 17 rows tall; white in place of cyan; the star is the middle person's head |
 
+Three more followed the same day for the performance badges (#392). They take their ideas from the
+sheets as #392 lists them, and were drawn from that list with the sheets out of sight. Each was
+looked at at 1×, 4× and 8× on white, grey, cobalt and night, and on its finished badge. April's
+review of the three is still to come.
+
+| Icon | April's design | As drawn |
+|---|---|---|
+| speed-gauge | Performance Tuner, the speed gauge | A half dial in red, gold and green, its needle in the green |
+| shield-check | Safety Guardian, the shield | A green shield with a white rim; the white check mark says the calls were answered |
+| heartbeat-monitor | Uptime Hero, the heartbeat monitor | One beat on a dark screen, on a stand, so it reads apart from robot and linked-computers |
+
 The four modality stickers are drawn in `tools/cmd/badges/stickers.go`, each on the lines of one of
 April's designs: Chat Buddy, Pixel Creator, Sound Crafter and Film Maker. They take the sheets'
 eight-sided frame, dithered ground and bold label. The slant stays out: at seven pixels tall it

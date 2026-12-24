@@ -36,10 +36,10 @@ type icon struct {
 
 var (
 	// badgeIcons are the icons the badges draw (docs/design/2026-12-11-badges-design.md): the first
-	// seven, then the eleven drawn by hand on the lines of April's sheets.
+	// seven, then the eleven drawn by hand on the lines of April's sheets, then the performance three.
 	badgeIcons = []string{"gpu-chip", "laurel", "gpu-card", "server-stack", "globe", "tools", "eow-logo",
 		"robot", "picture", "film-frame", "sound-wave", "transcript", "lightning-bolt", "gpu-trio", "memory-module",
-		"seedling", "linked-computers", "people-star"}
+		"seedling", "linked-computers", "people-star", "speed-gauge", "shield-check", "heartbeat-monitor"}
 	// iconGroups are the design's groups for the library.
 	iconGroups = map[string]bool{"mascots": true, "compute": true, "servers": true, "network": true, "contribution": true,
 		"status": true, "people": true, "data": true, "tools": true, "marks": true}

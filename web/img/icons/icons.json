@@ -142,5 +142,29 @@
     "source": "/img/icons/people-star.png",
     "master": "/img/icons/people-star-24.png",
     "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "speed-gauge",
+    "group": "tools",
+    "alt": "Pixel speed gauge with its needle in the green",
+    "source": "/img/icons/speed-gauge.png",
+    "master": "/img/icons/speed-gauge-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "shield-check",
+    "group": "status",
+    "alt": "Pixel green shield with a white check mark",
+    "source": "/img/icons/shield-check.png",
+    "master": "/img/icons/shield-check-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "heartbeat-monitor",
+    "group": "status",
+    "alt": "Pixel monitor showing a green heartbeat line",
+    "source": "/img/icons/heartbeat-monitor.png",
+    "master": "/img/icons/heartbeat-monitor-24.png",
+    "prompt_sha256": "hand-drawn"
   }
 ]
