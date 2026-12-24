@@ -374,7 +374,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reqCap := capabilityForPath(r.URL.Path)
-	cands, skippedVouched, skippedTools, err := g.unifiedCandidates(sctx, key, reqCap, reqModel, hasTools)
+	cands, skippedVouched, skippedTools, err := g.unifiedCandidates(sctx, key, reqCap, reqModel, hasTools, false)
 	if err != nil {
 		internalError(w, "unified candidates", err)
 		return
@@ -408,6 +408,7 @@ type unifiedCandidate struct {
 	// What orderPool found: whether the model fits an "auto" media call, whether a slot is free, the
 	// score with the load counted in, and the candidate's place in the draw.
 	fits, free   bool
+	trails       bool // its weight is too small for the draw: it follows the other free boxes
 	score, drawn float64
 	// queueRank is the candidate's place among the boxes a call may queue on: the best loaded score
 	// first.
@@ -613,6 +614,14 @@ func sortedCapKeys(m map[string]bool) []string {
 	return proto.NormalizeCapabilities(slices.Collect(maps.Keys(m)))
 }
 
+// workOfPath is the kind of work an endpoint asks for, the paths of a video job included.
+func workOfPath(path string) string {
+	if isVideoRelayPath(path) {
+		return proto.CapVideos
+	}
+	return capabilityForPath(path)
+}
+
 func capabilityForPath(path string) string {
 	switch path {
 	case pathChatCompletions:
@@ -630,7 +639,10 @@ func capabilityForPath(path string) string {
 	}
 }
 
-func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap, reqModel string, hasTools bool) ([]unifiedCandidate, int, int, error) {
+// unifiedCandidates is the boxes that can take key's call for reqCap, each with the model it would
+// run, and how many it passed over for want of a vouch or of tools. hideLoaded has "auto" pick a
+// box's model as if none were loaded: the loaded report steers calls and shows nowhere (ADR 0034).
+func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap, reqModel string, hasTools, hideLoaded bool) ([]unifiedCandidate, int, int, error) {
 	outOfService, err := g.outOfServiceBoxes(sctx)
 	if err != nil {
 		return nil, 0, 0, err
@@ -652,7 +664,11 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		}
 		concrete := ""
 		if reqModel == unifiedModelAuto {
-			concrete = pickAutoModel(snap.models, reqCap, snap.capabilities, snap.loaded)
+			loaded := snap.loaded
+			if hideLoaded {
+				loaded = nil
+			}
+			concrete = pickAutoModel(snap.models, reqCap, snap.capabilities, loaded)
 		} else {
 			for _, m := range snap.models {
 				if m.Name == reqModel {
@@ -714,7 +730,8 @@ func (g *Gateway) orderByLoad(cands []unifiedCandidate, reqCap string, auto bool
 // poolOrder serves GET /api/pool/order?kind=chat to any key the pool takes: the boxes and models an
 // "auto" call for that kind of work would try now, in an order drawn as the call's would be. A page
 // that asks several boxes at once, as the messenger's quorum does, takes its boxes from it. images=1
-// says that the call carries pictures. The answer holds no score, and the request counts against the
+// says that the call carries pictures. The model is the one "auto" takes with none loaded, since
+// nobody but the router learns what a box has loaded. The answer holds no score, and the request counts against the
 // key's limits, so nobody can cheaply work the scores out from many draws.
 func (g *Gateway) poolOrder(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context())
@@ -736,7 +753,7 @@ func (g *Gateway) poolOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "rate limit")
 		return
 	}
-	cands, _, _, err := g.unifiedCandidates(sctx, key, kind, unifiedModelAuto, false)
+	cands, _, _, err := g.unifiedCandidates(sctx, key, kind, unifiedModelAuto, false, true)
 	if err != nil {
 		internalError(w, "pool order", err)
 		return
@@ -900,7 +917,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		if unrecorded == nil {
 			return
 		}
-		if err := p.st.RecordRelayFailure(sctx, start, unrecorded.box, unrecorded.model); err != nil {
+		if err := p.st.RecordRelayFailure(sctx, start, unrecorded.box, unrecorded.model, workOfPath(r.URL.Path)); err != nil {
 			log.Printf("box %s: relay failure: %v", unrecorded.box, err)
 		}
 		unrecorded = nil
@@ -922,16 +939,19 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	var refusals []boxModel
 	settle := func(answered bool) {
 		for _, b := range refusals {
-			p.ledger(sctx, b.box, key.ID, b.model, start, http.StatusBadRequest, nil, faultBlame(answered))
+			p.ledger(sctx, b.box, key.ID, b.model, r.URL.Path, start, http.StatusBadRequest, nil, faultBlame(answered))
 		}
 		refusals = nil
 	}
 	defer func() { settle(false) }()
 
-	handleStream := func(prep prepared, s *Stream, hasMore bool) bool {
+	// handleStream takes s, prep's answer: it relays it and returns true, or returns false for the call
+	// to go on. hasMore says that other boxes are left, and tryNow that some are left to try without a
+	// wait.
+	handleStream := func(prep prepared, s *Stream, hasMore, tryNow bool) bool {
 		record()
 		status := normalizedStreamStatus(s.Head.Status)
-		if status == http.StatusBadRequest && !hasImages && hasMore && !g.performance.book.Load().of(prep.cand.box, prep.model).served {
+		if status == http.StatusBadRequest && !hasImages && tryNow && !g.performance.book.Load().of(prep.cand.box, prep.model, reqCap).served {
 			f := captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s, refusedBodyLimit)
 			if refused == nil {
 				refused = f
@@ -955,7 +975,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			}
 			if hasMore || (capUnsupported && reqCap != proto.CapChat && !anyNonUnsupported) {
 				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s, failoverErrBodyLimit)
-				p.ledger(sctx, prep.cand.box, key.ID, prep.model, start, status, nil,
+				p.ledger(sctx, prep.cand.box, key.ID, prep.model, r.URL.Path, start, status, nil,
 					faultBlame(p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header)))
 				return false
 			}
@@ -985,7 +1005,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			s, err := p.hub.TryDo(ctx, cand.box, key.OwnerBox == cand.box, prep.stream, prep.frame)
 			if err == nil {
 				hasMore := i+1 < len(group) || len(busy) > 0 || moreAfter
-				if handleStream(prep, s, hasMore) {
+				if handleStream(prep, s, hasMore, i+1 < len(group) || moreAfter) {
 					return true, false
 				}
 				continue
@@ -1001,6 +1021,10 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			g.replicaHealth.recordFailure(cand.box, prep.model, reqCap, false, false, p.now())
 		}
 
+		if refused != nil { // the caller has their own 400 coming, and waits in no queue for it
+			return false, false
+		}
+
 		// Pass 2: every live candidate in this group was busy; queue on the one with the best loaded
 		// score (and fail over if it drops or rejects the request).
 		slices.SortStableFunc(busy, func(a, b prepared) int { return a.cand.queueRank - b.cand.queueRank })
@@ -1011,7 +1035,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			s, err := p.hub.Do(ctx, prep.cand.box, key.OwnerBox == prep.cand.box, prep.stream, prep.frame)
 			if err == nil {
 				hasMore := i+1 < len(busy) || moreAfter
-				if handleStream(prep, s, hasMore) {
+				if handleStream(prep, s, hasMore, false) {
 					return true, false
 				}
 				continue
@@ -1069,7 +1093,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		if lastWhy == blameFault && unrecorded == nil {
 			lastWhy = blameNone // that failure has its record already
 		}
-		p.ledger(sctx, lastBox, key.ID, lastModel, start, status, leftMeter(lastErr), lastWhy)
+		p.ledger(sctx, lastBox, key.ID, lastModel, r.URL.Path, start, status, leftMeter(lastErr), lastWhy)
 		unrecorded = nil // the row holds it
 	}
 }
@@ -1093,7 +1117,7 @@ func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWrite
 			g.proxy.rememberVideoJob(v.ID, box, model, key.ID)
 		}
 	}
-	g.proxy.ledger(sctx, box, key.ID, model, start, status, m, why)
+	g.proxy.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why)
 	if abort {
 		panic(http.ErrAbortHandler)
 	}
@@ -1365,7 +1389,7 @@ func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWrit
 	if b.SwitchedOff || !p.hub.Online(route.box) { // switched off counts as offline before the heartbeat drops the agent
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if isContent {
-			p.ledger(sctx, route.box, key.ID, route.model, start, http.StatusServiceUnavailable, nil, blameNone)
+			p.ledger(sctx, route.box, key.ID, route.model, r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone)
 		}
 		return
 	}
@@ -1374,7 +1398,7 @@ func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWrit
 	status, m, abort, why := p.relay(uw, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
 	uw.flushTail()
 	if isContent {
-		p.ledger(sctx, route.box, key.ID, route.model, start, status, m, why)
+		p.ledger(sctx, route.box, key.ID, route.model, r.URL.Path, start, status, m, why)
 	}
 	if abort {
 		panic(http.ErrAbortHandler)

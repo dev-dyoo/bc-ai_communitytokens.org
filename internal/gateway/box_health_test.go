@@ -176,7 +176,7 @@ func TestPoolOrderFollowsTheScore(t *testing.T) {
 		{"failures on another model", func(p *healthPool) { u := fault(502, true); u.Model = "flux"; p.seed(6, u) }, "", normalTurns},
 		{"covered failures", func(p *healthPool) {
 			for range 3 {
-				if err := p.st.RecordRelayFailure(p.t.Context(), p.clock.Now(), "box-bad", healthModel); err != nil {
+				if err := p.st.RecordRelayFailure(p.t.Context(), p.clock.Now(), "box-bad", healthModel, proto.CapChat); err != nil {
 					p.t.Fatal(err)
 				}
 			}
@@ -824,7 +824,7 @@ func TestCallersLeavingAtTheirTimeout(t *testing.T) {
 	if got := p.turns(healthModel, pathChatCompletions); got != goesLast {
 		t.Errorf("two calls went to %q, want %q", got, goesLast)
 	}
-	line := `(?m)^box-bad +qwen3:8b +16 +0 of 2 \(-\) +14 of 16 \(88%\) +0 +0 +0 +- +- +[1-4]\.\d +16 +- +\d\.\d% +16 of 20 calls$`
+	line := `(?m)^box-bad +qwen3:8b +16 +0 of 2 \(-\) +14 of 16 \(88%\) +0 +0 +0 +- +- +chat +[1-4]\.\d +16 +- +0\.0% +16 of 20 calls$`
 	if out := p.mustAdmin("box-health"); !regexp.MustCompile(line).MatchString(out) {
 		t.Errorf("box-health lacks a line matching %q:\n%s", line, out)
 	}
@@ -847,7 +847,7 @@ func boxHealthReset(t *testing.T, p *healthPool) {
 		}
 	}
 	failSix()
-	if err := p.st.RecordRelayFailure(t.Context(), p.clock.Now(), "box-bad", healthModel); err != nil {
+	if err := p.st.RecordRelayFailure(t.Context(), p.clock.Now(), "box-bad", healthModel, proto.CapChat); err != nil {
 		t.Fatal(err)
 	}
 	check("before the reset", goesLast)
@@ -856,7 +856,7 @@ func boxHealthReset(t *testing.T, p *healthPool) {
 	if out, err := p.admin("box-health-reset", "box-bad"); err != nil || !strings.Contains(out, "box-bad") {
 		t.Fatalf("box-health-reset printed %q, error %.80v", out, err)
 	}
-	if out := p.mustAdmin("box-health"); !regexp.MustCompile(`(?m)^box-bad +qwen3:8b +0 .* 45\.0 +0 +- +47\.7% +0 of 20 calls$`).MatchString(out) {
+	if out := p.mustAdmin("box-health"); !regexp.MustCompile(`(?m)^box-bad +qwen3:8b +0 .* chat +45\.0 +0 +- +47\.7% +0 of 20 calls$`).MatchString(out) {
 		t.Errorf("box-health after the reset:\n%s", out)
 	}
 	if got := string(p.do("GET", "/api/ledger", nil).want(t, 200).body); got != ledger {
@@ -941,12 +941,12 @@ func adminBoxHealthTable(t *testing.T, p *healthPool) {
 			}
 		}
 	}
-	const score = ` +\d\d\.\d`
+	const score = ` +chat +\d\d\.\d`
 	want(p.mustAdmin("box-health"),
-		`BOX +MODEL +CALLS +FAULTS +ABANDONED +CANCELS +OTHER +CHATS +P50 MS +P90 MS +SCORE +COUNTED +TOK/S +AUTO +NOTE`,
+		`BOX +MODEL +CALLS +FAULTS +ABANDONED +CANCELS +OTHER +CHATS +P50 MS +P90 MS +WORK +SCORE +COUNTED +TOK/S +AUTO +NOTE`,
 		`box-bad +qwen3:8b +37 +4 of 20 \(20%\) +1 of 21 \(5%\) +14 +2 +0 +- +-`+score+` +21 +30\.0 +\d+\.\d% +-`,
 		`box-good +qwen3:8b +6 +0 of 6 \(0%\) +0 of 6 \(0%\) +0 +0 +6 +18000 +21000`+score+` +6 +- +\d+\.\d% +6 of 20 calls`,
-		`box-good +flux +0 +0 of 0 \(-\) +0 of 0 \(-\) +0 +0 +0 +- +- +45\.0 +0 +- +50\.0% +0 of 20 calls`)
+		`box-good +flux +0 +0 of 0 \(-\) +0 of 0 \(-\) +0 +0 +0 +- +- +images +45\.0 +0 +- +50\.0% +0 of 20 calls`)
 	p.clock.set(t0.Add(2 * time.Hour))
 	want(p.mustAdmin("box-health", "1"), `box-bad +qwen3:8b +0 +0 of 0 .*`+score+` +21 +30\.0 .*`)
 	p.mustAdmin("health-order", "off")

@@ -21,7 +21,7 @@ const (
 	scoreHalfLife  = 48 * time.Hour // the time in which a call's part in the record halves
 	scoreFade      = 1 - 1.0/50     // what each counted call leaves of the record before it
 	scorePower     = 3              // a box's weight in the draw is its score to this power
-	scoreFloor     = 0.01           // and at least this part of the best weight
+	scoreTrails    = 0.01           // a free box under this part of the best free weight follows the others
 	scoreEvery     = 15 * time.Second
 
 	sizeFull    = 90.0 // the size part that leaves a chat score as it is
@@ -49,6 +49,18 @@ const speechCharsPerSecond = 15
 var mediaCaps = map[string]string{store.MediaKindImage: proto.CapImages, store.MediaKindSpeech: proto.CapSpeech,
 	store.MediaKindTranscription: proto.CapTranscriptions, store.MediaKindVideo: proto.CapVideos}
 
+// workKey names a record: a box and model does each kind of work with a record of its own.
+type workKey struct {
+	boxModel
+	kind string
+}
+
+// kindOf is the kind of work c asked for. An older row does not say, and goes by its media kind, then
+// by its model's name.
+func kindOf(c store.PerfCall) string {
+	return cmp.Or(c.Work, mediaCaps[c.MediaKind], kindOfModel(c.Model), proto.CapChat)
+}
+
 // kindOfModel is the kind of work a model's name shows, "" for an embedding or reranking model.
 func kindOfModel(name string) string {
 	for _, kind := range []string{proto.CapTranscriptions, proto.CapSpeech, proto.CapImages, proto.CapVideos} {
@@ -62,22 +74,22 @@ func kindOfModel(name string) string {
 	return proto.CapChat
 }
 
-// scoreRecord is the running evidence on one box and model, faded to the moment at. The counts
+// scoreRecord is the running evidence on one box, model and kind of work, faded to the moment at. The counts
 // under it do not fade; a reset clears both.
 type scoreRecord struct {
 	at        int64   // Unix ms
 	work      float64 // standard jobs served
-	spent     float64 // seconds they took, and seconds callers waited on chats they abandoned
+	took      float64 // seconds they took
+	lost      float64 // seconds callers waited on chats they abandoned
 	good, bad float64 // calls served, and calls failed
 
-	kind          string // the kind of work it served last, "" before any
-	served        int
-	failed        int
-	abandoned     int
-	waited        float64 // seconds callers waited on the abandoned chats
-	tokens        int64   // answer tokens, and the seconds they took, for tokens a second
-	tokenSeconds  float64
-	jobs, untimed int // served calls with a size, and those without one
+	served       int
+	failed       int
+	abandoned    int
+	waited       float64 // seconds callers waited on the abandoned chats
+	tokens       int64   // answer tokens, and the seconds they took, for tokens a second
+	tokenSeconds float64
+	timed        int // served calls whose size the ledger holds
 }
 
 func fadeOver(ms int64) float64 {
@@ -93,12 +105,9 @@ func (r *scoreRecord) add(c store.PerfCall) {
 	case store.OutcomeServed:
 		part.good = 1
 		r.served++
-		r.kind = cmp.Or(mediaCaps[c.MediaKind], kindOfModel(c.Model))
 		if work, ok := workOf(c); ok {
-			part.work, part.spent = work, secs
-			r.jobs++
-		} else {
-			r.untimed++
+			part.work, part.took = work, secs
+			r.timed++
 		}
 		if c.Tokens != nil && c.MediaKind == "" {
 			r.tokens += int64(*c.Tokens)
@@ -111,7 +120,7 @@ func (r *scoreRecord) add(c store.PerfCall) {
 		if kindOfModel(c.Model) != proto.CapChat {
 			return
 		}
-		part.spent = secs
+		part.lost = secs
 		r.abandoned++
 		r.waited += secs
 	}
@@ -123,9 +132,16 @@ func (r *scoreRecord) add(c store.PerfCall) {
 		count = fadeOver(r.at - c.EndMS)
 	}
 	r.work = r.work*keep + part.work*count
-	r.spent = r.spent*keep + part.spent*count
+	r.took = r.took*keep + part.took*count
+	r.lost = r.lost*keep + part.lost*count
 	r.good = r.good*keep + part.good*count
 	r.bad = r.bad*keep + part.bad*count
+}
+
+// measured is the seconds the box took for a standard job, by its own calls alone. ok is false for
+// fewer than perfMinShare timed ones. The fade weighs both sums alike, so a quiet box's time stays.
+func (r *scoreRecord) measured() (seconds float64, ok bool) {
+	return r.took / r.work, r.timed >= perfMinShare
 }
 
 // workOf is a served call's work in standard jobs. ok is false when the ledger holds no size for it.
@@ -163,7 +179,7 @@ func (r *scoreRecord) scoreOf(kind string, now time.Time) boxScore {
 	}
 	return boxScore{kind: kind, served: r.served > 0, counted: r.served + r.failed + r.abandoned,
 		reliability: (scorePriorGood + r.good*f) / (scorePrior + (r.good+r.bad)*f),
-		standard:    (scorePrior*jobs[kind].half + r.spent*f) / (scorePrior + r.work*f)}
+		standard:    (scorePrior*jobs[kind].half + (r.took+r.lost)*f) / (scorePrior + r.work*f)}
 }
 
 // value is the score, 0 to 100, for a box with load calls running or waiting for each of its slots.
@@ -175,25 +191,25 @@ func (s boxScore) value(load float64) float64 {
 // newScore is the score of a box and model with no record: 45.
 func newScore(kind string) boxScore { return (&scoreRecord{}).scoreOf(kind, time.Time{}) }
 
-// scoreBook is what one read of the ledger found, for every box and model. The pool reads it with no
+// scoreBook is what one read of the ledger found, for every box, model and kind of work. The pool reads it with no
 // lock and no store call, and it never changes once stored.
 type scoreBook struct {
 	at       time.Time
 	loadOnly bool // admin health-order is off: the pool orders by load alone
-	scores   map[boxModel]boxScore
+	scores   map[workKey]boxScore
 	lists    map[string][]rankedModel // by kind of work, the models that rank, best first
-	models   map[boxModel]rankedModel // every enabled box's shared models outside the tests
+	models   map[workKey]rankedModel  // every enabled box's shared models outside the tests
 }
 
-// of is the score of a box and model, the starting one when no read has met it. A nil book is the
-// one before the first read.
-func (b *scoreBook) of(box, model string) boxScore {
+// of is the score of a box and model for kind, the starting one when no read has met it. A nil book
+// is the one before the first read.
+func (b *scoreBook) of(box, model, kind string) boxScore {
 	if b != nil {
-		if s, ok := b.scores[boxModel{box, model}]; ok {
+		if s, ok := b.scores[workKey{boxModel{box, model}, kind}]; ok {
 			return s
 		}
 	}
-	return newScore(cmp.Or(kindOfModel(model), proto.CapChat))
+	return newScore(kind)
 }
 
 // sizeInName finds a model's size in its name: 7b in qwen2.5:7b, 35b in qwen4-35b-a3b, e4b in
@@ -234,8 +250,9 @@ func poolCapabilities(caps []string, models []proto.Model) []string {
 // orderPool puts a call's candidates in the order the pool tries them, those that rest in a cooldown
 // apart. A box whose model fits an "auto" media call goes first. Then come the boxes with a free
 // slot, in an order drawn at random where a box's weight is its score to scorePower, its load
-// counted in, and at least scoreFloor of the best weight. Full boxes follow, best score first, and
-// that is also the order a call queues in (queueRank). For "auto" chat the score counts the model's
+// counted in. A free box whose weight is under scoreTrails of the best one's takes no part in that
+// draw and follows, so it gets a call when the better ones are full or fail. Full boxes come last,
+// best score first, and that is also the order a call queues in (queueRank). For "auto" chat the score counts the model's
 // size. While admin health-order is off, load alone orders them.
 func (g *Gateway) orderPool(cands []unifiedCandidate, reqCap, reqModel string, hasImages bool) (healthy, cooled []unifiedCandidate) {
 	auto := reqModel == unifiedModelAuto
@@ -268,7 +285,7 @@ func weigh(cands []unifiedCandidate, book *scoreBook, reqCap string, auto bool) 
 		slots := max(c.snap.slots, 1)
 		c.fits = !auto || capModelRE[reqCap] == nil || capModelRE[reqCap].MatchString(c.model)
 		c.free = c.snap.running < slots && c.snap.queue == 0
-		c.score = book.of(c.box, c.model).value(float64(c.snap.running+c.snap.queue) / float64(slots))
+		c.score = book.of(c.box, c.model, reqCap).value(float64(c.snap.running+c.snap.queue) / float64(slots))
 		if auto && reqCap == proto.CapChat {
 			at := slices.IndexFunc(c.snap.models, func(m proto.Model) bool { return m.Name == c.model })
 			c.score *= sizePart(c.snap.models[at]) / sizeFull
@@ -276,19 +293,22 @@ func weigh(cands []unifiedCandidate, book *scoreBook, reqCap string, auto bool) 
 	}
 }
 
-// drawWeights is each free candidate's weight in the draw, 0 for a full one. Those whose model fits
-// are weighed among themselves, since they all come first.
+// drawWeights is each free candidate's weight in the draw, 0 for a full one and for one under
+// scoreTrails of the best, which it marks. Those whose model fits are weighed among themselves, since
+// they all come first.
 func drawWeights(cands []unifiedCandidate) []float64 {
 	best := map[bool]float64{}
-	for _, c := range cands {
-		if c.free {
-			best[c.fits] = max(best[c.fits], c.score)
-		}
-	}
 	out := make([]float64, len(cands))
 	for i, c := range cands {
 		if c.free {
-			out[i] = max(math.Pow(c.score, scorePower), scoreFloor*math.Pow(best[c.fits], scorePower))
+			out[i] = math.Pow(c.score, scorePower)
+			best[c.fits] = max(best[c.fits], out[i])
+		}
+	}
+	for i := range cands {
+		c := &cands[i]
+		if c.trails = c.free && out[i] < scoreTrails*best[c.fits]; c.trails {
+			out[i] = 0
 		}
 	}
 	return out
@@ -305,7 +325,7 @@ func (g *Gateway) drawOrder(cands []unifiedCandidate) {
 		}
 	}
 	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
-		return cmp.Or(trueFirst(a.fits, b.fits), trueFirst(a.free, b.free), cmp.Compare(b.drawn, a.drawn), a.queueRank-b.queueRank)
+		return cmp.Or(trueFirst(a.fits, b.fits), trueFirst(a.free, b.free), trueFirst(!a.trails, !b.trails), cmp.Compare(b.drawn, a.drawn), a.queueRank-b.queueRank)
 	})
 }
 

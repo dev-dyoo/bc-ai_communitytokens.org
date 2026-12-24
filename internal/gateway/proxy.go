@@ -332,7 +332,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if recordLedger {
-			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil, blameNone)
+			p.ledger(sctx, box, key.ID, "", r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone)
 		}
 		return
 	}
@@ -368,7 +368,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	status, m, abort, why := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
 	if recordLedger {
-		p.ledger(sctx, box, key.ID, model, start, status, m, why)
+		p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why)
 	}
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
@@ -485,13 +485,13 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
 // come from the engine's usage report and stay NULL without one. A call that got an answer head
 // also gets its per-hop marks (meter.hops), which admin timings and the box's health record read.
-// why is what the call's end says about the box, for that record alone. A served call outside the
+// path is the call's endpoint, which names the kind of work. why is what the call's end says about the box, for that record alone. A served call outside the
 // tests then has the gateway check the box's rule badges.
-func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter, why blame) {
+func (p *Proxy) ledger(ctx context.Context, box, keyID, model, path string, start time.Time, status int, m *meter, why blame) {
 	fault := why == blameFault
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
 		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-"),
-		BoxFault: &fault, Abandoned: why == blameAbandoned}
+		BoxFault: &fault, Abandoned: why == blameAbandoned, Work: workOfPath(path)}
 	if m != nil {
 		u.PromptTokens, u.CompletionTokens = m.tokens()
 		u.TTFTMS = msSince(start, m.first) // the first delta of any kind, as before the per-hop marks (ADR 0035)

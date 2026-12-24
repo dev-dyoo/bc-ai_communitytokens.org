@@ -128,7 +128,7 @@ func poolOf(book *scoreBook, model string, reliabilities ...float64) []unifiedCa
 	var out []unifiedCandidate
 	for i, r := range reliabilities {
 		box := fmt.Sprintf("box-%d", i)
-		book.scores[boxModel{box, model}] = boxScore{kind: proto.CapChat, reliability: r, standard: 10, served: true}
+		book.scores[workKey{boxModel{box, model}, proto.CapChat}] = boxScore{kind: proto.CapChat, reliability: r, standard: 10, served: true}
 		out = append(out, unifiedCandidate{box: box, model: model, snap: boxSnapshot{name: box, slots: 2, models: []proto.Model{{Name: model}}}})
 	}
 	return out
@@ -144,26 +144,26 @@ func (e *gwEnv) firsts(n int, cands []unifiedCandidate, model string) map[string
 	return out
 }
 
-// TestDrawShares (#408): over many calls each free box comes first as often as its score cubed says,
-// the worst keeps a floor of 1% of the best one's weight, and naming a model leaves its size out.
+// TestDrawShares (#408): over many calls each free box comes first as often as its score cubed says.
+// One whose weight is under 1% of the best takes no part, and naming a model leaves its size out.
 func TestDrawShares(t *testing.T) {
 	seeded := mathrand.New(mathrand.NewPCG(1, 2)) //nolint:gosec // G404: a test's draw
 	e := newGatewayEnv(t, newFakeClock(), quietHub, func(g *Gateway) { g.random = seeded.Float64 })
-	book := &scoreBook{scores: map[boxModel]boxScore{}}
+	book := &scoreBook{scores: map[workKey]boxScore{}}
 	e.gw.performance.book.Store(book)
 	cands := poolOf(book, "m:7b", 1, 0.8, 0.6, 0.4, 0.02)
-	sum := 1 + 0.512 + 0.216 + 0.064 + 0.01
+	sum := 1 + 0.512 + 0.216 + 0.064
 	got := e.firsts(20_000, cands, "m:7b")
-	for i, weight := range []float64{1, 0.512, 0.216, 0.064, 0.01} {
+	for i, weight := range []float64{1, 0.512, 0.216, 0.064, 0} {
 		box := fmt.Sprintf("box-%d", i)
-		if want := 100 * weight / sum; math.Abs(got[box]-want) > 1 || got[box] == 0 {
+		if want := 100 * weight / sum; math.Abs(got[box]-want) > 1 || (got[box] == 0) != (weight == 0) {
 			t.Errorf("%s came first %.1f%% of the time, want %.1f%%", box, got[box], want)
 		}
 	}
 
 	small, large := poolOf(book, "small:1b", 1)[0], poolOf(book, "large:30b", 1)[0]
 	large.box = "box-large"
-	book.scores[boxModel{"box-large", "large:30b"}] = book.scores[boxModel{"box-0", "large:30b"}]
+	book.scores[workKey{boxModel{"box-large", "large:30b"}, proto.CapChat}] = book.scores[workKey{boxModel{"box-0", "large:30b"}, proto.CapChat}]
 	pair := []unifiedCandidate{small, large}
 	const part = 39.0 / 90 // the 1b model's size part
 	want := 100 / (1 + part*part*part)
@@ -180,7 +180,7 @@ func TestDrawShares(t *testing.T) {
 // one-slot box with a better score leads an idle two-slot one, and a full box follows the free ones.
 func TestPoolOrderNeedsNoStore(t *testing.T) {
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
-	book := &scoreBook{scores: map[boxModel]boxScore{}}
+	book := &scoreBook{scores: map[workKey]boxScore{}}
 	cands := poolOf(book, "m", 0.5, 0.9, 1)
 	cands[1].snap.slots = 1
 	cands[2].snap.running = 2
@@ -215,7 +215,7 @@ func TestLedgerReadOnceOrOften(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = second.Close() })
 	covered := func() {
-		if err := p.st.RecordRelayFailure(t.Context(), p.clock.Now(), "box-bad", healthModel); err != nil {
+		if err := p.st.RecordRelayFailure(t.Context(), p.clock.Now(), "box-bad", healthModel, proto.CapChat); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -247,12 +247,12 @@ func TestLedgerReadOnceOrOften(t *testing.T) {
 		read(&often)
 		var once perfLedger
 		read(&once)
-		k := boxModel{"box-bad", healthModel}
+		k := workKey{boxModel{"box-bad", healthModel}, proto.CapChat}
 		if a, b := often.models[k], once.models[k]; !reflect.DeepEqual(a, b) {
 			t.Errorf("after step %d\n read often %+v\n read once  %+v", i, a, b)
 		}
 	}
-	if r := often.models[boxModel{"box-bad", healthModel}].record; r.served != 5 || r.failed != 4 || r.abandoned != 1 {
+	if r := often.models[workKey{boxModel{"box-bad", healthModel}, proto.CapChat}].record; r.served != 5 || r.failed != 4 || r.abandoned != 1 {
 		t.Errorf("since the reset: %d served, %d failed, %d abandoned; want 5, 4 and 1", r.served, r.failed, r.abandoned)
 	}
 }
@@ -263,12 +263,12 @@ func TestShortCancelsLeaveTheScore(t *testing.T) {
 	p := newHealthPool(t)
 	p.seed(5, answered(12, 300))
 	p.readScores()
-	before := p.gw.performance.book.Load().of("box-bad", healthModel)
+	before := p.gw.performance.book.Load().of("box-bad", healthModel, proto.CapChat)
 	u := fault(499, false)
 	u.DurationMS = 10_000
 	p.seed(20, u)
 	p.readScores()
-	if after := p.gw.performance.book.Load().of("box-bad", healthModel); after != before {
+	if after := p.gw.performance.book.Load().of("box-bad", healthModel, proto.CapChat); after != before {
 		t.Errorf("after 20 short cancels the score is %+v, want %+v", after, before)
 	}
 }
@@ -291,7 +291,7 @@ func TestAbandonedWaitRunsFromTheSlot(t *testing.T) {
 		t.Errorf("%d abandoned rows hold the slot's time, want 1", n)
 	}
 	p.readScores()
-	if r := p.gw.performance.ledger.models[boxModel{"box-one", healthModel}].record; r.waited != 20 {
+	if r := p.gw.performance.ledger.models[workKey{boxModel{"box-one", healthModel}, proto.CapChat}].record; r.waited != 20 {
 		t.Errorf("the box is charged %.0f s, want 20", r.waited)
 	}
 }
@@ -417,7 +417,7 @@ func TestBlankCard(t *testing.T) {
 		t.Errorf("the pool's model list: %s", list)
 	}
 	e.readScores()
-	if r := e.gw.performance.book.Load().models[boxModel{"kk-macbook", "z-image-turbo"}]; r.outside != outsideBlank {
+	if r := e.gw.performance.book.Load().models[workKey{boxModel{"kk-macbook", "z-image-turbo"}, proto.CapImages}]; r.outside != outsideBlank {
 		t.Errorf("kk-macbook's model is %+v, want it outside the pool for its blank card", r)
 	}
 	if out := e.mustAdmin("box-health"); !strings.Contains(out, "outside the pool: the card lists no endpoint") {

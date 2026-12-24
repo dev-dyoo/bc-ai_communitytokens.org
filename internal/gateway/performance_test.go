@@ -145,7 +145,7 @@ func TestPerformanceForTheOwner(t *testing.T) {
 	e.rows("sev", 5, fault(499, false)) // short cancels
 	e.rows("sev", 17, chat(1000))
 	e.rows("sev", 2, abandoned())
-	if err := e.st.RecordRelayFailure(t.Context(), e.clock.Now(), "sev", "m1"); err != nil {
+	if err := e.st.RecordRelayFailure(t.Context(), e.clock.Now(), "sev", "m1", proto.CapChat); err != nil {
 		t.Fatal(err)
 	}
 	for _, box := range []string{"apr", "bob", "cat", "dan"} {
@@ -171,10 +171,10 @@ func TestPerformanceForTheOwner(t *testing.T) {
 		`"read_at":"` + e.clock.Now().Format(time.RFC3339) + `","health_order":true,"recorded_from":"` + from + `","timed_from":"` + from + `","answered_before":0,` +
 		`"lines":{"calls":20,"boxes":5,"share":6,"word_ms":3000},` +
 		`"all_time":{"answered":107,"failed":11,"abandoned":2,"reliability_pct":89.1,` + timed + `,"last_7_days":` + week + `,"models":[` +
-		`{"model":"flux","kind":"images","score":{"score":45,"size_pct":null,"auto_score":null,"rank":null,"counted_calls":0,"calls_needed":20,` +
+		`{"model":"flux","kind":"images","shared":true,"score":{"score":45,"size_pct":null,"auto_score":null,"rank":null,"counted_calls":0,"calls_needed":20,` +
 		`"answered":0,"failed":0,"abandoned":0,"waited_s":0,"standard_s":null,"outside_pool":""},"all_time":` + none + `,"last_7_days":` + none + `},` +
-		`{"model":"m1","kind":"chat","score":{"score":45.3,"size_pct":78,"auto_score":35.3,"rank":{"position":5,"of":5},"counted_calls":20,"calls_needed":0,` +
-		`"answered":17,"failed":1,"abandoned":2,"waited_s":120,"standard_s":10.4,"outside_pool":""},` +
+		`{"model":"m1","kind":"chat","shared":true,"score":{"score":45.3,"size_pct":78,"auto_score":35.3,"rank":{"position":5,"of":5},"counted_calls":20,"calls_needed":0,` +
+		`"answered":17,"failed":1,"abandoned":2,"waited_s":120,"standard_s":2,"outside_pool":""},` +
 		`"all_time":{"answered":107,"failed":11,"abandoned":2,"reliability_pct":89.1,` + timed + `,"last_7_days":` + week + `}],` +
 		`"top_boxes":[{"kind":"chat","boxes":[{"position":1,"name":"apr","yours":false},{"position":1,"name":"bob","yours":false},` +
 		`{"position":1,"name":"cat","yours":false},{"position":1,"name":"dan","yours":false},{"position":5,"name":"sev","yours":true}]}]}`

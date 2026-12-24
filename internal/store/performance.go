@@ -15,6 +15,7 @@ type PerfCall struct {
 	BoxCreated  int64 // when the box that now holds the name was made, in Unix seconds
 	HealthSince int64 // the box's last box-health-reset, in Unix seconds; 0 for never
 	Model       string
+	Work        string // the kind of work it asked for (Usage.Work); "" on an older row
 	Key         string // the key's id; "" on a covered failure, whose record holds none
 	Covered     bool   // the box failed the call and the pool went on to another box (relay_failures)
 	Judged      bool   // false on a row from before the gateway recorded faults and abandoned chats
@@ -44,7 +45,7 @@ const longWaitMS = 60_000
 // which SQLite never gives twice. A call from before the box was created is an earlier holder's. A
 // row with no model reached no engine. NOT INDEXED holds the plan to a search by id: events_kind_ts
 // would read every call and sort them.
-const sqlPerfCalls = `SELECT e.id, u.ts, e.ts, u.box, b.created_at, b.health_since, u.model, u.key_id, u.box_fault IS NOT NULL, ` +
+const sqlPerfCalls = `SELECT e.id, u.ts, e.ts, u.box, b.created_at, b.health_since, u.model, COALESCE(u.work,''), u.key_id, u.box_fault IS NOT NULL, ` +
 	sqlOutcome + `, ` + sqlWordMS + `,
 CASE WHEN u.status BETWEEN 200 AND 299 AND u.last_byte_ms>=u.queue_ms THEN u.last_byte_ms-u.queue_ms
   WHEN u.status NOT BETWEEN 200 AND 299 AND u.duration_ms>=u.queue_ms THEN u.duration_ms-u.queue_ms ELSE u.duration_ms END,
@@ -54,7 +55,7 @@ WHERE e.id>? AND e.id<=? AND e.kind='call' AND u.test=0 AND u.model<>'' AND u.ts
 
 // sqlPerfFailures reads the covered failures with their places. LEFT JOIN keeps those of a box that
 // is gone, which the cursor has to pass.
-const sqlPerfFailures = `SELECT f.rowid, COALESCE(f.after_event,0), f.ts, f.box, COALESCE(b.created_at,0), COALESCE(b.health_since,0), f.model,
+const sqlPerfFailures = `SELECT f.rowid, COALESCE(f.after_event,0), f.ts, f.box, COALESCE(b.created_at,0), COALESCE(b.health_since,0), f.model, COALESCE(f.work,''),
 COALESCE(f.ts>=b.created_at,0)
 FROM relay_failures f LEFT JOIN boxes b ON b.name=f.box WHERE f.rowid>? AND f.rowid<=? ORDER BY f.rowid`
 
@@ -81,7 +82,7 @@ func (s *Store) PerformanceBatch(ctx context.Context, at PerfCursor) (calls []Pe
 	if err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
 		f := failure{call: PerfCall{Covered: true, Judged: true, Outcome: OutcomeFault}}
 		var id int64
-		if err := rows.Scan(&id, &f.after, &f.call.TS, &f.call.Box, &f.call.BoxCreated, &f.call.HealthSince, &f.call.Model, &f.ours); err != nil {
+		if err := rows.Scan(&id, &f.after, &f.call.TS, &f.call.Box, &f.call.BoxCreated, &f.call.HealthSince, &f.call.Model, &f.call.Work, &f.ours); err != nil {
 			return err
 		}
 		seen++
@@ -111,7 +112,7 @@ func (s *Store) PerformanceBatch(ctx context.Context, at PerfCursor) (calls []Pe
 		var id int64
 		var word, tokens sql.NullInt64
 		var qty sql.NullFloat64
-		if err := rows.Scan(&id, &c.TS, &c.EndMS, &c.Box, &c.BoxCreated, &c.HealthSince, &c.Model, &c.Key, &c.Judged, &c.Outcome, &word,
+		if err := rows.Scan(&id, &c.TS, &c.EndMS, &c.Box, &c.BoxCreated, &c.HealthSince, &c.Model, &c.Work, &c.Key, &c.Judged, &c.Outcome, &word,
 			&c.SpentMS, &tokens, &c.MediaKind, &c.MediaUnit, &qty); err != nil {
 			return err
 		}

@@ -147,8 +147,9 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 	for _, t := range shown {
 		listed[boxModel{t.Box, t.Model}] = true
 	}
-	for k := range book.models { // quiet for HOURS, and still scored
-		if !listed[k] {
+	for key := range book.models { // quiet for HOURS, and still scored
+		if k := key.boxModel; !listed[k] {
+			listed[k] = true
 			shown = append(shown, store.HealthTally{Box: k.box, Model: k.model})
 		}
 	}
@@ -159,7 +160,7 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 	var b strings.Builder
 	fmt.Fprintf(&b, "Calls since %s (%d hours), or since the box's last box-health-reset, test boxes left out. Times run from "+
 		"the call's slot on the box to the first answer word of a streamed chat.\nABANDONED is chats the caller left with no answer "+
-		"after %.0f s streamed or %.0f s in one body. A dash stands for fewer than %d calls. SCORE is what the pool orders by, on COUNTED calls\n"+
+		"after %.0f s streamed or %.0f s in one body. A dash stands for fewer than %d calls. SCORE is what the pool orders by for that WORK, on COUNTED calls\n"+
 		"since the box was created or reset, whatever HOURS is. TOK/S is the engine's own token count over the answers' time. AUTO is the share of first tries\n"+
 		"for auto a connected box gets while every box is idle.\n",
 		since.UTC().Format("2006-01-02 15:04 UTC"), hours, healthWordLine.Seconds(), healthWaitLine.Seconds(), perfMinShare)
@@ -167,26 +168,42 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 		b.WriteString("health-order is off: the pool orders by load alone, and SCORE and AUTO say what on would do.\n")
 	}
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "BOX\tMODEL\tCALLS\tFAULTS\tABANDONED\tCANCELS\tOTHER\tCHATS\tP50 MS\tP90 MS\tSCORE\tCOUNTED\tTOK/S\tAUTO\tNOTE")
+	_, _ = fmt.Fprintln(tw, "BOX\tMODEL\tCALLS\tFAULTS\tABANDONED\tCANCELS\tOTHER\tCHATS\tP50 MS\tP90 MS\tWORK\tSCORE\tCOUNTED\tTOK/S\tAUTO\tNOTE")
 	for _, t := range shown {
-		k := boxModel{t.Box, t.Model}
 		n := t.Served + t.Faults
-		p50, p90, tokens, share, note := "-", "-", "-", "-", "-"
+		p50, p90 := "-", "-"
 		if len(t.WordMS) >= perfMinShare {
 			p50, p90 = strconv.Itoa(nearestRank(t.WordMS, 50)), strconv.Itoa(nearestRank(t.WordMS, 90))
 		}
-		if m := p.ledger.models[k]; m != nil && m.record.tokenSeconds > 0 {
-			tokens = strconv.FormatFloat(float64(m.record.tokens)/m.record.tokenSeconds, 'f', 1, 64)
+		calls := fmt.Sprintf("%d\t%s\t%s\t%d\t%d\t%d\t%s\t%s", n+t.Abandoned+t.Cancels+t.Other,
+			shareOf(t.Faults, n), shareOf(t.Abandoned, n+t.Abandoned), t.Cancels, t.Other, len(t.WordMS), p50, p90)
+		scored := false
+		for _, work := range workNames { // the calls once, and a line for each kind of work the model has a record for
+			k := workKey{boxModel{t.Box, t.Model}, work.kind}
+			r, listed := book.models[k]
+			score, known := book.scores[k]
+			if !listed && !known {
+				continue
+			}
+			speed, share, note := "-", "-", "its card does not share it now"
+			if m := p.ledger.models[k]; m != nil && m.record.tokenSeconds > 0 {
+				speed = strconv.FormatFloat(float64(m.record.tokens)/m.record.tokenSeconds, 'f', 1, 64)
+			}
+			if s, ok := shares[k]; ok {
+				share = strconv.FormatFloat(100*s, 'f', 1, 64) + "%"
+			}
+			if listed {
+				score, note = r.score, r.note()
+			}
+			if scored {
+				calls = strings.Repeat("-\t", 7) + "-"
+			}
+			scored = true
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%.1f\t%d\t%s\t%s\t%s\n", t.Box, t.Model, calls, strings.ToLower(work.name), score.value(0), score.counted, speed, share, note)
 		}
-		if s, ok := shares[k]; ok {
-			share = strconv.FormatFloat(100*s, 'f', 1, 64) + "%"
+		if !scored {
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t-\t-\t-\t-\t-\t-\n", t.Box, t.Model, calls)
 		}
-		score := book.of(t.Box, t.Model)
-		if r, ok := book.models[k]; ok {
-			score, note = r.score, r.note()
-		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%.1f\t%d\t%s\t%s\t%s\n", t.Box, t.Model, n+t.Abandoned+t.Cancels+t.Other,
-			shareOf(t.Faults, n), shareOf(t.Abandoned, n+t.Abandoned), t.Cancels, t.Other, len(t.WordMS), p50, p90, score.value(0), score.counted, tokens, share, note)
 	}
 	_ = tw.Flush() // into b, which takes every write
 	if _, err := io.WriteString(out, b.String()); err != nil {
@@ -197,7 +214,7 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 
 // idleShares is how often each connected box, on the model "auto" picks there, would be the first
 // one tried for each kind of work while every box is idle.
-func idleShares(ctx context.Context, st *store.Store, book *scoreBook) (map[boxModel]float64, error) {
+func idleShares(ctx context.Context, st *store.Store, book *scoreBook) (map[workKey]float64, error) {
 	boxes, err := st.ListBoxes(ctx)
 	if err != nil {
 		return nil, err
@@ -206,7 +223,7 @@ func idleShares(ctx context.Context, st *store.Store, book *scoreBook) (map[boxM
 	if err != nil {
 		return nil, err
 	}
-	out := map[boxModel]float64{}
+	out := map[workKey]float64{}
 	for _, work := range workNames {
 		var cands []unifiedCandidate
 		for _, b := range boxes {
@@ -229,7 +246,7 @@ func idleShares(ctx context.Context, st *store.Store, book *scoreBook) (map[boxM
 			sum += w
 		}
 		for i, c := range cands {
-			out[boxModel{c.box, c.model}] += weights[i] / sum
+			out[workKey{boxModel{c.box, c.model}, work.kind}] += weights[i] / sum
 		}
 	}
 	return out, nil

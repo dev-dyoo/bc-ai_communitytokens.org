@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS usage (
   media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER,
   queue_ms INTEGER, sent_ms INTEGER, first_byte_ms INTEGER, first_reasoning_ms INTEGER, first_content_ms INTEGER,
   last_byte_ms INTEGER, streamed INTEGER, agent_engine_sent_ms INTEGER, agent_engine_first_byte_ms INTEGER,
-  box_fault INTEGER, abandoned INTEGER NOT NULL DEFAULT 0);
+  box_fault INTEGER, abandoned INTEGER NOT NULL DEFAULT 0, work TEXT);
 CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
 CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
@@ -61,7 +61,7 @@ CREATE INDEX IF NOT EXISTS keys_ip ON keys(ip, created_at);
 CREATE INDEX IF NOT EXISTS keys_label ON keys(label);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 CREATE TABLE IF NOT EXISTS relay_failures (
-  ts INTEGER NOT NULL, box TEXT NOT NULL, model TEXT NOT NULL, after_event INTEGER);
+  ts INTEGER NOT NULL, box TEXT NOT NULL, model TEXT NOT NULL, after_event INTEGER, work TEXT);
 CREATE INDEX IF NOT EXISTS relay_failures_ts ON relay_failures(ts);
 CREATE TABLE IF NOT EXISTS badge_awards (
   box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
@@ -182,6 +182,8 @@ var addedColumns = [][3]string{
 	// The rest of a box's health record (health.go), beside box_fault.
 	{"usage", "abandoned", "INTEGER NOT NULL DEFAULT 0"},    // 1 when the caller left a chat after a long wait with no answer
 	{"boxes", "health_since", "INTEGER NOT NULL DEFAULT 0"}, // Unix seconds of the last box-health-reset; later calls alone count
+	{"usage", "work", "TEXT"},                               // the kind of work the call asked for, by its endpoint: chat, images, speech, transcriptions or videos; NULL on older rows
+	{"relay_failures", "work", "TEXT"},                      // the same for a covered failure
 	{"relay_failures", "after_event", "INTEGER"},            // the journal's newest id when the failure was noted: its place among the calls (performance.go)
 	{"keys", "expires_at", "INTEGER"},                       // Unix seconds when a session key expires; NULL for permanent keys
 }
@@ -340,8 +342,9 @@ type Usage struct {
 	MediaQty         *float64
 	EquivalentTokens *int
 	Hops             Hops
-	BoxFault         *bool // the call failed through the box, as the gateway judged it; for the operator alone (BoxHealth)
-	Abandoned        bool  // the caller left a chat after a long wait with no answer; for the operator alone (BoxHealth)
+	BoxFault         *bool  // the call failed through the box, as the gateway judged it; for the operator alone (BoxHealth)
+	Work             string // the kind of work the call asked for, a proto capability; "" when unknown; for the boxes' scores alone
+	Abandoned        bool   // the caller left a chat after a long wait with no answer; for the operator alone (BoxHealth)
 }
 
 // Hops are one relayed call's per-hop timings, counts of milliseconds each nil when unknown. No
@@ -577,12 +580,12 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 	defer func() { _ = tx.Rollback() }()
 	h := u.Hops
 	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens,
-queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms,box_fault,abandoned)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
+queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms,box_fault,abandoned,work)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test,
 		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens),
 		nullInt(h.QueueMS), nullInt(h.SentMS), nullInt(h.FirstByteMS), nullInt(h.FirstReasoningMS), nullInt(h.FirstContentMS),
-		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS), nullBool(u.BoxFault), u.Abandoned); err != nil {
+		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS), nullBool(u.BoxFault), u.Abandoned, u.Work); err != nil {
 		return err
 	}
 	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)

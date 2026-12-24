@@ -50,10 +50,10 @@ func TestBoxHealth(t *testing.T) {
 		u.ID, u.KeyID = string(rune('a'+i)), "k1"
 		must(t, s.InsertUsage(t.Context(), u))
 	}
-	must(t, s.RecordRelayFailure(t.Context(), now, "sev", "m1"))
-	must(t, s.RecordRelayFailure(t.Context(), now, "sev", "m2"))
-	must(t, s.RecordRelayFailure(t.Context(), ago(25*time.Hour), "sev", "m1"))
-	must(t, s.RecordRelayFailure(t.Context(), ago(2*time.Hour), "young", "m1"))
+	must(t, s.RecordRelayFailure(t.Context(), now, "sev", "m1", ""))
+	must(t, s.RecordRelayFailure(t.Context(), now, "sev", "m2", ""))
+	must(t, s.RecordRelayFailure(t.Context(), ago(25*time.Hour), "sev", "m1", ""))
+	must(t, s.RecordRelayFailure(t.Context(), ago(2*time.Hour), "young", "m1", ""))
 
 	got, err := s.BoxHealth(t.Context(), ago(24*time.Hour))
 	must(t, err)
@@ -80,7 +80,7 @@ func TestResetBoxHealth(t *testing.T) {
 	fail := func(name, model string, at time.Time) { // one ledger row and one covered failure
 		id++
 		must(t, s.InsertUsage(t.Context(), Usage{ID: strconv.Itoa(id), KeyID: "k1", TS: at, Box: name, Model: model, Status: 500, BoxFault: &yes}))
-		must(t, s.RecordRelayFailure(t.Context(), at, name, model))
+		must(t, s.RecordRelayFailure(t.Context(), at, name, model, ""))
 	}
 	check := func(when string, want ...HealthTally) {
 		t.Helper()

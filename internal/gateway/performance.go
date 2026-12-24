@@ -72,9 +72,10 @@ func permille(k, n int) int {
 	return k * 1000 / n
 }
 
-// perfModel is one model on one box: its calls since the box was created, since when the ledger
-// holds each kind of figure for it, and the record its score comes from.
+// perfModel is one model on one box at one kind of work: its calls since the box was created, since
+// when the ledger holds each kind of figure for it, and the record its score comes from.
 type perfModel struct {
+	kind    string
 	box     string
 	created int64 // the box's, so a name's next holder starts afresh
 	model   string
@@ -116,7 +117,7 @@ func (m *perfModel) resetAt(since int64) {
 type perfLedger struct {
 	at     store.PerfCursor
 	last   time.Time // when the last read began
-	models map[boxModel]*perfModel
+	models map[workKey]*perfModel
 	recent []perfCall // the calls of the last perfRecent
 }
 
@@ -143,7 +144,7 @@ func (l *perfLedger) read(ctx context.Context, st *store.Store, now time.Time) e
 			m.add(c)
 			if c.TS >= since {
 				c.Box, c.Model = m.box, m.model // one copy of each text, for the rows are kept
-				c.Key, c.Outcome = unique.Make(c.Key).Value(), unique.Make(c.Outcome).Value()
+				c.Key, c.Outcome, c.Work = unique.Make(c.Key).Value(), unique.Make(c.Outcome).Value(), m.kind
 				l.recent = append(l.recent, perfCall{m, c})
 			}
 		}
@@ -153,22 +154,23 @@ func (l *perfLedger) read(ctx context.Context, st *store.Store, now time.Time) e
 	}
 }
 
-// modelOf is c's model on c's box, made afresh when the name has a new holder since.
+// modelOf is c's model on c's box at c's kind of work, made afresh when the name has a new holder
+// since.
 func (l *perfLedger) modelOf(c store.PerfCall) *perfModel {
-	k := boxModel{c.Box, c.Model}
+	k := workKey{boxModel{c.Box, c.Model}, kindOf(c)}
 	m := l.models[k]
 	if m == nil || m.created != c.BoxCreated {
-		m = &perfModel{box: c.Box, created: c.BoxCreated, model: c.Model, since: c.HealthSince}
+		m = &perfModel{kind: k.kind, box: c.Box, created: c.BoxCreated, model: c.Model, since: c.HealthSince}
 		if l.models == nil {
-			l.models = map[boxModel]*perfModel{}
+			l.models = map[workKey]*perfModel{}
 		}
 		l.models[k] = m
 	}
 	return m
 }
 
-// rankedModel is one model a box shares now, with its score and its place among those that do the
-// same kind of work.
+// rankedModel is one model a box shares now at one kind of work, with its score and its place among
+// those that do the same.
 type rankedModel struct {
 	box, display, model string
 	score               boxScore
@@ -187,7 +189,7 @@ const (
 // book is the scores and ranks at now: every box and model the ledger has met, and every model the
 // enabled boxes outside the tests share. A box reset or replaced since the read starts afresh.
 func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scoreBook {
-	b := &scoreBook{at: now, loadOnly: loadOnly, scores: map[boxModel]boxScore{}, lists: map[string][]rankedModel{}, models: map[boxModel]rankedModel{}}
+	b := &scoreBook{at: now, loadOnly: loadOnly, scores: map[workKey]boxScore{}, lists: map[string][]rankedModel{}, models: map[workKey]rankedModel{}}
 	held := map[string]store.Box{}
 	for _, box := range boxes {
 		held[box.Name] = box
@@ -199,7 +201,7 @@ func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scor
 			continue
 		}
 		m.resetAt(box.HealthSince)
-		b.scores[k] = m.record.scoreOf(cmp.Or(m.record.kind, kindOfModel(k.model), proto.CapChat), now)
+		b.scores[k] = m.record.scoreOf(k.kind, now)
 	}
 	for _, box := range boxes {
 		if box.Disabled || isTest(box.Name) {
@@ -209,29 +211,28 @@ func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scor
 		_ = json.Unmarshal([]byte(box.CardJSON), &c)
 		caps := poolCapabilities(capabilitiesForCard(c), c.Models)
 		for _, m := range c.Models {
-			k := boxModel{box.Name, m.Name}
-			if _, twice := b.models[k]; twice || m.Name == "" || kindOfModel(m.Name) == "" {
-				continue
-			}
-			r := rankedModel{box: box.Name, display: cmp.Or(box.DisplayName, box.Name), model: m.Name, score: b.of(box.Name, m.Name)}
-			if r.score.counted == 0 && len(caps) == 1 {
-				r.score = newScore(caps[0]) // its name may not show its kind, and its card does
-			}
-			r.overall = r.score.value(0)
-			if r.score.kind == proto.CapChat {
-				r.size = sizePart(m)
-				r.overall *= r.size / sizeFull
-			}
-			switch {
-			case slices.Contains(caps, r.score.kind):
-			case len(caps) == 0:
-				r.outside = outsideBlank
-			default:
-				r.outside = outsideUnlisted
-			}
-			b.models[k] = r
-			if r.outside == "" && r.score.counted >= perfMinCalls {
-				b.lists[r.score.kind] = append(b.lists[r.score.kind], r)
+			for _, kind := range b.kindsOf(box.Name, m.Name, caps, c.Models) {
+				k := workKey{boxModel{box.Name, m.Name}, kind}
+				if _, twice := b.models[k]; twice {
+					continue
+				}
+				r := rankedModel{box: box.Name, display: cmp.Or(box.DisplayName, box.Name), model: m.Name, score: b.of(box.Name, m.Name, kind)}
+				r.overall = r.score.value(0)
+				if kind == proto.CapChat {
+					r.size = sizePart(m)
+					r.overall *= r.size / sizeFull
+				}
+				switch {
+				case slices.Contains(caps, kind):
+				case len(caps) == 0:
+					r.outside = outsideBlank
+				default:
+					r.outside = outsideUnlisted
+				}
+				b.models[k] = r
+				if r.outside == "" && r.score.counted >= perfMinCalls {
+					b.lists[kind] = append(b.lists[kind], r)
+				}
 			}
 		}
 	}
@@ -249,10 +250,39 @@ func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scor
 			if i > 0 && r.overall == list[i-1].overall { // equal scores share a rank
 				r.position = list[i-1].position
 			}
-			b.models[boxModel{r.box, r.model}] = *r
+			b.models[workKey{boxModel{r.box, r.model}, r.score.kind}] = *r
 		}
 	}
 	return b
+}
+
+// kindsOf is the kinds of work model is scored on, on a box whose card lists caps and models: the one
+// its name shows, and any other in caps that it has a record for. A name that shows none reads as a
+// chat model's. When the card lists no chat, such a model does the work "auto" picks it for, or, when
+// it picks it for none, any the card lists. An embedding or reranking model is scored on none.
+func (b *scoreBook) kindsOf(box, model string, caps []string, models []proto.Model) []string {
+	named := kindOfModel(model)
+	if model == "" || named == "" {
+		return nil
+	}
+	kinds := []string{named}
+	if named == proto.CapChat && len(caps) > 0 && !slices.Contains(caps, proto.CapChat) {
+		kinds = nil
+		for _, kind := range caps {
+			if pickAutoModel(models, kind, caps, nil) == model {
+				kinds = append(kinds, kind)
+			}
+		}
+		if len(kinds) == 0 {
+			kinds = slices.Clone(caps)
+		}
+	}
+	for _, kind := range caps {
+		if s, ok := b.scores[workKey{boxModel{box, model}, kind}]; ok && s.counted > 0 && !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 // perfState is the serving gateway's reading of the ledger, kept up by StartScores. A read holds mu,
@@ -374,8 +404,10 @@ type perfRankView struct {
 
 type perfModelView struct {
 	Model string `json:"model"`
-	Kind  string `json:"kind"` // the kind of work it is scored on
-	// Score is null for a model the box shares no longer, or that the gateway does not score.
+	Kind  string `json:"kind"` // the kind of work; "" for a model the gateway does not score, such as an embedding model
+	// Shared says whether the box's card lists the model now.
+	Shared bool `json:"shared"`
+	// Score is null for a model the box shares no longer, and for work the pool does not send it.
 	Score    *perfScoreView `json:"score"`
 	AllTime  perfFigures    `json:"all_time"`
 	LastWeek perfFigures    `json:"last_7_days"`
@@ -394,7 +426,7 @@ type perfScoreView struct {
 	Failed      int           `json:"failed"`
 	Abandoned   int           `json:"abandoned"`
 	WaitedS     float64       `json:"waited_s"`   // seconds callers waited on the abandoned chats
-	StandardS   *float64      `json:"standard_s"` // seconds for a standard job; null with no timed call
+	StandardS   *float64      `json:"standard_s"` // seconds the box took for a standard job; null for fewer timed calls than a share needs
 	Outside     string        `json:"outside_pool"`
 }
 
@@ -441,8 +473,8 @@ func (r rankedModel) view(rec scoreRecord) *perfScoreView {
 		pct, auto := int(math.Round(100*r.size/sizeFull)), tenth(r.overall)
 		v.SizePct, v.ForAuto = &pct, &auto
 	}
-	if rec.jobs+rec.abandoned > 0 {
-		s := tenth(r.score.standard)
+	if s, ok := rec.measured(); ok {
+		s = tenth(s)
 		v.StandardS = &s
 	}
 	if r.position > 0 && r.boxes >= perfMinBoxes {
@@ -531,32 +563,43 @@ func (l *perfLedger) view(b store.Box, book *scoreBook) performanceView {
 		}
 		recent[r.of].add(r.call)
 	}
-	names := map[string]bool{}
-	for k := range l.models {
-		names[k.model] = names[k.model] || k.box == b.Name
-	}
+	// Every record of the box's, every kind of work its card's models are scored on, and the card's
+	// other models, which are not scored.
+	shared, keys := map[string]bool{}, map[workKey]bool{}
 	for _, m := range c.Models {
-		names[m.Name] = m.Name != ""
+		shared[m.Name] = m.Name != ""
+	}
+	for k := range l.models {
+		keys[k] = k.box == b.Name
+	}
+	for k := range book.models {
+		keys[k] = k.box == b.Name
+	}
+	for name, ok := range shared {
+		if ok && kindOfModel(name) == "" {
+			keys[workKey{boxModel{b.Name, name}, ""}] = true
+		}
 	}
 	var all, week perfTally
 	var judged, timed []int64
-	for name, ours := range names {
+	for k, ours := range keys {
 		if !ours {
 			continue
 		}
-		m := l.models[boxModel{b.Name, name}]
+		m := l.models[k]
 		if m == nil || m.created != b.CreatedAt.Unix() { // no call yet, or an earlier holder's
 			m = &perfModel{}
 		}
-		mv := perfModelView{Model: name, Kind: cmp.Or(m.record.kind, kindOfModel(name))}
-		mv.AllTime = m.all.figures(m.judged != 0, m.timed != 0)
+		mv := perfModelView{Model: k.model, Kind: k.kind, Shared: shared[k.model], AllTime: m.all.figures(m.judged != 0, m.timed != 0)}
 		var w perfTally
 		if t := recent[m]; t != nil {
 			w = *t
 		}
 		mv.LastWeek = w.figures(m.judged != 0, m.timed != 0)
-		if r, ok := book.models[boxModel{b.Name, name}]; ok {
-			mv.Kind, mv.Score = r.score.kind, r.view(m.record)
+		if r, ok := book.models[k]; ok {
+			mv.Score = r.view(m.record)
+		} else if m.created == 0 && k.kind != "" {
+			continue // an earlier holder's record, of a model the box does not share
 		}
 		v.Models = append(v.Models, mv)
 		all.merge(&m.all)
@@ -564,7 +607,9 @@ func (l *perfLedger) view(b store.Box, book *scoreBook) performanceView {
 		judged, timed = append(judged, m.judged), append(timed, m.timed)
 		v.AnsweredBefore += m.before
 	}
-	slices.SortFunc(v.Models, func(x, y perfModelView) int { return strings.Compare(x.Model, y.Model) })
+	slices.SortFunc(v.Models, func(x, y perfModelView) int {
+		return cmp.Or(strings.Compare(x.Model, y.Model), strings.Compare(x.Kind, y.Kind))
+	})
 	v.RecordedFrom, v.TimedFrom = earliest(judged...), earliest(timed...)
 	v.AllTime = all.figures(v.RecordedFrom != nil, v.TimedFrom != nil)
 	v.LastSevenDays = week.figures(v.RecordedFrom != nil, v.TimedFrom != nil)
@@ -594,7 +639,7 @@ func adminPerformance(ctx context.Context, st *store.Store, rest []string, out i
 	rows := map[string][]perfRow{}
 	for _, b := range boxes {
 		for _, m := range p.ledger.view(b, book).Models {
-			if r, ok := book.models[boxModel{b.Name, m.Model}]; ok {
+			if r, ok := book.models[workKey{boxModel{b.Name, m.Model}, m.Kind}]; ok {
 				rows[r.score.kind] = append(rows[r.score.kind], perfRow{r, m})
 			}
 		}
@@ -602,7 +647,7 @@ func adminPerformance(ctx context.Context, st *store.Store, rest []string, out i
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Every shared model by its score, which the pool's order follows. Test boxes, disabled boxes and calls with a box's own key are left out.\n"+
-		"SCORE, SERVED, FAILED, LEFT and WAITED run since the box was created or last reset. STANDARD is seconds for a standard job: 300 answer tokens, one image,\n"+
+		"SCORE, SERVED, FAILED, LEFT and WAITED run since the box was created or last reset. STANDARD is the seconds the box took for a standard job: 300 answer tokens, one image,\n"+
 		"300 characters of speech or 10 s of audio. RANKED is SCORE with the model's SIZE part in it, for chat. A model ranks from %d counted calls, and an owner sees a\n"+
 		"position once %d boxes rank on its list. RELIABLE, 7 DAYS, IN 3 S, P50 and P90 are the history the owner sees, which a reset leaves alone. A dash stands for no record, or too few calls.\n",
 		perfMinCalls, perfMinBoxes)

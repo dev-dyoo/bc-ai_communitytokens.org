@@ -164,7 +164,7 @@ func TestLoadedReportStaysPrivate(t *testing.T) {
 		if body != "" {
 			r.Header.Set("Content-Type", "application/json")
 		}
-		if strings.HasPrefix(path, "/v1/") {
+		if strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/api/pool/") {
 			r.Header.Set("Authorization", "Bearer "+key)
 		}
 		if path == "/mcp" {
@@ -196,6 +196,7 @@ func TestLoadedReportStaysPrivate(t *testing.T) {
 		{"GET", apex, "/api/leaderboard", ""},
 		{"GET", apex, "/api/activity", ""},
 		{"GET", apex, "/api/ledger", ""},
+		{"GET", apex, "/api/pool/order?kind=chat", ""},
 		{"GET", boxHost, "/_/status", ""},
 		{"GET", boxHost, "/v1/models", ""},
 		{"GET", gwHost, "/v1/models", ""},

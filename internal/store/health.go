@@ -53,12 +53,13 @@ const sqlHealthFailures = `SELECT f.box, f.model, COUNT(*)
 FROM relay_failures f INDEXED BY relay_failures_ts CROSS JOIN boxes b ON b.name=f.box
 WHERE f.ts>=? AND f.ts>=b.created_at AND f.ts>b.health_since GROUP BY 1,2`
 
-// RecordRelayFailure notes that box failed a pool call for model that arrived at at, and that the
+// RecordRelayFailure notes that box failed a pool call for model that arrived at at and asked for
+// work, a kind of work as Usage.Work names it, and that the
 // pool went on to another box. The ledger holds one row for the call, under the box that ended it,
 // so this count is the operator's and the owner's alone. after_event gives it a place among the
 // journal's calls, so every reader meets the two in one order.
-func (s *Store) RecordRelayFailure(ctx context.Context, at time.Time, box, model string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO relay_failures(ts,box,model,after_event) VALUES(?,?,?,COALESCE((SELECT MAX(id) FROM events),0))`, at.Unix(), box, model)
+func (s *Store) RecordRelayFailure(ctx context.Context, at time.Time, box, model, work string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO relay_failures(ts,box,model,work,after_event) VALUES(?,?,?,NULLIF(?,''),COALESCE((SELECT MAX(id) FROM events),0))`, at.Unix(), box, model, work)
 	return err
 }
 
