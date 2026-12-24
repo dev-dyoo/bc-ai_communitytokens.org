@@ -364,7 +364,7 @@ The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the ag
 | `status` | none | `--config` | Prints the box, agent version, server, API address, sharing summary, engine, box status on the gateway and file permission warnings | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `stop` | none | `--config` | Reads the lock file's holder PID and sends `SIGTERM`, so a running `ct-agent run` drains (on Windows it ends the process), and waits up to 5 s for the lock to go | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
 | `service <install\|remove>` | exactly 1 (`install` or `remove`) | `--config` | Writes or removes an opt-in macOS launchd plist or Linux systemd user unit and prints the load/enable hint | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
-| `update` | none | `--server`, `--check`, `--no-restart`, `--json`, `--config` | Checks `/dl/SHA256SUMS`, downloads and verifies the platform binary and its executable header, swaps atomically (with Windows `.old` rollback), stops a running standalone agent and prints any user service restart command | `GET /dl/SHA256SUMS`, `GET /dl/ct-agent-<os>-<arch>` | `cmd/ct-agent/main.go`; `internal/agent/update.go` |
+| `update` | none | `--server`, `--check`, `--no-restart`, `--json`, `--config` | Checks `/dl/SHA256SUMS`, downloads and verifies the platform binary and its executable header, swaps atomically (with Windows `.old` rollback), drains and restarts a user service that was running (launchd or systemd), leaves a stopped one alone, stops an agent run by hand, and prints the command for whatever is left to the producer | `GET /dl/SHA256SUMS`, `GET /dl/ct-agent-<os>-<arch>` | `cmd/ct-agent/main.go`; `internal/agent/update.go`; `internal/hw/service.go` |
 | `recommend` | none | `--modality`, `--json`, `--config` | Profiles this enrolled compute provider's hardware offline, classifies OS and memory architecture, and recommends inference backends and open-weights multimodal or single-modality models | none | `cmd/ct-agent/main.go`; `internal/agent/recommend.go`; `internal/recommend/` |
 | `uninstall` | none | `--yes`, `--config` | Stops a running agent, removes any installed user service unit, deletes local files under `~/.communitytokens` and prints what stays public on the network | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
 | `version`, `--version` | | | Prints `ct-agent <Version> (<Revision>)` | none | `cmd/ct-agent/main.go:91-93` |
@@ -427,7 +427,7 @@ A list is written as `[]` when empty. An optional field is left out when it has 
 | `enrolled` | `box`, `server`, `api`, `config`, and with `--no-save-token` `box_token`, which the line carries in place of the `ct-box-token: ` line (ADR 0021) |
 | `configured` | `box`, `config` |
 | `gateways` | `hub`; `gateways`, each with `id`, `name`, optional `location`, `url`, `status` (`online` or `offline`), optional `online_boxes` and `total_boxes`, `open_to_members`, optional `round_trip_ms` and `quickest`; `left_out`, each entry with an optional `id` and its `reason` (ADR 0063) |
-| `updated` | `current_version`, optional `new_version`, `binary_path`, `sha256`, `updated`, `up_to_date`, optional `check_only`, optional `restarted`, optional `service` |
+| `updated` | `current_version`, optional `new_version`, `binary_path`, `sha256`, `updated`, `up_to_date`, optional `check_only`, optional `restarted` (the user service runs again on the new binary), optional `service` (`launchd` or `systemd`, when a unit is installed) |
 | `error` | `error` (a code below), `message` (the text a person reads); the last line of a command that failed, `run` included |
 
 ### Events of run
@@ -596,6 +596,7 @@ The code decides in each case.
 - `internal/hw/hw_darwin.go`
 - `internal/hw/hw_linux.go`
 - `internal/hw/hw_other.go`
+- `internal/hw/service.go`
 - `go.mod`
 - `deploy/Caddyfile`
 - `deploy/install.sh`

@@ -33,6 +33,56 @@ type UpdateOptions struct {
 	CheckOnly      bool   // report whether an update is available without downloading or swapping
 	NoRestart      bool   // replace the binary without stopping a running ct-agent
 	ExecutablePath string // optional target binary path; defaults to resolved os.Executable()
+
+	service *serviceControl // tests stand in for launchd, systemd and the running agent
+}
+
+// serviceControl is how an update reaches the running agent and its user service.
+type serviceControl struct {
+	state  func(context.Context) (hw.ServiceState, error)
+	signal func(pid int) error         // asks the service's process to drain and end
+	start  func(context.Context) error // starts the service once that process has ended
+	holder func(lockPath string) (lockHeld, bool, error)
+	stop   func(context.Context, Env) (bool, error) // stops an agent that somebody runs by hand
+}
+
+func systemService() *serviceControl {
+	name := map[string]string{"darwin": darwinServiceLabel, "linux": linuxServiceName}[runtime.GOOS]
+	return &serviceControl{
+		state:  func(ctx context.Context) (hw.ServiceState, error) { return hw.UserService(ctx, name) },
+		signal: stopProcess,
+		start:  func(ctx context.Context) error { return hw.StartUserService(ctx, name) },
+		holder: lockHolder,
+		stop:   stopRunning,
+	}
+}
+
+const (
+	// drainWait is how long an update waits for a service to finish its calls. The gateway ends every
+	// call within 10 minutes, so an agent that takes longer hangs.
+	drainWait      = 10*time.Minute + 30*time.Second
+	drainPollEvery = 500 * time.Millisecond
+)
+
+// restart brings the service, whose state was st, back on the new binary. It sends one stop signal
+// and waits for the process to end: a second signal would cut the calls in progress (ADR 0038).
+func (c *serviceControl) restart(ctx context.Context, env Env, st hw.ServiceState) error {
+	if st.PID > 0 {
+		if err := c.signal(st.PID); err != nil {
+			return fmt.Errorf("stopping process %d: %w", st.PID, err)
+		}
+		env.printf("Waiting for ct-agent to finish its calls (process %d).\n", st.PID)
+		for deadline := env.Now().Add(drainWait); env.Now().Before(deadline); {
+			// An unanswered question says nothing of the process, so ask again.
+			if now, err := c.state(ctx); err == nil && now.PID != st.PID {
+				break
+			}
+			if err := env.Sleep(ctx, drainPollEvery); err != nil {
+				return err
+			}
+		}
+	}
+	return c.start(ctx)
 }
 
 // updateAssetName maps GOOS/GOARCH (and macOS Rosetta translation) to the published download file.
@@ -251,8 +301,7 @@ func downloadVerifiedBinary(ctx context.Context, client *http.Client, rawURL, di
 }
 
 // installedServiceHint reports the user service manager ("launchd" or "systemd") and restart
-// command when a per-user service unit exists on disk, staying free of subprocess execution inside
-// internal/agent.
+// command when a per-user service unit exists on disk. internal/hw runs that command.
 func installedServiceHint() (service, cmd string) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -412,29 +461,59 @@ func Update(ctx context.Context, env Env, opts UpdateOptions) error {
 		UpToDate:       false,
 	}
 
-	var stoppedRunning bool
 	svc, restartCmd := installedServiceHint()
-	if svc != "" {
-		ev.Service = svc
+	ev.Service = svc
+	ctl := opts.service
+	if ctl == nil {
+		ctl = systemService()
 	}
-	if !opts.NoRestart {
-		if stopped, serr := stopRunning(ctx, env); serr != nil {
-			env.printf("Warning: could not stop running ct-agent: %v\n", serr)
+	var hints []string // what is left for the producer to do
+	if opts.NoRestart {
+		if svc != "" {
+			hints = append(hints, fmt.Sprintf("Restart your %s service with: %s", svc, restartCmd))
+		}
+	} else {
+		var st hw.ServiceState
+		var askErr error
+		if svc != "" {
+			st, askErr = ctl.state(ctx)
+		}
+		if askErr != nil { // stopping an agent that nothing brings back would take the box offline
+			hints = append(hints, fmt.Sprintf("Warning: could not ask about your %s service: %v", svc, askErr),
+				"A ct-agent that runs now keeps the old version until you restart it. Restart your service with: "+restartCmd)
 		} else {
-			stoppedRunning = stopped
+			held, open, err := ctl.holder(env.ConfigPath + ".lock")
+			if err != nil || open && (!st.Up || held.pid != st.PID) { // an agent that the service does not run
+				stopped, err := ctl.stop(ctx, env)
+				if err != nil {
+					hints = append(hints, fmt.Sprintf("Warning: could not stop running ct-agent: %v", err))
+				} else if stopped {
+					config := env.ConfigPath
+					if def, err := DefaultConfigPath(); err == nil && config == def {
+						config = ""
+					}
+					hints = append(hints, "Start serving again with: "+agentCommand(runtime.GOOS, exePath, "run", config))
+				}
+			}
+			switch {
+			case st.Up:
+				if err := ctl.restart(ctx, env, st); err != nil {
+					hints = append(hints, fmt.Sprintf("Warning: your %s service did not restart: %v", svc, err),
+						fmt.Sprintf("Restart your %s service with: %s", svc, restartCmd))
+				} else {
+					ev.Restarted = true
+				}
+			case svc != "" && len(hints) == 0: // its producer stopped it, so it stays stopped
+				hints = append(hints, fmt.Sprintf("Your %s service is stopped. Start it with: %s", svc, restartCmd))
+			}
 		}
 	}
 
 	if err := writeUpdateReport(env, ev); err != nil {
 		return err
 	}
-	if env.Events == nil {
-		switch {
-		case restartCmd != "":
-			env.printf("Restart your %s service with: %s\n", svc, restartCmd)
-		case stoppedRunning:
-			env.printf("Start serving again with: %s run\n", exePath)
-		}
+	for _, h := range hints { // under --json these go to standard error
+		env.printf("%s\n", h)
 	}
 	return nil
 }
