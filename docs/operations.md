@@ -1,7 +1,8 @@
 # Operations
 
 How merges, gate changes, flaky tests, the change freeze, CI outages,
-switching a box off, the receipt key and the catalog refresh work.
+switching a box off, the nightly backups, the receipt key and the catalog
+refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -343,6 +344,90 @@ operator alone (ADR 0056).
 The command reads the whole ledger in its own process, about a second for
 300,000 calls, and the gateway goes on serving.
 
+## Nightly backups
+
+Each night at 09:20 UTC, or up to 20 minutes later, `ct-backup.service` on the
+gateway's server takes SQLite's online backup of `ct.db`, checks it,
+compresses it and sends it to the gateway's own S3 bucket (ADR 0061).
+Copies stay 35 days, and the first of each month 400 days.
+
+`deploy/deploy.sh --status` prints the last copy's time and key, and a
+`WARNING` line when no copy has arrived, the last one is more than 36 hours
+old, the last run failed or the timer is off. On the server,
+`sudo journalctl -u ct-backup.service -n 20` gives the reason.
+
+### Setting it up for a gateway
+
+Until a bucket is named, the nightly run says there is nothing to do.
+
+1. Print what will be made, and read it:
+   `AWS_PROFILE=communitytokens deploy/aws/create-backup.sh --dry-run`.
+2. Run it again without `--dry-run`. It makes the bucket and the server's
+   role, and writes `BACKUP_BUCKET` into `deploy/aws/backup.env`. It is safe
+   to run again.
+3. Commit `deploy/aws/backup.env` through a pull request, then deploy.
+4. On the server, make the first copy now:
+   `sudo systemctl start ct-backup.service`. The command returns when the copy
+   is in S3, or fails.
+5. Run the restore check below.
+
+`--config FILE` and `--infra FILE` name another gateway's `backup.env` and
+`infra.env`.
+
+### Checking that a copy restores
+
+```sh
+AWS_PROFILE=communitytokens deploy/restore-check.sh
+```
+
+It downloads the newest copy into a private folder on this computer, compares
+its SHA-256 with the one S3 holds, runs SQLite's integrity and foreign key
+checks, counts the rows, gives the age of the newest call, and opens a second
+copy with this checkout's `ct-gateway` on loopback. It ends with
+`== The copy restores` and deletes the folder. Run it after the set-up, after
+a change to the schema, and once a month.
+
+### Restoring a gateway's database
+
+A restore takes the gateway back to the moment of the copy. Before you start,
+look in `/var/lib/ct/backups` on the server: a copy made before a deploy may
+be newer than last night's.
+
+1. On a new server, deploy first, so the users, folders and units exist.
+2. On your computer, get a checked copy. `--key KEY` takes an older one:
+
+   ```sh
+   AWS_PROFILE=communitytokens deploy/restore-check.sh --keep "${HOME}/ct-restore"
+   ```
+
+3. Copy `ct-restore/ct.db` to the server as `/tmp/ct-restore.db`, with `scp` as
+   `ubuntu` and the host key pinned in `deploy/aws/known_hosts`.
+4. On the server, stop the gateway, set the present files aside, put the copy
+   in place and start again:
+
+   ```sh
+   sudo systemctl stop ct-gateway.service
+   sudo install -d -m 0700 -o ct -g ct /var/lib/ct/replaced
+   sudo find /var/lib/ct -maxdepth 1 -name 'ct.db*' -exec mv --backup=numbered -t /var/lib/ct/replaced {} +
+   sudo install -m 0600 -o ct -g ct /tmp/ct-restore.db /var/lib/ct/ct.db
+   sudo rm /tmp/ct-restore.db
+   sudo systemctl start ct-gateway.service
+   ```
+
+   The `-wal` and `-shm` files belong to the old database, so they must go with
+   it.
+5. Check the site, then run `deploy/deploy.sh --status`.
+6. Go over what the copy does not know:
+   - Calls, keys and enrollments made since are gone. Those keys get 401, and
+     those boxes enroll again.
+   - A key, box, node or plugin disabled since is enabled again, and a revoked
+     vouch counts again. Repeat each with `deploy/admin.sh`.
+   - An invite used since can be used once more.
+   - The receipt key is outside the copy. On a new server the gateway makes a
+     new one, and each node's operator re-enrolls (see "The receipt key").
+7. Delete `ct-restore` on your computer, and `/var/lib/ct/replaced` once the
+   gateway has run well for a few days.
+
 ## The receipt key
 
 The gateway signs a receipt for each tool call it sends an Execution Node
@@ -355,8 +440,8 @@ owned by the gateway's user.
   the file at its first start.
 - The gateway refuses to start when group or others can read the file. Set it
   back with `chmod 600` and start again.
-- Backups: the deploy job's copies in `/var/lib/ct/backups` hold `ct.db`
-  alone. A backup of `/var/lib/ct` holds the key, and a copy of the key is as
+- Backups: the deploy job's copies in `/var/lib/ct/backups` and the nightly
+  copies in S3 hold `ct.db` alone. A backup of `/var/lib/ct` holds the key, and a copy of the key is as
   secret as the key: anyone with one signs receipts as this gateway.
 - Rotation stops every node. A node pins the key from its first `welcome`
   and runs no call after a `welcome` with another key. To rotate, tell each
