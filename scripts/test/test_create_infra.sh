@@ -302,6 +302,14 @@ run --target frankfurt
 check "a run after that pins the key and makes no second server" "0 eu-central-1 route53 change-resource-record-sets; 1" \
 	"${rc} $(changes) $(grep -c '^192\.0\.2\.10 ' "${aws_dir}/known_hosts")"
 
+# An address that ends another pinned address is not pinned yet: 5.183.74.165 ends the hub's.
+fresh
+sed 's/"next_ip": "192.0.2.10"/"next_ip": "5.183.74.165"/' "${work}/account.json" >"${work}/account.new"
+mv "${work}/account.new" "${work}/account.json"
+run --target frankfurt
+check "an address that ends the hub's gets its own keys pinned" "0 2" "${rc} $(grep -c '^5\.183\.74\.165 ' "${aws_dir}/known_hosts" || true)"
+check "the hub's pinned keys stay beside them" 3 "$(grep -c '^35\.183\.74\.165 ' "${aws_dir}/known_hosts")"
+
 # A security group left without rules by a run that was cut short gets them.
 fresh
 printf '{"regions": {"eu-central-1": {"key": "ct-gateway-frankfurt", "sg": {"id": "sg-1", "name": "ct-gateway-frankfurt", "rules": []}}}, "next_ip": "192.0.2.10", "zone": "communitytokens.org.", "records": {}}' >"${work}/account.json"

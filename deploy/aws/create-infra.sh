@@ -134,7 +134,7 @@ pin_host_keys() { # the server's host keys into known_hosts, from its console
 		printf '      aws --region %s ec2 get-console-output --latest --instance-id %q\n' "${REGION}" "${INSTANCE}"
 		return 0
 	fi
-	if grep -qF -- "${EIP} " "${KNOWN_HOSTS}"; then
+	if awk -v ip="${EIP}" '$1 == ip { found = 1 } END { exit !found }' "${KNOWN_HOSTS}"; then
 		say "known_hosts holds keys for ${EIP} already"
 		return 0
 	fi
