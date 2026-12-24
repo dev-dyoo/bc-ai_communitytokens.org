@@ -237,8 +237,7 @@ for row in "Linux riscv64" "Linux i686" "Linux armv7l" "FreeBSD amd64" "MINGW64_
 done
 
 # Git Bash, MSYS2 and Cygwin on Windows: the message points to the Windows steps, which the repo
-# holds at that path, and names the gateway to set there.
-expect "the Windows steps are at docs/windows.md" test -s "${root}/docs/windows.md"
+# holds at that path (cmd/ct-agent reads them in its tests), and names the gateway to set there.
 for s in MINGW64_NT-10.0-19045 MSYS_NT-10.0-26100 CYGWIN_NT-10.0-22631; do
 	newhome
 	run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" "FAKE_UNAME_S=${s}" "FAKE_UNAME_M=x86_64" -- "${code}"
