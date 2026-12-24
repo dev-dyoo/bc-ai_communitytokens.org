@@ -14,6 +14,14 @@
   };
   // The runners a command is taken from when no recommended engine for that kind of work has one,
   // in the order ct-agent's own report uses.
+  // Each kind of work as the ranking names it, its standard job, and what a model of that kind does.
+  const WORK = {
+    chat: { name: "chat", job: "300 answer tokens", does: "chats" },
+    images: { name: "images", job: "one image", does: "makes images" },
+    speech: { name: "speech", job: "300 characters of speech", does: "speaks" },
+    transcriptions: { name: "transcription", job: "10 s of audio", does: "transcribes" },
+    videos: { name: "video", job: "", does: "makes video" },
+  };
   const RUNNERS = ["ollama", "llama-server", "mlx", "vllm", "bridge"];
 
   const isNum = (v) => typeof v === "number" && isFinite(v);
@@ -113,91 +121,143 @@
     ];
   }
 
-  // rankTile is a window's rank, or what the box still needs to have one.
-  function rankTile(label, w, r) {
-    if (w.rank) {
-      const among = r.board === "media" ? "among boxes that serve images, audio or video alone" : "among boxes that serve chat";
-      return [label, ordinal(w.rank.position) + " of " + num(w.rank.of), among];
+  // span is a length of time in words a person reads at a glance.
+  function span(seconds) {
+    if (!isNum(seconds) || seconds < 0) {
+      return DASH;
     }
-    const needs = [];
-    if (w.calls_needed > 0) {
-      needs.push(plural(w.calls_needed, "more counted call", "more counted calls"));
+    if (seconds < 90) {
+      return unbroken(num(Math.round(seconds)) + " s");
     }
-    if (w.keys_needed > 0) {
-      needs.push("calls from " + plural(w.keys_needed, "more key", "more keys"));
+    return unbroken(seconds < 5400 ? num(Math.round(seconds / 60)) + " min" : (seconds / 3600).toFixed(1) + " h");
+  }
+
+  // positionTile is where a model stands among those that do the same work, or what it lacks.
+  function positionTile(s, work, r) {
+    if (s.rank) {
+      return ["Position", ordinal(s.rank.position) + " of " + num(s.rank.of), "for " + work.name];
     }
-    if (needs.length > 0) {
-      return [label, DASH, "To rank, the box needs " + needs.join(" and ") + "."];
+    if (s.calls_needed > 0) {
+      return ["Position", DASH, "New: " + num(s.counted_calls) + " of " + plural(r.lines.calls, "call", "calls") + ". " +
+        num(s.calls_needed) + (s.calls_needed === 1 ? " more shows" : " more show") + " its position."];
     }
-    return [label, DASH, "A rank shows once " + num(r.lines.boxes) + " boxes have enough calls."];
+    return ["Position", DASH, "It shows once " + num(r.lines.boxes) + " boxes rank for " + work.name + "."];
+  }
+
+  // outsideWords says why the pool sends a model no call of its kind, and what its owner can do.
+  function outsideWords(m, work) {
+    if (m.score.outside_pool === "blank_card") {
+      return "Outside the pool: the box's card lists no kind of work, and " + text(m.model) + " " + work.does +
+        ". Calls to the box's own address still reach it. Update ct-agent and restart it, so the card lists what the box serves.";
+    }
+    return "Outside the pool for " + work.name + ": the box's card does not list it. Calls to the box's own address still reach this model. " +
+      "Check that the engine serves " + work.name + ", then restart ct-agent.";
+  }
+
+  function modelScore(m, r) {
+    const s = m.score;
+    const work = WORK[m.kind] || { name: text(m.kind), job: "", does: "" };
+    const nodes = [el("h3", "", text(m.model) + ": " + work.name)];
+    if (s.outside_pool) {
+      nodes.push(el("p", "", outsideWords(m, work)));
+      return nodes;
+    }
+    const rows = [
+      positionTile(s, work, r),
+      ["Score", isNum(s.score) ? s.score.toFixed(1) + " of 100" : DASH, s.counted_calls > 0 ? "from " + plural(s.counted_calls, "call", "calls") : "the starting score"],
+      ["Calls answered", s.counted_calls > 0 ? num(s.answered) + " of " + num(s.counted_calls) : DASH, s.failed > 0 ? num(s.failed) + " failed" : ""],
+    ];
+    if (work.job) {
+      rows.push(["A standard answer", isNum(s.standard_s) ? "about " + unbroken(s.standard_s.toFixed(1) + " s") : DASH, work.job]);
+    }
+    if (m.kind === "chat") {
+      rows.push(["Lost to long waits", s.abandoned > 0 ? span(s.waited_s) : unbroken("0 s"), s.abandoned > 0 ? plural(s.abandoned, "chat", "chats") + " callers gave up on" : ""]);
+      rows.push(["Model size", isNum(s.size_pct) ? num(s.size_pct) + "%" : DASH, isNum(s.auto_score) ? "makes the score " + s.auto_score.toFixed(1) + " for auto" : ""]);
+    }
+    nodes.push(tiles(rows));
+    return nodes;
   }
 
   const line = (r) => "First word within " + unbroken(num(r.lines.word_ms / 1000) + " s");
   const share = (f) => (isNum(f.quick_chats) ? num(f.quick_chats) + " of " + num(f.timed_chats) + " (" + pct(f.quick_pct) + ")" : DASH);
 
-  function turns(m) {
-    if (m.goes_last === true) {
-      return "Last: " + text(m.why);
-    }
-    return m.goes_last === false ? "Normal turns" : DASH;
-  }
-
   function renderPerformance(r) {
     const all = r.all_time;
     const week = r.last_7_days;
-    const nodes = [
-      tiles(hardwareTiles(r.hardware || {})),
-      tiles([rankTile("Rank, all time", all, r), rankTile("Rank, last 7 days", week, r)]),
+    const models = Array.isArray(r.models) ? r.models : [];
+    const scored = models.filter((m) => m.score);
+    const chats = scored.some((m) => m.kind === "chat");
+    const nodes = [tiles(hardwareTiles(r.hardware || {}))];
+    if (r.health_order === false) {
+      nodes.push(el("p", "", "For now the operator has the pool order its boxes by load alone, so the score decides nothing."));
+    }
+    for (const m of scored) {
+      nodes.push(...modelScore(m, r));
+    }
+
+    const notes = [
+      "The score joins the share of calls your box answers with the time it takes for a standard answer. A new box starts at 45, as if it had served 5 calls.",
+      "The pool tries better scores first more often, and every free box keeps some calls. A low score climbs back by itself: a call counts half as much after 2 days.",
     ];
+    if (chats) {
+      notes.push("The time runs from when your box takes a call to its last word. A chat its caller left after a long wait with no answer adds that wait.");
+      notes.push("When a caller lets the pool choose the model (auto), a larger chat model counts for more. The position for chat includes that.");
+    }
+    notes.push("Test calls and calls with your own key do not count. A failed call counts too, also one that another box took over.");
+    notes.push("After a repair, the operator can put your box back on the starting score. The history below stays as it is.");
+    nodes.push(notesList(notes));
+
+    // The first-word figures are for streamed chats: a box that never served one goes without them.
+    const words = isNum(all.timed_chats) || chats;
     const row = (name, f) => [name, f(all), f(week)];
-    nodes.push(...table("own-figures-title", "Figures", ["Figure", "All time", "Last 7 days"], [
+    const rows = [
       row("Reliability", (f) => pct(f.reliability_pct)),
       row("Calls answered", (f) => count(f.answered)),
       row("Calls that failed through the box", (f) => count(f.failed)),
       row("Chats callers abandoned", (f) => count(f.abandoned)),
-      row(line(r), share),
-      row("Median time to first word", (f) => time(f.p50_ms)),
-      row("90th percentile", (f) => time(f.p90_ms)),
-    ]));
-
-    const models = Array.isArray(r.models) ? r.models : [];
-    if (models.length > 0) {
-      nodes.push(...table("own-models-title", "Each model", ["Model", "Reliability", line(r), "Median", "90th percentile", "Pool turns"],
-        models.map((m) => {
-          const a = m.all_time;
-          const w = m.last_7_days;
-          return [text(m.model), two(pct(a.reliability_pct), pct(w.reliability_pct)), two(share(a), share(w)),
-            two(time(a.p50_ms), time(w.p50_ms)), two(time(a.p90_ms), time(w.p90_ms)), turns(m)];
-        })));
+    ];
+    const heads = ["Model", "Reliability"];
+    if (words) {
+      rows.push(row(line(r), share), row("Half of first words came within", (f) => time(f.p50_ms)), row("9 in 10 first words came within", (f) => time(f.p90_ms)));
+      heads.push(line(r), "Half came within", "9 in 10 came within");
     }
-    if (r.health_order === false) {
-      nodes.push(el("p", "", "The operator has turned the health order off, so the pool gives every box normal turns."));
+    nodes.push(...table("own-figures-title", "History", ["Figure", "All time", "Last 7 days"], rows));
+    if (models.length > 1) {
+      nodes.push(...table("own-models-title", "History by model", heads, models.map((m) => {
+        const a = m.all_time;
+        const w = m.last_7_days;
+        const cells = [text(m.model), two(pct(a.reliability_pct), pct(w.reliability_pct))];
+        if (words) {
+          cells.push(two(share(a), share(w)), two(time(a.p50_ms), time(w.p50_ms)), two(time(a.p90_ms), time(w.p90_ms)));
+        }
+        return cells;
+      })));
     }
 
-    const notes = [];
+    const facts = ["Reliability is the calls answered, out of those answered, failed and abandoned. An abandoned chat is one its caller left after a long wait with no answer."];
     const from = day(r.recorded_from);
     if (from) {
-      let s = "All time: failed calls and abandoned chats are on record for this box from " + from + ".";
+      let s = "Failed calls and abandoned chats are on record for this box from " + from + ".";
       if (r.answered_before > 0) {
-        s += " It answered " + plural(r.answered_before, "call", "calls") + " with no such record, which count toward neither the reliability nor the rank.";
+        s += " It answered " + plural(r.answered_before, "call", "calls") + " with no such record, which the reliability leaves out.";
       }
-      notes.push(s);
+      facts.push(s);
     } else if (r.answered_before > 0) {
-      notes.push("The box answered " + plural(r.answered_before, "call", "calls") + " before failed calls were on record. They count toward neither the reliability nor the rank.");
+      facts.push("The box answered " + plural(r.answered_before, "call", "calls") + " before failed calls were on record. The reliability leaves them out.");
     }
     const timed = day(r.timed_from);
     if (timed) {
-      notes.push("Times to the first answer word are on record from " + timed + ". Each runs from when your box takes a streamed chat.");
+      facts.push("Times to the first word are on record from " + timed + ". Each runs from when your box takes a streamed chat.");
     }
-    notes.push("Reliability is the calls answered, out of those answered, failed and abandoned. Failed calls include the ones another box took over. An abandoned chat is one its caller left after a long wait with no answer.");
-    notes.push("Reliability ranks first, then the share of quick first words. A box ranks from " + num(r.lines.calls) + " counted calls made with " + num(r.lines.keys) +
-      " keys. Test calls and calls with your own key do not count.");
-    notes.push("Pool turns read every call of the last 24 hours, yours included. A health reset by the operator starts that reading afresh and leaves the other figures as they are.");
-    notes.push("A dash means there is no record, or too few calls for a share: it takes " + num(r.lines.share) + ".");
+    facts.push("A dash means there is no record, or too few calls for a share: it takes " + num(r.lines.share) + ".");
+    nodes.push(notesList(facts));
+    $("own-perf").replaceChildren(...nodes);
+  }
+
+  function notesList(notes) {
     const ul = el("ul", "own-notes");
     ul.append(...notes.map((s) => el("li", "", s)));
-    nodes.push(ul);
-    $("own-perf").replaceChildren(...nodes);
+    return ul;
   }
 
   // commandFor picks a model's runner and command as ct-agent's report does: the first recommended engine for
@@ -258,7 +318,7 @@
     if (best) {
       nodes.push(el("h3", "", "Recommended engine"));
       const p = el("p");
-      p.append(el("strong", "", text(best.name)), " " + text(best.reason));
+      p.append(el("strong", "", text(best.name)));
       if (/^https:\/\//.test(text(best.install_url))) {
         const a = el("a", "", "Get " + text(best.name));
         a.href = best.install_url;
@@ -282,8 +342,8 @@
     if (without.length > 0) {
       nodes.push(el("p", "", "The catalog has no model that fits this box for: " + without.map((m) => KINDS[m] || text(m)).join(", ") + "."));
     }
-    if (text(r.catalog_warning)) {
-      nodes.push(el("p", "warn", text(r.catalog_warning)));
+    if (text(r.catalog_warning)) { // the server's words are for the operator
+      nodes.push(el("p", "", "This model list is more than 30 days old, so newer models may be missing."));
     }
     // ADR 0053: the attribution and the notice go wherever the picks and scores show.
     const credit = r.attribution || {};
@@ -331,8 +391,6 @@
     say(result, "Opening.");
     const path = "/api/boxes/" + encodeURIComponent(box);
     const auth = { headers: { Authorization: "Bearer " + key } };
-    // The figures come first: that route takes this box's own key alone, and the other takes any
-    // box's owner key.
     const perf = await call("GET", path + "/performance", auth);
     const hw = perf.ok && perf.data && mine === seq ? await call("GET", path + "/recommendations", auth) : null;
     if (mine !== seq) {
@@ -352,7 +410,7 @@
     } else {
       $("own-hw").replaceChildren(el("p", "message error", hw.message || "The server sent no hardware profile."));
     }
-    say(result, "Open below. The figures refresh at most once a minute: press Open to read them again.");
+    say(result, "Open below. The gateway reads new calls every 15 seconds: press Open to see the latest.");
     put($("own-hw-window"), "open");
     put($("own-perf-window"), "open"); // last, so the focus rests on its title
   }
@@ -380,8 +438,9 @@
   for (const win of windows()) {
     // window-buttons.js listens to the same click. This runs after it, once the window is closed.
     win.querySelector(".tb-close").addEventListener("click", () => window.setTimeout(() => {
-      if (windows().every((w) => w.hidden) && $("own-key").value) {
+      if (windows().every((w) => w.hidden) && ($("own-key").value || $("own-perf").firstChild)) {
         forget("Both windows are closed, so the key and the figures are gone from this page.");
+        put($("own-window"), "open"); // it may be closed too, and it holds the message
         $("own-key").focus();
       }
     }, 0));

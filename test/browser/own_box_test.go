@@ -19,7 +19,8 @@ import (
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-// performed writes n calls to name at at: chats whose first word took ms, or, with ms 0, failures.
+// performed writes n calls to name at at: chats of 300 tokens whose first word took ms and whose last
+// came 3 s later, or, with ms 0, failures.
 func performed(t *testing.T, s *site, name, model string, at time.Time, n, ms int) {
 	t.Helper()
 	for i := range n {
@@ -29,8 +30,9 @@ func performed(t *testing.T, s *site, name, model string, at time.Time, n, ms in
 		if failed {
 			u.Status = 502
 		} else {
-			first := ms + i
-			u.Hops = store.Hops{QueueMS: &queue, FirstContentMS: &first, Streamed: &streamed}
+			first, last, tokens := ms+i, ms+i+3000, 300
+			u.CompletionTokens = &tokens
+			u.Hops = store.Hops{QueueMS: &queue, FirstContentMS: &first, LastByteMS: &last, Streamed: &streamed}
 		}
 		if err := s.st.InsertUsage(t.Context(), u); err != nil {
 			t.Fatal(err)
@@ -38,8 +40,9 @@ func performed(t *testing.T, s *site, name, model string, at time.Time, n, ms in
 	}
 }
 
-// TestOwnBoxWindows (#404): the owner key opens both windows, with the rank, the figures, a line for
-// each model and the pool's turns, and the hardware with what suits it and the attribution lines.
+// TestOwnBoxWindows (#404, #408): the owner key opens both windows, with each model's score, what it
+// is made of and its position, the history, and the hardware with what suits it and the attribution
+// lines.
 // Another box's key opens nothing. The windows take the focus, close to the taskbar and come back
 // as the site's others do; closing both, Forget key and leaving the page each clear the key and the
 // figures. A box short of the line shows its figures and what it lacks. It fits a phone.
@@ -51,7 +54,7 @@ func TestOwnBoxWindows(t *testing.T) {
 	card := proto.Card{Hostname: "h", Engine: proto.EngineInfo{Name: "Ollama"}, Models: []proto.Model{{Name: "qwen3.5:4b"}},
 		Hardware: proto.Hardware{Chip: "Apple M4 Max", MemoryGB: 48, GPU: "Apple M4 Max", GPUCores: 40, OS: "macOS 15.7.4", Arch: "arm64"}}
 	keys := map[string]string{}
-	for _, name := range []string{"sev", "apr", "bob", "young"} {
+	for _, name := range []string{"sev", "apr", "bob", "cleo", "dan", "young"} {
 		card.Hostname = "host-" + name
 		keys[name] = enrollCardOverHTTP(t, s, name, "", card)
 	}
@@ -59,10 +62,14 @@ func TestOwnBoxWindows(t *testing.T) {
 	performed(t, s, "sev", "qwen3.5:4b", now, 180, 850)
 	performed(t, s, "sev", "qwen3.5:35b-a3b-instruct", now, 12, 4200)
 	performed(t, s, "sev", "qwen3.5:35b-a3b-instruct", now, 8, 0)
-	performed(t, s, "apr", "qwen3.5:4b", now, 100, 500)
-	performed(t, s, "bob", "qwen3.5:4b", now, 90, 500)
-	performed(t, s, "bob", "qwen3.5:4b", now, 10, 0)
-	performed(t, s, "young", "qwen3.5:4b", now, 62, 1200)
+	performed(t, s, "apr", "qwen3.5:4b", now, 180, 100)
+	for _, name := range []string{"bob", "cleo", "dan"} {
+		performed(t, s, name, "qwen3.5:4b", now, 20, 9000)
+	}
+	performed(t, s, "young", "qwen3.5:4b", now, 12, 1200)
+	performed(t, s, "young", "qwen3.5:4b", now, 1, 0)
+	keys["blank"] = enrollCardOverHTTP(t, s, "blank", "", proto.Card{Hostname: "host-blank", Engine: proto.EngineInfo{Name: "bridge"},
+		Models: []proto.Model{{Name: "z-image-turbo"}}, Hardware: card.Hardware})
 
 	const shut = `["#own-perf-window", "#own-hw-window"].every((q) => document.querySelector(q).hidden)`
 	const cleared = shut + ` && document.querySelector("#own-key").value === "" && !document.querySelector("#own-perf").firstChild && !document.querySelector("#own-hw").firstChild`
@@ -89,6 +96,15 @@ func TestOwnBoxWindows(t *testing.T) {
 					}
 				}
 			}
+			hasNot := func(sel string, bad ...string) {
+				t.Helper()
+				got := p.text(sel)
+				for _, b := range bad {
+					if strings.Contains(got, b) {
+						t.Errorf("%s holds %q: %s", sel, b, got)
+					}
+				}
+			}
 			visit("sev")
 			if !eval[bool](p, "shut at first", cleared) {
 				t.Error("a window or a key is there before anyone entered one")
@@ -104,13 +120,17 @@ func TestOwnBoxWindows(t *testing.T) {
 			if got := eval[string](p, "the focus", `document.activeElement.id`); got != "own-perf-title" {
 				t.Errorf("the focus is on %q, want PerformanceRanking.exe's title", got)
 			}
-			// 192 of 200 answered; 180 of 192 first words within 3 s.
-			has("#own-perf", "Apple M4 Max", "40 cores", "48 GB", "2nd of 3", "Reliability96.0%96.0%", "Calls answered192192", "180 of 192 (93.7%)",
-				"Last: 8 of 20 calls failed through the box", "Normal turns", "0.94 s")
+			// 192 of 200 answered; 180 of 192 first words within 3 s. The second model left the card.
+			has("#own-perf", "Apple M4 Max", "40 cores", "48 GB", "qwen3.5:4b: chat", "Position2nd of 5for chat", "180 of 180",
+				"A standard answer", "300 answer tokens", "Reliability96.0%96.0%", "Calls answered192192", "180 of 192 (93.7%)",
+				"Half of first words came within0.94 s", "9 in 10 first words came within", "qwen3.5:35b-a3b-instruct",
+				"A new box starts at 45", "A failed call counts too, also one that another box took over.")
+			hasNot("#own-perf", "percentile", "Median", "Pool turns", "NaN", "undefined", "null")
+			hasNot("#own-hw", "keep-alive", "refresh catalog.json")
 			has("#own-hw", "Usable for models", "estimated from the memory", "Ollama (Metal)", "ollama pull", "Fits with room to spare",
 				"Source: Artificial Analysis (https://artificialanalysis.ai)", "do not represent the views or endorsement of Artificial Analysis",
 				"reads the hardware each time it starts")
-			for _, other := range []string{"apr", "bob"} {
+			for _, other := range []string{"apr", "bob", "cleo", "dan"} {
 				if strings.Contains(p.text("main"), other) {
 					t.Errorf("the page names %s", other)
 				}
@@ -126,13 +146,27 @@ func TestOwnBoxWindows(t *testing.T) {
 			// Close goes to the taskbar and back; closing the second clears both.
 			p.click("#own-perf-window .tb-close")
 			p.click(".taskbar button")
-			p.wait("the window back with its figures", opened+` && document.querySelector("#own-perf").textContent.includes("2nd of 3")`, 5*time.Second)
+			p.wait("the window back with its figures", opened+` && document.querySelector("#own-perf").textContent.includes("2nd of 5")`, 5*time.Second)
 			p.click("#own-perf-window .tb-close")
 			p.click("#own-hw-window .tb-close")
 			p.wait("closing both clears the page", cleared, 5*time.Second)
 			if got := eval[string](p, "the focus and the taskbar", `document.activeElement.id + " " + document.querySelectorAll(".taskbar button").length`); got != "own-key 0" {
 				t.Errorf("after closing both: focus and taskbar buttons %q, want own-key 0", got)
 			}
+
+			// The same with the key taken out of its field by hand, and with YourBox.exe closed: the page
+			// brings that window back, with its message and the focus.
+			enter(keys["sev"])
+			p.wait("both windows with an empty field", opened, 10*time.Second)
+			eval[string](p, "empty the key field", `document.querySelector("#own-key").value = ""`)
+			p.click("#own-window .tb-close")
+			p.click("#own-perf-window .tb-close")
+			p.click("#own-hw-window .tb-close")
+			p.wait("closing both clears the page again", cleared, 5*time.Second)
+			if got := eval[string](p, "the focus and YourBox.exe", `document.activeElement.id + " " + document.querySelector("#own-window").hidden`); got != "own-key false" {
+				t.Errorf("after closing all three: focus and YourBox.exe hidden %q, want own-key false", got)
+			}
+			has("#own-result", "the key and the figures are gone")
 
 			enter(keys["sev"])
 			p.wait("both windows again", opened, 10*time.Second)
@@ -147,8 +181,28 @@ func TestOwnBoxWindows(t *testing.T) {
 			visit("young")
 			enter(keys["young"])
 			p.wait("the young box's windows", opened, 10*time.Second)
-			has("#own-perf", "To rank, the box needs 38 more counted calls.", "Calls answered6262", "100.0%", "62 of 62 (100.0%)")
+			has("#own-perf", "Position–New: 13 of 20 calls. 7 more show its position.", "12 of 13", "Calls answered1212", "12 of 12 (100.0%)")
 			p.snap("below-the-line", "#own-perf-window")
+			visit("blank")
+			enter(keys["blank"])
+			p.wait("the blank card's windows", opened, 10*time.Second)
+			has("#own-perf", "Outside the pool: the box's card lists no kind of work, and z-image-turbo makes images.", "Update ct-agent", "own address")
+			hasNot("#own-perf", "First word")
+			p.snap("outside", "#own-perf-window")
+			eval[bool](p, "an old catalog", `(window.fetch = ((call) => async (url, init) => {
+				const res = await call(url, init);
+				if (!String(url).endsWith("/recommendations")) { return res; }
+				const data = await res.json();
+				data.catalog_warning = "Catalog snapshot is 31 days old; refresh catalog.json.";
+				data.modalities_without_fit = ["videos"];
+				data.modalities[0].top.score = 43.2;
+				data.modalities[0].top.score_metric = "Artificial Analysis Intelligence Index";
+				return new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } });
+			})(window.fetch.bind(window)), true)`)
+			p.click("#own-open")
+			p.wait("the page's own words for an old catalog", `document.querySelector("#own-hw").textContent.includes("This model list is more than 30 days old")`, 10*time.Second)
+			has("#own-hw", "The catalog has no model that fits this box for: Video.", "Score 43.2, Artificial Analysis Intelligence Index")
+			hasNot("#own-hw", "refresh catalog.json")
 			if got := eval[int](p, "stored keys", `localStorage.length + sessionStorage.length`); got != 0 {
 				t.Errorf("the page stored %d entries", got)
 			}
