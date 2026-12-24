@@ -103,7 +103,7 @@
       "params_active_b": 9,
       "quantization": "Q4_K_M",
       "min_memory_gb": 7,
-      "recommended_memory_gb": 10,
+      "recommended_memory_gb": 9,
       "supported_vendors": [
         "apple",
         "nvidia",
@@ -417,7 +417,7 @@
       "params_total_b": 4.56,
       "params_active_b": 4.56,
       "quantization": "FP16",
-      "min_memory_gb": 11,
+      "min_memory_gb": 12,
       "recommended_memory_gb": 13,
       "supported_vendors": [
         "apple",

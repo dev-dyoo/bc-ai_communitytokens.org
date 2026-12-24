@@ -43,6 +43,19 @@ func (g *Gateway) fleetSupply(ctx context.Context) map[string]int {
 	return supply
 }
 
+// detectedLimitSince is the first agent version that sends an Apple gpu_allocatable_gb only when the
+// Mac's owner set the limit. Older agents sent 75% of memory for the rest (ADR 0043).
+var detectedLimitSince = [3]int{0, 1, 21}
+
+// profiledHardware is the hardware of card c as the recommender reads it: a limit that an older
+// agent, or one whose version it cannot read, may have guessed counts as unset.
+func profiledHardware(c proto.Card) proto.Hardware {
+	if versionAtLeast(c.AgentVersion, detectedLimitSince) {
+		return c.Hardware
+	}
+	return recommend.DropOldMetalGuess(c.Hardware)
+}
+
 // boxRecommendations serves GET /api/boxes/{name}/recommendations for active compute providers only
 // (requires a valid box owner key via authOwnerBox).
 func (g *Gateway) boxRecommendations(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +75,7 @@ func (g *Gateway) boxRecommendations(w http.ResponseWriter, r *http.Request) {
 	var c proto.Card
 	_ = json.Unmarshal([]byte(b.CardJSON), &c)
 
-	rep, err := recommend.Recommend(c.Hardware, recommend.Options{
+	rep, err := recommend.Recommend(profiledHardware(c), recommend.Options{
 		Modality:    r.URL.Query().Get("modality"),
 		FleetSupply: g.fleetSupply(sctx),
 	})
@@ -94,7 +107,7 @@ func (g *Gateway) postRecommend(w http.ResponseWriter, r *http.Request) {
 	}
 	var hw proto.Hardware
 	if req.Hardware != nil {
-		hw = *req.Hardware
+		hw = recommend.DropOldMetalGuess(*req.Hardware) // the request names no agent version
 	} else {
 		b, err := g.st.GetBox(sctx, ownerKey.OwnerBox)
 		if err != nil {
@@ -103,7 +116,7 @@ func (g *Gateway) postRecommend(w http.ResponseWriter, r *http.Request) {
 		}
 		var c proto.Card
 		_ = json.Unmarshal([]byte(b.CardJSON), &c)
-		hw = c.Hardware
+		hw = profiledHardware(c)
 	}
 	mod := strings.TrimSpace(req.Modality)
 	if mod == "" {

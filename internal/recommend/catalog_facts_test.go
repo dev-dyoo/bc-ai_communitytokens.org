@@ -155,9 +155,11 @@ func TestCatalogCommandsNameArtifactsThatResolve(t *testing.T) {
 // sweepMachines are computers providers bring, written as detection or ct-profile flags fill them.
 func sweepMachines() []proto.Hardware {
 	var hs []proto.Hardware
-	for _, gb := range []int{8, 16, 24, 32, 36, 48, 64, 96, 128, 192} {
-		hs = append(hs, proto.Hardware{OS: "macOS 15.7", Arch: "arm64", Chip: "Apple M4", GPU: "Apple M4",
-			MemoryGB: gb, GPUVendor: "apple", MemoryArchitecture: "unified"})
+	for _, os := range []string{"macOS 15.7", "macOS 26.2"} {
+		for _, gb := range []int{8, 16, 24, 32, 36, 48, 64, 96, 128, 192} {
+			hs = append(hs, proto.Hardware{OS: os, Arch: "arm64", Chip: "Apple M4", GPU: "Apple M4",
+				MemoryGB: gb, GPUVendor: "apple", MemoryArchitecture: "unified"})
+		}
 	}
 	for _, vram := range []int{8, 12, 16, 24, 32, 48} {
 		hs = append(hs, proto.Hardware{OS: "Ubuntu 24.04", Arch: "amd64", MemoryGB: 64, GPU: "NVIDIA GPU",
