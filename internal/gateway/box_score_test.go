@@ -175,6 +175,28 @@ func TestDrawShares(t *testing.T) {
 	}
 }
 
+// TestSmallModelStaysInTheDraw (#408): a box falls out of the draw for how it does, and never for its
+// model's size. A new box with a very small model beside a fast one with a large model still comes
+// first now and then, so it can earn its place; one that did badly does not.
+func TestSmallModelStaysInTheDraw(t *testing.T) {
+	seeded := mathrand.New(mathrand.NewPCG(3, 4)) //nolint:gosec // G404: a test's draw
+	e := newGatewayEnv(t, newFakeClock(), quietHub, func(g *Gateway) { g.random = seeded.Float64 })
+	book := &scoreBook{scores: map[workKey]boxScore{}}
+	e.gw.performance.book.Store(book)
+	large := poolOf(book, "large:35b", 1)[0]
+	large.box = "box-large"
+	book.scores[workKey{boxModel{"box-large", "large:35b"}, proto.CapChat}] = boxScore{kind: proto.CapChat, reliability: 1, standard: 2}
+	small := poolOf(book, "small:0.5b", 1)[0]
+	small.box = "box-small" // no record: the starting score
+	if got := e.firsts(20_000, []unifiedCandidate{large, small}, unifiedModelAuto)["box-small"]; got == 0 || got > 2 {
+		t.Errorf("a new box with a 0.5b model came first %.2f%% of the time, want a small share", got)
+	}
+	book.scores[workKey{boxModel{"box-small", "small:0.5b"}, proto.CapChat}] = boxScore{kind: proto.CapChat, reliability: 0.5, standard: 300}
+	if got := e.firsts(5000, []unifiedCandidate{large, small}, unifiedModelAuto)["box-small"]; got != 0 {
+		t.Errorf("a box that hangs came first %.2f%% of the time beside a good free one", got)
+	}
+}
+
 // TestPoolOrderNeedsNoStore (#408): the pool orders its boxes from the copy it holds. It works with
 // the store closed, and before the first read, when every box holds the starting score. A free
 // one-slot box with a better score leads an idle two-slot one, and a full box follows the free ones.

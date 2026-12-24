@@ -408,8 +408,9 @@ type unifiedCandidate struct {
 	// What orderPool found: whether the model fits an "auto" media call, whether a slot is free, the
 	// score with the load counted in, and the candidate's place in the draw.
 	fits, free   bool
-	trails       bool // its weight is too small for the draw: it follows the other free boxes
+	trails       bool // it does too badly for the draw: it follows the other free boxes
 	score, drawn float64
+	alone        float64 // the score before an "auto" chat counts the model's size
 	// queueRank is the candidate's place among the boxes a call may queue on: the best loaded score
 	// first.
 	queueRank int

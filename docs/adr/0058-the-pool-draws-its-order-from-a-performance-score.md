@@ -72,7 +72,9 @@ lets the pool choose. Quorum and peer review take their boxes the same way.
   multiplied by 1 + calls running or waiting for each slot, a box's weight is
   its score cubed, and a random draw by weight gives the order. A free box whose
   weight is under 1% of the best free one's stays out of the draw and follows the
-  others, ahead of the full ones: it gets the calls they have no room for.
+  others, ahead of the full ones: it gets the calls they have no room for. That
+  line leaves the model's size out, so a box falls out of the draw for how it
+  does alone, and a healthy one with a very small model keeps a small share.
   Failover follows the same order. When every box is full the call queues where
   the loaded score is best. A box alone in serving a model gets every call.
 - **Model size counts for `auto` chat.** The score is multiplied by part / 90,
@@ -125,6 +127,10 @@ The read, on an Apple laptop with 12 boxes, 3 models each and 40 keys:
 | 30,000 | 56 ms | 3 ms | under 1 ms |
 | 300,000 | 851 ms | 6 ms | 2 ms |
 
+A second measurement, on the same laptop with other work running, gave first
+reads of 12 ms, 122 to 132 ms and 1.54 s, and holds of 3, 4 and 11 ms. The
+first read runs once after a start, in the background.
+
 Ordering 12 boxes took about 5 microseconds. The calls of the last 7 days stay
 in memory for the owners' figures: 300,000 of them took 62 MB. Revisit this as
 traffic nears a million calls a week.
@@ -136,14 +142,14 @@ measured speeds, with this code making the choices. Speeds for `warden` and
 | Traffic | Rule | Median | p90 | No answer |
 |---|---|---|---|---|
 | Since 20 December, 60 runs | ADR 0054 | 8.3 s | 39.4 s | 4.25% |
-| | this one | 7.0 s | 29.3 s | 1.08% |
+| | this one | 7.0 s | 29.2 s | 0.97% |
 | Ten times that, 20 runs | ADR 0054 | 8.0 s | 31.7 s | 0.79% |
-| | this one | 6.8 s | 27.2 s | 0.32% |
+| | this one | 6.8 s | 27.0 s | 0.33% |
 | The busy week times ten, 20 runs | ADR 0054 | 3.0 s | 20.0 s | 0.81% |
-| | this one | 2.2 s | 20.2 s | 0.71% |
+| | this one | 2.2 s | 20.1 s | 0.71% |
 
-On the busiest traffic this rule loses 0.10 points fewer calls, with a standard
-error of 0.02, and fewer in 19 of 20 runs.
+On the busiest traffic this rule loses 0.09 points fewer calls, with a standard
+error of 0.02, and fewer in 17 of 20 runs.
 
 The first version kept every box at 1% of the best weight in the draw. On the
 busiest traffic it lost 0.93%, more than ADR 0054's rule: a box that hangs kept
@@ -154,8 +160,8 @@ score passing 30. It climbed back in every one of 20 runs, with no operator:
 
 | Traffic | Median | Longest | With the 1% share |
 |---|---|---|---|
-| Today's light traffic, repeated for 31 days | 2.1 days | 4.0 days | 2.1 and 4.0 days |
-| Ten times that | 1.6 days | 3.0 days | 2.1 and 2.8 days |
+| Today's light traffic, repeated for 31 days | 2.1 days | 2.1 days | 2.1 and 4.0 days |
+| Ten times that | 1.3 days | 3.8 days | 2.1 and 2.8 days |
 | The busy week times ten | 0.5 days | 1.7 days | 0.5 and 1.6 days |
 
 ## Consequences

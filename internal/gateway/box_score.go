@@ -286,6 +286,7 @@ func weigh(cands []unifiedCandidate, book *scoreBook, reqCap string, auto bool) 
 		c.fits = !auto || capModelRE[reqCap] == nil || capModelRE[reqCap].MatchString(c.model)
 		c.free = c.snap.running < slots && c.snap.queue == 0
 		c.score = book.of(c.box, c.model, reqCap).value(float64(c.snap.running+c.snap.queue) / float64(slots))
+		c.alone = c.score
 		if auto && reqCap == proto.CapChat {
 			at := slices.IndexFunc(c.snap.models, func(m proto.Model) bool { return m.Name == c.model })
 			c.score *= sizePart(c.snap.models[at]) / sizeFull
@@ -294,20 +295,21 @@ func weigh(cands []unifiedCandidate, book *scoreBook, reqCap string, auto bool) 
 }
 
 // drawWeights is each free candidate's weight in the draw, 0 for a full one and for one under
-// scoreTrails of the best, which it marks. Those whose model fits are weighed among themselves, since
-// they all come first.
+// scoreTrails of the best, which it marks. That line leaves the model's size out, so a box falls out
+// of the draw for how it does alone. Those whose model fits are weighed among themselves, since they
+// all come first.
 func drawWeights(cands []unifiedCandidate) []float64 {
 	best := map[bool]float64{}
 	out := make([]float64, len(cands))
 	for i, c := range cands {
 		if c.free {
 			out[i] = math.Pow(c.score, scorePower)
-			best[c.fits] = max(best[c.fits], out[i])
+			best[c.fits] = max(best[c.fits], math.Pow(c.alone, scorePower))
 		}
 	}
 	for i := range cands {
 		c := &cands[i]
-		if c.trails = c.free && out[i] < scoreTrails*best[c.fits]; c.trails {
+		if c.trails = c.free && math.Pow(c.alone, scorePower) < scoreTrails*best[c.fits]; c.trails {
 			out[i] = 0
 		}
 	}
