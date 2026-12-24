@@ -35,7 +35,7 @@ func TestChatBidi(t *testing.T) {
 		// gatewayName is what the stand-in site first gives the messenger's status bar; the phone's
 		// run at the end takes the default.
 		gatewayName = "Fraser Valley Community Gateway"
-		defaultName = "Vancouver Community Gateway"
+		defaultName = "Community Gateway"
 	)
 	var served atomic.Value // the gateway_name the stand-in site gives now
 	served.Store(gatewayName)

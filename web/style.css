@@ -3826,6 +3826,11 @@ td.none {
   gap: 0.8rem;
 }
 
+/* The page's own host, which is longer on a city's gateway, breaks before it widens a phone's page. */
+[data-site-host] {
+  overflow-wrap: anywhere;
+}
+
 .constellation-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));

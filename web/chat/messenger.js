@@ -280,7 +280,7 @@
       identity: { assistantName: "", userName: "", anchor: "", usePrompt: true, remembered: false },
       voiceLoop: { active: false, phase: "idle", status: "", audio: null, resumeTimer: 0, interrupted: false, starting: null, sentAt: 0, away: "" },
       lastVoiceBox: "",
-      gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
+      gatewayName: "Community Gateway", // until /api/site or /_/site gives the name of the community the gateway serves
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
       isSessionKey: false,
       sessionRemembered: false,

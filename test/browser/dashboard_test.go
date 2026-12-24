@@ -491,7 +491,7 @@ func TestActivityFeed(t *testing.T) {
 }
 
 // TestNetworkGatewayName: the gateway's node on the map is labelled with the name /api/site gives
-// (the default, Vancouver Community Gateway, and the longest name a setting takes), the label fits
+// (Community Gateway when it gives none, and the longest name a setting takes), the label fits
 // the drawing and touches nothing on the projector (1920x1080) and a phone (390x844), and a name
 // the setting changes while the page is open replaces the label. The text is set through
 // textContent, so markup in a name stays text.
@@ -512,7 +512,7 @@ func TestNetworkGatewayName(t *testing.T) {
 			p.name = "dash"
 			boxes := typical[:5]
 			for _, c := range []struct{ set, want string }{
-				{"", "Vancouver Community Gateway"},
+				{"", "Community Gateway"},
 				{"Vancouver Community Gateway", "Vancouver Community Gateway"},
 				{long, long},
 				{word, word},
@@ -612,7 +612,7 @@ func TestDashboardNetworkReportDownload(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &report); err != nil {
 		t.Fatalf("invalid exported JSON: %v\n%s", err, raw)
 	}
-	if report.SchemaVersion != 1 || report.GatewayName != "Vancouver Community Gateway" {
+	if report.SchemaVersion != 1 || report.GatewayName != "Community Gateway" {
 		t.Errorf("metadata: %+v", report)
 	}
 	if _, err := time.Parse(time.RFC3339Nano, report.GeneratedAt); err != nil {
