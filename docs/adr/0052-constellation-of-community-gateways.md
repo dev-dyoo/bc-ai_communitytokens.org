@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted. Amended by ADR 0063: the hub's steward approves each gateway's id and address together, and a heartbeat cannot change them.
+Accepted. Amended by ADR 0060: the dashboard reads a peer's public box list from the
+peer, and a heartbeat may carry the peer's declared place. Amended by ADR 0063: the hub's
+steward approves each gateway's id and address together, and a heartbeat cannot change them.
 
 ## Context
 

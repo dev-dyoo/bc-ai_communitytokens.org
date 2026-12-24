@@ -41,7 +41,6 @@ function main(handed, takeKey) {
   const SITE_EVERY = 10000; // the gateway's name, which an admin can change while the page is open
   const CONSOLE_MAX = 200;
   const RECENT_MAX = 6;
-  const NET_MAX = 16;
   const PAGE = 50; // activity events per request
   const SAFE_ADDR = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -274,7 +273,7 @@ function main(handed, takeKey) {
         delete hw.dataset.pending;
       }
     }
-    renderNetwork();
+    map.setBoxes(cards);
     renderLoad();
     renderCards(cards);
     if (firstCards) {
@@ -283,585 +282,16 @@ function main(handed, takeKey) {
     }
   }
 
-  // The network: the gateway in the middle, each box a pixel computer around it. The drawing is
-  // laid out again only when the boxes, their locations or the window's size change, so a
-  // pulse is never restarted by a refresh.
-  const PC = [
-    "OOOOOOOOOOOOOO",
-    "OGGGGGGGGGGGGO",
-    "OGOOOOOOOOOOGO",
-    "OGOSSSSSSSSOGO",
-    "OGOSSSSSSSSOGO",
-    "OGOSSSSSSSSOGO",
-    "OGOSSSSSSSSOGO",
-    "OGOOOOOOOOOOGO",
-    "OGGGGGGGGGGGGO",
-    "OOOOOOOOOOOOOO",
-    "     OGGGO    ",
-    "   OOOOOOOOO  ",
-    "   OGGGGGGGO  ",
-    "   OOOOOOOOO  ",
-  ];
-  const PC_CELLS = 14;
-  const NET_PAD = 4; // computers and labels keep this far inside the drawing
-  const NET_GAP = 6; // and this far from the gateway and from each other (two computers: 4)
-
-  const net = { nodes: new Map(), key: "", links: null, boxes: null, gateway: null, more: null };
-  const GATEWAY_NAME = "Community Gateway"; // until /api/site gives the setting
-  const GATEWAY_LINE = 24; // characters a line of the gateway's label holds before it wraps at a space
-  let gatewayName = GATEWAY_NAME;
-
-  // gatewayLines breaks a name into lines of at most GATEWAY_LINE characters at spaces; a word
-  // longer than a line stays whole (layoutNetwork squeezes it to the drawing).
-  function gatewayLines(name) {
-    const lines = [];
-    for (const word of name.split(" ").filter((w) => w)) {
-      const last = lines.length - 1;
-      if (last >= 0 && lines[last].length + 1 + word.length <= GATEWAY_LINE) {
-        lines[last] += " " + word;
-      } else {
-        lines.push(word);
-      }
-    }
-    return lines;
-  }
-
-  // showGatewayName puts the name under the gateway's picture, one tspan to a line, through
-  // textContent. The lines are re-placed by the next layout.
-  function showGatewayName() {
-    const label = net.gateway.label;
-    const lines = gatewayLines(gatewayName);
-    label.replaceChildren(...lines.map((line, i) => {
-      const t = svgEl("tspan", { dy: i ? "1.2em" : "0" }, "");
-      t.textContent = line;
-      return t;
-    }));
-  }
+  // The map of gateways, this one and its boxes first: network-map.js.
+  const map = createNetworkMap({ svgEl, place, isolated, safeGatewayURL });
 
   // pollGatewayName reads the gateway's name from /api/site. A failed read leaves the name as it was.
   async function pollGatewayName() {
     const r = await call("GET", "/api/site");
     const n = r.ok && r.data && typeof r.data.gateway_name === "string" ? r.data.gateway_name : "";
-    const name = n !== "" && n.length <= 40 ? n : GATEWAY_NAME;
-    if (r.ok && name !== gatewayName) {
-      gatewayName = name;
-      if (net.gateway) {
-        showGatewayName();
-        renderNetwork();
-      }
+    if (r.ok) {
+      map.setName(n.length <= 40 ? n : "");
     }
-  }
-
-  function pixelComputer() {
-    const g = svgEl("g", {}, "pc");
-    PC.forEach((row, y) => {
-      let x = 0;
-      while (x < row.length) {
-        const ch = row[x];
-        let end = x + 1;
-        while (end < row.length && row[end] === ch) {
-          end++;
-        }
-        if (ch !== " ") {
-          g.append(svgEl("rect", { x: x, y: y, width: end - x, height: 1 }, ch === "O" ? "px-o" : ch === "G" ? "px-g" : "screen"));
-        }
-        x = end;
-      }
-    });
-    return g;
-  }
-
-  function netFrame() {
-    if (net.links) {
-      return;
-    }
-    const svg = $("net-svg");
-    svg.setAttribute("shape-rendering", "crispEdges");
-    net.links = svgEl("g", {}, "links");
-    net.boxes = svgEl("g", {}, "nodes");
-    const gw = svgEl("g", {}, "gateway");
-    const img = svgEl("image", { href: "/img/logo.png", width: 88, height: 88, x: 0, y: 0 });
-    const label = svgEl("text", { "text-anchor": "middle" }, "net-label");
-    gw.append(img, label);
-    net.gateway = { g: gw, img: img, label: label };
-    showGatewayName();
-    net.more = svgEl("text", { x: 12, y: 0 }, "net-label place");
-    svg.replaceChildren(net.links, gw, net.boxes, net.more);
-  }
-
-  function makeNode(name) {
-    const link = svgEl("line", {}, "link");
-    const g = svgEl("g", { "data-box": name }, "node");
-    const tip = svgEl("title", {}, ""); // the label in full, on hover
-    const icon = pixelComputer();
-    const label = svgEl("text", { "text-anchor": "middle" }, "net-label");
-    const nameT = svgEl("tspan", {}, "");
-    nameT.textContent = name;
-    const placeT = svgEl("tspan", {}, "net-label place");
-    label.append(nameT, placeT);
-    g.append(tip, icon, label);
-    net.links.append(link);
-    net.boxes.append(g);
-    return { g: g, link: link, icon: icon, label: label, nameT: nameT, placeT: placeT, tip: tip, flashTimer: 0 };
-  }
-
-  function renderNetwork() {
-    netFrame();
-    const svg = $("net-svg");
-    const W = svg.clientWidth;
-    const H = svg.clientHeight;
-    // Combine dedicated boxes and online vouched browser tabs, keeping each kind clearly labeled.
-    const tabEntries = browserNodes.map((bn) => ({
-      name: bn.id,
-      location: "WASM tab",
-      status: "online",
-      in_flight: bn.busy ? 1 : 0,
-      isBrowserNode: true,
-      displayName: bn.display_name || bn.id,
-      model: bn.model || "wasm",
-    }));
-    const combined = cards.concat(tabEntries);
-    const shown = combined.slice(0, NET_MAX).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const key = [W, H, gatewayName].concat(shown.map((c) => c.name + "\u0000" + (c.location || "") + "\u0000" + (c.isBrowserNode ? "w" : "d"))).join("\u0001"); // bidi: a layout key, never shown
-    if (key !== net.key && W && H) {
-      net.key = key;
-      layoutNetwork(shown, W, H);
-    }
-    for (const c of shown) {
-      const node = net.nodes.get(c.name);
-      if (!node) {
-        continue;
-      }
-      const online = c.status === "online";
-      const serving = online && finite(c.in_flight) && c.in_flight > 0;
-      const kind = c.isBrowserNode ? "wasm-tab" : "dedicated";
-      for (const el of [node.g, node.link]) {
-        el.setAttribute("data-status", online ? "online" : "offline");
-        el.setAttribute("data-kind", kind);
-        el.classList.toggle("serving", serving);
-      }
-    }
-    const online = cards.filter((c) => c.status === "online");
-    show("net-empty", online.length === 0 && browserNodes.length === 0);
-    const sentence = (list) => list.map((c) => c.name + (c.location ? " (" + isolated(c.location) + ")" : "")).join(", ");
-    const offline = cards.filter((c) => c.status !== "online");
-    setText($("net-summary"),
-      plural(online.length, "box", "boxes") + " online" +
-      (browserNodes.length ? " and " + plural(browserNodes.length, "vouched browser tab", "vouched browser tabs") + " online." : ".") +
-      (online.length ? " Online: " + sentence(online) + "." : "") +
-      (offline.length ? " Offline: " + sentence(offline) + "." : ""));
-  }
-
-  // layoutNetwork places the computers and their labels by trying layouts and checking each. A
-  // layout is a ring round the gateway, or arcs or columns on its two sides, at several widths and
-  // heights; with large computers, then smaller ones; with the gateway at its full size, then
-  // smaller. No computer may touch the gateway, its label or another computer, or leave the
-  // drawing. Each label then takes the fullest text that fits in one of its places (beside its
-  // computer, over it, under it) without touching any of those or another label: the place on a
-  // second line, then on the same line, then the box name alone (its place goes to the line under
-  // the drawing), then the name shortened. Each thing given up has a cost: the first layout that
-  // gives up nothing wins, else the cheapest.
-  function layoutNetwork(shown, W, H) {
-    svgSize($("net-svg"), W, H);
-    const small = W < 600;
-    const cx = W / 2;
-    const cy = H / 2 - (small ? 8 : 14);
-    const gw = net.gateway;
-    // A line wider than the drawing is squeezed to fit it, as the longest name a setting takes can
-    // be (the page's CSP leaves no inline style, so the width goes in textLength).
-    for (const t of gw.label.children) {
-      t.removeAttribute("textLength");
-      t.removeAttribute("lengthAdjust");
-      const room = small ? W - 2 * NET_PAD : Math.floor(W * 0.4); // beside the label, the computers need room
-      if (t.getComputedTextLength() > room) {
-        t.setAttribute("textLength", String(room));
-        t.setAttribute("lengthAdjust", "spacingAndGlyphs");
-      }
-    }
-    const gateway = (gs) => {
-      gw.img.setAttribute("x", String(cx - gs / 2));
-      gw.img.setAttribute("y", String(cy - gs / 2));
-      gw.img.setAttribute("width", String(gs));
-      gw.img.setAttribute("height", String(gs));
-      gw.label.setAttribute("x", String(cx));
-      gw.label.setAttribute("y", String(cy + gs / 2 + 20));
-      for (const t of gw.label.children) {
-        t.setAttribute("x", String(cx));
-      }
-    };
-
-    const names = new Set(shown.map((c) => c.name));
-    for (const [name, node] of net.nodes) {
-      if (!names.has(name)) {
-        node.g.remove();
-        node.link.remove();
-        net.nodes.delete(name);
-      }
-    }
-    const hidden = cards.length - shown.length;
-    net.more.textContent = hidden > 0 ? "and " + plural(hidden, "more box", "more boxes") + " on the cards below" : "";
-    net.more.setAttribute("y", String(H - 10));
-    const nodes = shown.map((c) => {
-      let node = net.nodes.get(c.name);
-      if (!node) {
-        node = makeNode(c.name);
-        net.nodes.set(c.name, node);
-      }
-      node.name = c.name;
-      node.loc = typeof c.location === "string" ? c.location : ""; // bidi: shown through isolated() and place()
-      node.tip.textContent = c.isBrowserNode
-        ? isolated(c.displayName || c.name) + " (Vouched browser tab · " + (c.model || "wasm") + ")"
-        : c.name + (node.loc ? " · " + isolated(node.loc) : "");
-      node.forms = labelForms(node);
-      return node;
-    });
-    const inside = (b) => b.x1 >= NET_PAD && b.y1 >= NET_PAD && b.x2 <= W - NET_PAD && b.y2 <= H - NET_PAD;
-    const widest = (kind) => nodes.reduce((w, node) => Math.max(w, ...node.forms.filter((f) => f.kind === kind).map((f) => f.w)), 0);
-    const labelWidths = [widest("two"), widest("one"), widest("name")];
-    let best = null;
-    let fallback = null;
-    // The gateway at its full size, then smaller where the labels need the room.
-    (small ? [64, 48] : [92, 64]).forEach((gs, k) => {
-      gateway(gs);
-      // What no computer or label may touch: the gateway, its label, the note on boxes not drawn.
-      const fixed = [bbox(gw.img), bbox(gw.label)];
-      if (net.more.textContent) {
-        fixed.push(bbox(net.more));
-      }
-      const room = { gateway: Math.max(gs, fixed[1].x2 - fixed[1].x1) / 2, labels: labelWidths };
-      for (const plan of netPlans(nodes.length, W, H, small, room)) {
-        if (best && best.score === 0) {
-          return;
-        }
-        plan.gs = gs;
-        plan.fixed = fixed;
-        plan.cost += 3 * k;
-        const half = plan.s / 2;
-        plan.icons = plan.at.map(([x, y]) => ({ x1: x - half, y1: y - half, x2: x + half, y2: y + half }));
-        const bad = plan.icons.filter((b, i) => !inside(b) || fixed.some((f) => hits(b, f)) || plan.icons.some((o, j) => j !== i && hits(b, o, 4))).length;
-        if (bad) {
-          if (!fallback || bad < fallback.bad) {
-            fallback = { plan: plan, bad: bad };
-          }
-          continue;
-        }
-        // A link through another computer reads as a wrong connection; one under the Gateway
-        // label passes behind its letters (see .net-label), which costs a little.
-        plan.at.forEach(([x, y], i) => {
-          plan.cost += plan.icons.some((o, j) => j !== i && crosses(cx, cy, x, y, o)) ? 12 : crosses(cx, cy, x, y, fixed[1]) ? 1 : 0;
-        });
-        if (best && plan.cost >= best.score) {
-          continue;
-        }
-        const labels = placeLabels(nodes, plan, fixed, inside, W, H, small, cx, cy, best ? best.score - plan.cost : Infinity);
-        if (labels && (!best || plan.cost + labels.cost < best.score)) {
-          best = { plan: plan, picks: labels.picks, score: plan.cost + labels.cost };
-        }
-      }
-    });
-    if (!best && !fallback) {
-      return;
-    }
-    if (!best) {
-      // More computers than the drawing holds apart: the layout that overlaps least, and labels
-      // only where they fit.
-      const plan = fallback.plan;
-      best = { plan: plan, picks: placeLabels(nodes, plan, plan.fixed, inside, W, H, small, cx, cy, Infinity).picks };
-    }
-    gateway(best.plan.gs);
-    const moved = [];
-    nodes.forEach((node, i) => {
-      const [x, y] = best.plan.at[i];
-      const half = best.plan.s / 2;
-      node.icon.setAttribute("transform", "translate(" + (x - half).toFixed(1) + " " + (y - half).toFixed(1) + ") scale(" + best.plan.px + ")");
-      node.link.setAttribute("x1", String(cx));
-      node.link.setAttribute("y1", String(cy));
-      node.link.setAttribute("x2", x.toFixed(1));
-      node.link.setAttribute("y2", y.toFixed(1));
-      const pick = best.picks[i];
-      setLabel(node, pick ? pick.form : { kind: "none", name: "", place: "", lines: 1 }, pick ? pick.anchor : "start", pick ? pick.lx : 0, pick ? pick.ly : 0);
-      if (node.loc && (!pick || pick.form.moved)) {
-        moved.push(node);
-      }
-    });
-    placesLine(moved);
-  }
-
-  // netPlans yields the layouts to try, most preferred first: for each size of computer, a ring
-  // round the gateway (turned by a quarter step at a time), then arcs and columns on its two sides
-  // (some boxes up the left, the rest down the right, as the ring goes round), each at several
-  // widths and heights. Widths where the widest label fits beside its computer come first.
-  function* netPlans(n, W, H, small, room) {
-    const shapes = [];
-    const turn = n % 4 === 0 ? Math.PI / n : 0; // four, eight or twelve: none on the gateway's vertical
-    for (const q of [0, 0.5, 0.25, 0.75]) {
-      shapes.push(Array.from({ length: n }, (_, i) => {
-        const a = Math.PI + turn + (2 * Math.PI * (i + q)) / n;
-        return [Math.cos(a), Math.sin(a)];
-      }));
-    }
-    const splits = [Math.ceil(n / 2), Math.floor(n / 2)].filter((k, i, all) => all.indexOf(k) === i);
-    const sides = (left, at) => {
-      const out = [];
-      for (let j = 0; j < left; j++) {
-        out.push(at(-1, j, left));
-      }
-      for (let j = 0; j < n - left; j++) {
-        out.push(at(1, j, n - left));
-      }
-      return out;
-    };
-    for (const deg of [80, 60, 40]) {
-      const t = (deg * Math.PI) / 180;
-      for (const left of splits) {
-        shapes.push(sides(left, (side, j, k) => {
-          const a = side < 0 ? Math.PI - t + (2 * t * (j + 0.5)) / k : -t + (2 * t * (j + 0.5)) / k;
-          return [Math.cos(a), Math.sin(a)];
-        }));
-      }
-    }
-    for (const left of splits) {
-      // Up the left column, down the right one.
-      shapes.push(sides(left, (side, j, k) => [side, k > 1 ? -side * (1 - (2 * j) / (k - 1)) : 0]));
-      if (n > 8) {
-        // Two columns a side, in turn, for more computers than one column holds.
-        shapes.push(sides(left, (side, j, k) => [side * (j % 2 ? 0.55 : 1), k > 1 ? -side * (1 - (2 * j) / (k - 1)) : 0]));
-      }
-    }
-    const sizes = small ? [3, 2] : [4, 3, 2];
-    for (let size = 0; size < sizes.length; size++) {
-      const px = sizes[size];
-      const s = PC_CELLS * px;
-      const rxMax = Math.max(0, W / 2 - NET_PAD - s / 2);
-      const rxMin = Math.min(rxMax, room.gateway + s / 2 + NET_GAP);
-      const ryMax = Math.max(0, H / 2 - NET_PAD - s / 2);
-      const widths = [];
-      for (const w of room.labels.map((lw) => W / 2 - NET_PAD - s / 2 - 10 - lw - 1)
-        .concat([0, 1, 2, 3, 4, 5].map((k) => rxMax - ((rxMax - rxMin) * k) / 5))) {
-        if (w >= rxMin && w <= rxMax && !widths.some((o) => Math.abs(o - w) < 2)) {
-          widths.push(w);
-        }
-      }
-      for (const shape of shapes) {
-        for (const fy of [1, 0.7, 0.45]) {
-          for (const rx of widths) {
-            yield { px: px, s: s, cost: [0, 4, 10][size], at: shape.map(([ux, uy]) => [W / 2 + rx * ux, H / 2 + ryMax * fy * uy]) };
-          }
-        }
-      }
-    }
-  }
-
-  // labelForms lists the texts a node's label can take, fullest first, each measured: the place on
-  // a second line, then on the same line; the box name alone, its place moved under the drawing;
-  // then the name shortened. cost ranks them.
-  function labelForms(node) {
-    const name = node.name;
-    const loc = node.loc; // bidi: shown through isolated()
-    const forms = [];
-    if (loc) {
-      forms.push({ kind: "two", name: name, place: "· " + isolated(loc), lines: 2, cost: 0 });
-      forms.push({ kind: "one", name: name, place: " · " + isolated(loc), lines: 1, cost: 1 });
-    }
-    forms.push({ kind: "name", name: name, place: "", lines: 1, cost: loc ? 10 : 0, moved: !!loc });
-    for (const k of [24, 16, 10]) {
-      if (name.length > k + 1) {
-        forms.push({ kind: "cut", name: name.slice(0, k) + "…", place: "", lines: 1, cost: 20 + name.length - k, moved: !!loc });
-      }
-    }
-    for (const f of forms) {
-      setLabel(node, f, "start", 0, 0);
-      const b = node.label.getBBox();
-      f.w = b.width;
-      f.top = b.y;
-      f.bottom = b.y + b.height;
-    }
-    return forms;
-  }
-
-  // setLabel writes a node's label in one of its forms, the first line's baseline at (lx, ly).
-  function setLabel(node, f, anchor, lx, ly) {
-    node.g.dataset.label = f.kind;
-    node.label.setAttribute("text-anchor", anchor);
-    node.label.setAttribute("x", String(lx));
-    node.label.setAttribute("y", String(ly));
-    node.nameT.textContent = f.name;
-    node.placeT.textContent = f.place;
-    if (f.lines === 2) {
-      node.placeT.setAttribute("x", String(lx));
-      node.placeT.setAttribute("dy", "1.2em");
-    } else {
-      node.placeT.removeAttribute("x");
-      node.placeT.removeAttribute("dy");
-    }
-  }
-
-  // placeLabels gives each node's label, widest first, its cheapest form and place that touches
-  // nothing. A label over a link is hard to read, so it costs more than moving a place under the
-  // drawing, and less than shortening a name; one nearer another computer than its own costs a
-  // little. It returns the picks and their cost, or null once the cost passes limit.
-  function placeLabels(nodes, plan, fixed, inside, W, H, small, cx, cy, limit) {
-    const taken = fixed.concat(plan.icons);
-    const order = nodes.map((_, i) => i).sort((a, b) => nodes[b].forms[0].w - nodes[a].forms[0].w || a - b);
-    const picks = [];
-    let cost = 0;
-    for (const i of order) {
-      const [x, y] = plan.at[i];
-      let pick = null;
-      for (const form of nodes[i].forms) {
-        if (pick && form.cost >= pick.cost) {
-          break;
-        }
-        for (const spot of spots(x, y, plan.s, form, W, H, small)) {
-          const b = spot.box;
-          let c = form.cost + spot.cost;
-          if ((pick && c >= pick.cost) || !inside(b) || taken.some((o) => hits(b, o))) {
-            continue;
-          }
-          c += 12 * plan.at.filter(([nx, ny]) => crosses(cx, cy, nx, ny, b)).length;
-          // A label nearer another computer than its own reads as that one's.
-          const own = apart(b, plan.icons[i]);
-          if (plan.icons.some((o, j) => j !== i && apart(b, o) < own + 4)) {
-            c += 5;
-          }
-          if (!pick || c < pick.cost) {
-            pick = { form: form, anchor: spot.anchor, lx: spot.lx, ly: spot.ly, box: b, cost: c };
-          }
-        }
-      }
-      if (pick) {
-        taken.push(pick.box);
-        picks[i] = pick;
-        cost += pick.cost;
-      } else {
-        cost += 1000;
-      }
-      if (cost > limit) {
-        return null;
-      }
-    }
-    return { picks: picks, cost: cost };
-  }
-
-  // spots lists the places a label of form f can take round a computer at (x, y), s wide, each
-  // with its baseline, its box and its cost. On a wide drawing beside the computer comes first, on
-  // the far side from the gateway, centred, then level with its top or bottom; then over or under
-  // it, centred and moved sideways as far as the drawing needs, or level with its edge; then
-  // beside it on the gateway's side. On a narrow drawing over and under come first.
-  function spots(x, y, s, f, W, H, small) {
-    const half = s / 2;
-    const h = f.bottom - f.top;
-    const out = [];
-    const add = (anchor, lx, top, cost) => {
-      const x1 = anchor === "start" ? lx : anchor === "end" ? lx - f.w : lx - f.w / 2;
-      out.push({ anchor: anchor, lx: lx, ly: top - f.top, cost: cost, box: { x1: x1, y1: top, x2: x1 + f.w, y2: top + h } });
-    };
-    const beside = (dir, cost) => {
-      const anchor = dir > 0 ? "start" : "end";
-      const lx = x + dir * (half + 10);
-      add(anchor, lx, y - h / 2, cost);
-      add(anchor, lx, y - half, cost + 0.25);
-      add(anchor, lx, y + half - h, cost + 0.25);
-    };
-    const over = (dir, cost) => {
-      const top = dir < 0 ? y - half - NET_GAP - 2 - h : y + half + NET_GAP + 2;
-      add("middle", Math.min(Math.max(x, NET_PAD + f.w / 2), W - NET_PAD - f.w / 2), top, cost);
-      // Level with the computer's edge, reaching towards the gateway.
-      add(x < W / 2 ? "start" : "end", x < W / 2 ? x - half : x + half, top, cost + 0.1);
-    };
-    const away = x >= W / 2 ? 1 : -1;
-    const up = y < H / 2 ? -1 : 1;
-    beside(away, small ? 0.5 : 0);
-    over(up, small ? 0 : 0.5);
-    over(-up, small ? 0.1 : 0.6);
-    beside(-away, 0.75);
-    return out;
-  }
-
-  // bbox is an SVG element's box in the drawing.
-  function bbox(el) {
-    const b = el.getBBox();
-    return { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height };
-  }
-
-  // hits tells whether boxes a and b come closer than gap (NET_GAP when not given).
-  function hits(a, b, gap) {
-    const g = gap === undefined ? NET_GAP : gap;
-    return a.x1 < b.x2 + g && b.x1 < a.x2 + g && a.y1 < b.y2 + g && b.y1 < a.y2 + g;
-  }
-
-  // apart is how far apart boxes a and b are; 0 when they touch.
-  function apart(a, b) {
-    return Math.hypot(Math.max(0, a.x1 - b.x2, b.x1 - a.x2), Math.max(0, a.y1 - b.y2, b.y1 - a.y2));
-  }
-
-  // crosses tells whether the segment from (x1, y1) to (x2, y2) passes through box b.
-  function crosses(x1, y1, x2, y2, b) {
-    let t0 = 0;
-    let t1 = 1;
-    for (const [p, q] of [[x1 - x2, x1 - b.x1], [x2 - x1, b.x2 - x1], [y1 - y2, y1 - b.y1], [y2 - y1, b.y2 - y1]]) {
-      if (p === 0) {
-        if (q < 0) {
-          return false;
-        }
-      } else if (p < 0) {
-        t0 = Math.max(t0, q / p);
-      } else {
-        t1 = Math.min(t1, q / p);
-      }
-    }
-    return t0 < t1;
-  }
-
-  // placesLine lists under the drawing the declared places left off their labels, in the
-  // drawing's order. On the projector it keeps to one line, so the drawing keeps its height: it
-  // takes each place that still fits and counts the rest, each of which is on its box's card below.
-  function placesLine(moved) {
-    const line = $("net-places");
-    if (!moved.length) {
-      setText(line, "Places are as each producer declared them.");
-      return;
-    }
-    const write = (list) => {
-      if (!list.length) {
-        line.replaceChildren("Declared places are on the cards.");
-        return;
-      }
-      const parts = ["Declared places: "];
-      list.forEach((node, i) => {
-        parts.push((i ? ", " : "") + node.name + " · ", place(node.loc));
-      });
-      parts.push(list.length < moved.length ? "; " + num(moved.length - list.length) + " more on the cards." : ".");
-      line.replaceChildren(...parts);
-    };
-    const over = () => line.scrollWidth > line.clientWidth + 1;
-    const shown = [];
-    for (const node of moved) {
-      write(shown.concat(node));
-      if (!over()) {
-        shown.push(node);
-      }
-    }
-    write(shown);
-    while (shown.length && over()) {
-      shown.pop();
-      write(shown);
-    }
-  }
-
-  function svgSize(svg, W, H) {
-    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
-  }
-
-  // flash marks a box that finished a call, for a moment.
-  function flash(box) {
-    const node = net.nodes.get(box);
-    if (!node) {
-      return;
-    }
-    node.g.classList.add("flash");
-    window.clearTimeout(node.flashTimer);
-    node.flashTimer = window.setTimeout(() => node.g.classList.remove("flash"), 1600);
   }
 
   function renderLoad() {
@@ -946,7 +376,7 @@ function main(handed, takeKey) {
       appendConsole(lines, first);
       for (const e of events) {
         if (!first && e.kind === "call" && served(e) && typeof e.box === "string") {
-          flash(e.box);
+          map.flash(e.box);
         }
         // Only events Recent Activity has a line for join it, so others cannot push those out.
         if (recentText(e)) {
@@ -1833,7 +1263,7 @@ function main(handed, takeKey) {
       const report = {
         schema_version: 1,
         generated_at: now.toISOString(),
-        gateway_name: gatewayName,
+        gateway_name: map.name(),
         public_endpoints: {
           stats: "/api/stats",
           boxes: "/api/boxes",
@@ -1918,8 +1348,7 @@ function main(handed, takeKey) {
     }
     window.cancelAnimationFrame(resizing);
     resizing = window.requestAnimationFrame(() => {
-      net.key = "";
-      renderNetwork();
+      map.resize();
       renderThroughput();
       renderRecent();
       renderLoad();
@@ -2166,7 +1595,6 @@ function main(handed, takeKey) {
     }
   }
 
-  let browserNodes = [];
   const browserNodeCalls = new Map();
 
   function renderBrowserNodes(nodes) {
@@ -2218,14 +1646,14 @@ function main(handed, takeKey) {
   async function pollBrowserNodes() {
     const r = await call("GET", "/api/browser-nodes");
     if (r.ok && Array.isArray(r.data)) {
-      browserNodes = r.data.filter((bn) => bn && typeof bn.id === "string" && bn.id.startsWith("tab-"));
+      const browserNodes = r.data.filter((bn) => bn && typeof bn.id === "string" && bn.id.startsWith("tab-"));
       renderBrowserNodes(browserNodes);
-      renderNetwork();
+      map.setTabs(browserNodes);
       for (const bn of browserNodes) {
         const prev = browserNodeCalls.get(bn.id);
         const cur = typeof bn.calls_served === "number" ? bn.calls_served : 0;
         if (prev !== undefined && cur > prev) {
-          flash(bn.id);
+          map.flash(bn.id);
         }
         browserNodeCalls.set(bn.id, cur);
       }
@@ -2279,7 +1707,7 @@ function main(handed, takeKey) {
       const pill = document.createElement("span");
       if (gw.self) {
         pill.className = "constellation-pill self";
-        pill.textContent = "THIS GATEWAY";
+        pill.textContent = "This gateway";
       } else if (gw.status === "online") {
         pill.className = "constellation-pill online";
         pill.textContent = "ONLINE";
@@ -2350,6 +1778,7 @@ function main(handed, takeKey) {
     const r = await call("GET", "/api/constellation");
     if (r.ok && r.data && Array.isArray(r.data.gateways)) {
       renderConstellation(r.data);
+      map.setGateways(r.data.gateways);
     }
   }
 

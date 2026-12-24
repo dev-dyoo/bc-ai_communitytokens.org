@@ -108,7 +108,7 @@ sequenceDiagram
 
 | Step | What happens | Code |
 |---|---|---|
-| 1 | The consumer's client sends the call with its key in `Authorization: Bearer`. The messenger, the dashboard's Try it, and the curl and Python examples the landing page writes all ask for `stream: true`. | `web/chat/messenger.js:4673-4679`, `web/dashboard.js:1480-1486`, `web/app.js:524-547` |
+| 1 | The consumer's client sends the call with its key in `Authorization: Bearer`. The messenger, the dashboard's Try it, and the curl and Python examples the landing page writes all ask for `stream: true`. | `web/chat/messenger.js:4673-4679`, `web/dashboard.js:915-921`, `web/app.js:524-547` |
 | Note | On the first visit to a box name, Caddy asks `http://127.0.0.1:8081/internal/tls-ask` and gets a certificate on demand; the gateway answers 200 only for the apex, `www`, `gateway` and enrolled boxes. The live test measured 4.94 s for that first call. | `deploy/Caddyfile:10-14`, `deploy/Caddyfile:49-53`, `internal/gateway/api.go:330-353`, `docs/demo/test-log.md:22` |
 | 2 | Caddy's box-host block proxies to the gateway's public listener with `flush_interval -1`. A POST on a box host goes to the proxy. | `deploy/Caddyfile:49-57`, `internal/gateway/api.go:185-191` |
 | 3 | Checks in order: box name from the host (404 `unknown box`), route (404), key found by its SHA-256 and enabled (401 `invalid key`), 120 calls a minute and 2000 a day per key by default (429 `rate limit`), box row (404), box enabled (503 `box offline`), a caller without a vouch on a `--vouched-only` box (403), box not switched off and online in the hub (503 `box offline`, which writes a ledger row). | `internal/gateway/proxy.go:251-322` |
@@ -207,7 +207,7 @@ sequenceDiagram
 
 | Step | What happens | Code |
 |---|---|---|
-| 1 | The messenger's Stop button aborts the fetch, and so does the dashboard's Try it form when it is submitted again while its call runs. A curl or SDK client leaves by ending its process or closing the connection. | `web/chat/messenger.js:4550`, `web/chat/messenger.js:5473-5477`, `web/dashboard.js:1154-1161` |
+| 1 | The messenger's Stop button aborts the fetch, and so does the dashboard's Try it form when it is submitted again while its call runs. A curl or SDK client leaves by ending its process or closing the connection. | `web/chat/messenger.js:4550`, `web/chat/messenger.js:5473-5477`, `web/dashboard.js:584-591` |
 | 2 | The browser closes the connection or the HTTP/2 stream. | browser behaviour |
 | Note | The messenger keeps any partial answer in the conversation, notes `Stopped.` or `Stopped before the first token.`, and asks for the slot count again at once. | `web/chat/messenger.js:4753-4763`, `web/chat/messenger.js:4900` |
 | 3 | Caddy ends its upstream request, which ends the gateway's request context. This rests on Caddy and Go's `net/http`; the Caddyfile configures a plain `reverse_proxy`. | `deploy/Caddyfile:54-56` |

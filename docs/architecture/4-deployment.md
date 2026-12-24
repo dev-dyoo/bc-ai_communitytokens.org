@@ -254,9 +254,9 @@ flowchart TB
 
 | User | Created by | Runs | Source |
 |---|---|---|---|
-| `ubuntu` | the Ubuntu image | the SSH login for `deploy.sh` and `admin.sh`, which both connect with `ssh -o BatchMode=yes`; over that login `deploy.sh` runs `sudo bash`, and `admin.sh` runs `sudo -u ct` and, after `beacon enroll`, `sudo systemctl restart ct-beacon.service` | `deploy/aws/infra.env:7`; `deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:64-85` |
+| `ubuntu` | the Ubuntu image | the SSH login for `deploy.sh` and `admin.sh`, which both connect with `ssh -o BatchMode=yes`; over that login `deploy.sh` runs `sudo bash`, and `admin.sh` runs `sudo -u ct` and, after `beacon enroll`, `sudo systemctl restart ct-beacon.service` | `deploy/aws/infra.env:7`; `deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:66-87` |
 | `root` | | `remote.sh` and every deploy or rollback job | `deploy/remote.sh:3`, `:141-143` |
-| `ct` | `useradd --system --user-group --home-dir /var/lib/ct --no-create-home --shell /usr/sbin/nologin` | `ct-gateway.service`, `ct-backup.service`, the SQLite backups, `ct-gateway admin` | `deploy/remote.sh:397-401`, `:441`, `:501`; `deploy/ct-gateway.service:15-16`; `deploy/admin.sh:64` |
+| `ct` | `useradd --system --user-group --home-dir /var/lib/ct --no-create-home --shell /usr/sbin/nologin` | `ct-gateway.service`, `ct-backup.service`, the SQLite backups, `ct-gateway admin` | `deploy/remote.sh:397-401`, `:441`, `:501`; `deploy/ct-gateway.service:15-16`; `deploy/admin.sh:66` |
 | `caddy` | the same `useradd` form, home `/var/lib/caddy` | `caddy.service`, and Caddyfile validation during setup | `deploy/remote.sh:393-395`, `:442`; `deploy/caddy.service:12-13` |
 
 ### systemd units
@@ -441,7 +441,7 @@ Both deploy and rollback switch binaries and leave the database file in place. A
 | `/etc/ct/backup.env` | root, 0644 | the bucket, its region and prefix, and the paths, from `deploy/aws/backup.env` | a healthy deploy, when it changed | `deploy/remote.sh:294-322` |
 | `/var/lib/ct-backup/` | ct, 0700 | `last-success`, which status reads; `monthly`, the last month with a monthly copy; and a working copy while a run lasts | the nightly copy | `deploy/ct-backup.service:24-25`; `deploy/ct-backup.sh:155-193` |
 | `/etc/systemd/system/ct-beacon.service` | root, 0644 | from `deploy/ct-beacon.service`, on a gateway other than the hub | a healthy deploy, when it changed | `deploy/remote.sh:360-393` |
-| `/var/lib/ct-beacon/` | ct, 0700 | `constellation-beacon.json`, mode 0600: the heartbeat's signing key and token | `admin.sh beacon enroll` | `deploy/remote.sh:380`; `deploy/admin.sh:66-75` |
+| `/var/lib/ct-beacon/` | ct, 0700 | `constellation-beacon.json`, mode 0600: the heartbeat's signing key and token | `admin.sh beacon enroll` | `deploy/remote.sh:380`; `deploy/admin.sh:68-77` |
 | `/usr/local/lib/ct/deploy-remote.sh` | root, 0755 | the installed `remote.sh`, which `deploy.sh --status` runs | setup, when it changed | `deploy/remote.sh:448`; `deploy/deploy.sh:72`, `:478` |
 | `/var/lib/ct-deploy/ID/` | root, 0700 | one job: `log`, `exit`, `remote.sh`, `release`, and `before/`, the units and Caddyfile installed when setup began; the uploaded files are deleted when the job ends | launch and finish | `deploy/remote.sh:132-140`, `:194-207` |
 | `/run/ct-deploy.lock` | root | the deploy lock, taken with `flock` | the job | `deploy/remote.sh:55`, `:110-119` |
@@ -461,7 +461,7 @@ Both deploy and rollback switch binaries and leave the database file in place. A
 
 These parts of the running system come from the Ubuntu image, AWS or Caddy's defaults; the repository does not configure them.
 
-- sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:64-85`).
+- sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:66-87`).
 - Outbound rules on the security group: `create-infra.sh` sets none, so the group keeps the rule AWS gives a new group (`deploy/aws/create-infra.sh:204-221`).
 - Caddy's redirect from HTTP on port 80 to HTTPS and its ACME challenge type are Caddy defaults; the Caddyfile sets neither (`deploy/Caddyfile:1-57`).
 - The Ubuntu package mirrors are the image's apt configuration (`deploy/remote.sh:436-440`).

@@ -17,6 +17,8 @@
 #   deploy/admin.sh donate-url --clear                       (the --donate-url flag applies again)
 #   deploy/admin.sh gateway-name "Fraser Valley Community Gateway"   (the name the site shows for the gateway: 1 to 40 letters, digits, spaces, hyphens, apostrophes)
 #   deploy/admin.sh gateway-name --clear                              (back to Vancouver Community Gateway)
+#   deploy/admin.sh gateway-place "Vancouver, BC" 49.28 -123.12       (the declared place on the dashboard's map: a text of 1 to 64 characters, degrees north, degrees east)
+#   deploy/admin.sh gateway-place --clear                             (no declared place: the map draws the gateway beside it)
 #   deploy/admin.sh title BOX "Infra Architect"   (the leaderboard's player class, at most 24 characters)
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
 #   deploy/admin.sh box-off BOX                   (drops the box's agent within 15 s and refuses it with 503; the card shows offline and the ledger keeps its rows)

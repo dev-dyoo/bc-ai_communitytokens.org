@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,11 +23,12 @@ const defaultBeaconConfig = "/var/lib/ct/constellation-beacon.json"
 const beaconUsage = `usage: ct-gateway beacon COMMAND [FLAGS]
   enroll [--config PATH] [--hub https://gateway.communitytokens.org] [--local http://127.0.0.1:8080]
          --id SLUG --name "TEXT" --url https://your-gateway.example.org [--location "City, Region"]
-         [--opt-in-dashboard] [--open-to-members=true] [--invite-stdin] [INVITE_CODE]
+         [--lat DEGREES_NORTH --lon DEGREES_EAST] [--opt-in-dashboard] [--open-to-members=true] [--invite-stdin] [INVITE_CODE]
   once   [--config PATH]
   run    [--config PATH] [--interval 60s]
   leave  [--config PATH] [--remove]
-  status [--config PATH]`
+  status [--config PATH]
+A gateway that is already enrolled declares its place as "lat" and "lon" in its config file; the next heartbeat carries them`
 
 func beacon(ctx context.Context, args []string) error {
 	if len(args) == 0 {
@@ -60,6 +62,16 @@ func beaconEnroll(ctx context.Context, args []string) error {
 	name := fs.String("name", "", "public community gateway name")
 	pubURL := fs.String("url", "", "public https:// origin of this community gateway")
 	location := fs.String("location", "", "city or region shown on the Constellation dashboard")
+	var lat, lon *float64 // nil without the flag, since 0 is a place
+	degrees := func(to **float64) func(string) error {
+		return func(s string) error {
+			v, err := strconv.ParseFloat(s, 64)
+			*to = &v
+			return err
+		}
+	}
+	fs.Func("lat", "declared degrees north, -90 to 90, for the hub's map; goes with --lon", degrees(&lat))
+	fs.Func("lon", "declared degrees east, -180 to 180, for the hub's map; goes with --lat", degrees(&lon))
 	optIn := fs.Bool("opt-in-dashboard", false, "explicitly opt in to appear on the hub's Constellation dashboard")
 	openMem := fs.Bool("open-to-members", true, "whether this community gateway accepts new local producers")
 	inviteStdin := fs.Bool("invite-stdin", false, "read the one-time gateway invite from stdin")
@@ -86,6 +98,8 @@ func beaconEnroll(ctx context.Context, args []string) error {
 		Name:           *name,
 		PublicURL:      *pubURL,
 		Location:       *location,
+		Lat:            lat,
+		Lon:            lon,
 		OptInDashboard: *optIn,
 		OpenToMembers:  *openMem,
 	})
@@ -230,6 +244,9 @@ func beaconStatus(args []string) error {
 	fmt.Printf("gateway:  %s (%s)\n", cfg.GatewayID, cfg.Name)
 	fmt.Printf("public:   %s\n", cfg.PublicURL)
 	fmt.Printf("location: %s\n", cfg.Location)
+	if cfg.Lat != nil && cfg.Lon != nil {
+		fmt.Printf("lat, lon: %v, %v\n", *cfg.Lat, *cfg.Lon)
+	}
 	fmt.Printf("hub:      %s\n", cfg.HubURL)
 	fmt.Printf("local:    %s\n", cfg.LocalURL)
 	fmt.Printf("opt-in:   %v\n", cfg.OptInDashboard)

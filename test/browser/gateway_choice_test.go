@@ -120,13 +120,17 @@ func TestGatewayChoice(t *testing.T) {
 				t.Errorf("form says %q, want %q", got, want)
 			}
 
-			// Three gateways, one of them offline, and a name that tries to turn the line around.
+			// Three gateways, one of them offline, and a name that tries to turn the line around. The hub
+			// has declared its place by now, and its own entry shows it.
+			if err := gateway.Admin(t.Context(), s.st, []string{"gateway-place", "Vancouver, BC", "49.28", "-123.12"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
 			joinHub(t, s, "frankfurt", "Frankfurt Community Gateway", "Frankfurt", peer.origin, true)
 			joinHub(t, s, "singapore", "<b>Singapore</b>\u202e", "Singapore", "https://singapore.example.org", false)
 			p.open(s.origin + "/?ref=friendbox")
 			p.wait("the list", listed, 10*time.Second)
 			want := strings.Join([]string{
-				"Vancouver Community Gateway|||Online, 0 of 0 boxes online|" + host(s.origin) + "|chosen",
+				"Vancouver Community Gateway||Vancouver, BC|Online, 0 of 0 boxes online|" + host(s.origin) + "|chosen",
 				"Frankfurt Community Gateway|ID: frankfurt|Frankfurt|Online, 2 of 5 boxes online|" + host(peer.origin) + "|" + peer.origin + "/#share-your-computer noopener noreferrer same tab",
 				"<b>Singapore</b>\u202e|ID: singapore|Singapore|Offline, 0 of 0 boxes online|singapore.example.org|no link",
 			}, "\n")

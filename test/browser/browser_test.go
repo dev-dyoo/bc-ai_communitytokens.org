@@ -112,6 +112,9 @@ func startSite(t *testing.T) *site {
 	if err := gw.SetOrigin(origin); err != nil {
 		t.Fatal(err)
 	}
+	if err := gw.RecordSite(t.Context()); err != nil { // as serve does: admin commands read the http origin
+		t.Fatal(err)
+	}
 	srv.Start()
 	t.Cleanup(func() {
 		hub.Close()
@@ -1615,7 +1618,7 @@ func checkFits(t *testing.T, p *tab) {
 		const caption = document.querySelector("#thr-figures").getBoundingClientRect();
 		if (axis.bottom > caption.top + 0.5) out.push("the throughput axis runs into its figures");
 		for (const text of document.querySelectorAll("#net-svg text")) {
-			if (!text.textContent) continue;
+			if (!text.textContent || !shown(text)) continue; // the map draws the world or a gateway, and hides the other
 			const r = text.getBoundingClientRect();
 			if (r.left < net.left - 0.5 || r.right > net.right + 0.5 || r.top < net.top - 0.5 || r.bottom > net.bottom + 0.5)
 				out.push("network label outside the drawing: " + text.textContent);

@@ -34,6 +34,7 @@
   --green-light: #b8ffa8;
   --green-dark: #178a00;
   --night: #000020;
+  --land: #163d66;
   --dim: #a8a8a8;
   /* Badge themes, from the frames of Ryan's mock-up badges. tools/cmd/badges fills a badge's
      face with purple, teal, cobalt or black and sets its label in white on it. Gold draws EoW
@@ -1500,9 +1501,18 @@ pre.code code {
 .net {
   min-height: 22rem;
   position: relative;
+  /* One finger scrolls the page; two move the map (network-map.js). */
+  touch-action: pan-x pan-y;
+  cursor: grab;
+}
+
+.net.dragging {
+  cursor: grabbing;
 }
 
 .net svg {
+  -webkit-user-select: none;
+  user-select: none;
   display: block;
   position: absolute;
   inset: 0;
@@ -1593,19 +1603,173 @@ pre.code code {
   fill: var(--white);
 }
 
+/* The world: the land, the strip for gateways that declare no place, and each gateway's mark. */
+.land {
+  fill: var(--land);
+}
+
+.beside {
+  fill: var(--night);
+  stroke: var(--shade);
+  stroke-width: 2;
+}
+
+/* A heartbeat between two gateways. It never moves: calls do not travel on it. */
+.beat {
+  stroke: var(--light);
+  stroke-width: 2;
+  stroke-dasharray: 3 7;
+}
+
+/* From a gateway's declared place to its mark, where the marks had to stand apart. */
+.lead {
+  stroke: var(--white);
+  stroke-width: 2;
+}
+
+.dot {
+  fill: var(--green);
+}
+
+.gw-mark {
+  cursor: pointer;
+}
+
+.gw-mark .net-label,
+.gw-mark .net-label.place {
+  /* the ground is the sea or the land */
+  fill: var(--white);
+  /* on: --night --land */
+}
+
+.gw-mark[data-status="offline"] .net-label,
+.cluster[data-status="offline"] .net-label {
+  fill: var(--dim);
+  /* on: --night --land */
+}
+
+.gw-mark[data-status="offline"] image,
+.cluster[data-status="offline"] image {
+  filter: grayscale(1);
+}
+
 .legend {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.1rem;
 }
 
-.legend p:first-child {
+.legend-keys {
   display: flex;
   flex-wrap: wrap;
   gap: 0.2rem 1.2rem;
 }
 
+/* The map's controls stand under the drawing, on a row of their own, so they take no room from the
+   computers and their labels. */
+.net-controls {
+  display: flex;
+  gap: 0.15rem;
+  margin-bottom: 0.4rem;
+}
+
+.net-controls button,
+.net-controls select,
+.net-controls a.button {
+  min-height: 2.4rem;
+  height: 2.4rem;
+  padding: 0 0.3rem;
+  border-width: 2px;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.net-controls button {
+  flex: none;
+  width: 2.4rem;
+  font-family: var(--body);
+  font-weight: 700;
+}
+
+.net-controls button[aria-disabled="true"] {
+  color: var(--muted);
+  border-color: var(--shade);
+  /* on: --grey --green */
+}
+
+.net-controls button svg {
+  display: block;
+  margin: auto;
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: currentColor;
+  shape-rendering: crispEdges;
+}
+
+.net-controls select {
+  flex: 0 1 16rem;
+  min-width: 0;
+  width: 16rem;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.net-controls a.button {
+  flex: none;
+}
+
+@media (min-width: 600px) {
+  .net-controls button,
+  .net-controls select,
+  .net-controls a.button {
+    min-height: 1.75rem;
+    height: 1.75rem;
+  }
+  .net-controls button {
+    width: 1.75rem;
+  }
+}
+
+/* On the projector they share the keys' row and keep to its height, so the drawing keeps its own. */
+@media (min-width: 1700px) {
+  .legend {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .legend-keys {
+    grid-row: 1;
+    grid-column: 1;
+    column-gap: 1rem;
+  }
+  .net-controls {
+    grid-row: 1;
+    grid-column: 2;
+    margin: 0;
+  }
+  #net-places {
+    grid-column: 1 / 3;
+  }
+  .net-controls button,
+  .net-controls select,
+  .net-controls a.button {
+    min-height: 1.4rem;
+    height: 1.4rem;
+  }
+  .net-controls button {
+    width: 1.6rem;
+  }
+  /* With the link to a peer beside it the list gives up the link's width. */
+  .net-controls select {
+    --list: clamp(7.3rem, 7.3rem + (100vw - 1700px) * 0.1, 8.4rem);
+    flex: none;
+    width: calc(var(--list) + 2.8rem);
+  }
+  .net-controls:has(a.button:not([hidden])) select {
+    width: var(--list);
+  }
+}
+
 /* On a wide screen the places under the drawing keep to one line, so the drawing keeps its
-   height; layoutNetwork in dashboard.js lists what fits and counts the rest. */
+   height; placesLine in network-map.js lists what fits and counts the rest. */
 @media (min-width: 1200px) {
   #net-places {
     white-space: nowrap;

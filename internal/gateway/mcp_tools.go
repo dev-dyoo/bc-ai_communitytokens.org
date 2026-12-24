@@ -401,7 +401,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 		{
 			def: &mcp.Tool{
 				Name:        "ct_list_gateways",
-				Description: "List the Constellation of opted-in community gateways enrolled at this hub, with status, region, online box counts, capabilities, shared models, and public URLs.",
+				Description: "List the Constellation of opted-in community gateways enrolled at this hub, with status, declared place and coordinates, online box counts, capabilities, shared models, and public URLs.",
 				InputSchema: map[string]any{
 					"type":                 "object",
 					"properties":           map[string]any{},

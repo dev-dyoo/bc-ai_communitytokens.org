@@ -150,7 +150,9 @@ gets the same words, so the answer tells a guesser nothing.
   (`internal/gateway/constellation.go`), which also keeps boxes off the name.
 - A gateway that changes its address needs the hub's steward. Until then it
   shows offline after 3 minutes, at the address that was approved.
-- The hub's own entry has the id `self`, as in ADR 0052.
+- The hub's own entry has the id `self`, as in ADR 0052, and the place that
+  `admin gateway-place` set (ADR 0060).
+- The dashboard's map reads a peer's boxes from the approved address (ADR 0060).
 - Gateways enrolled before this change keep the address of their last heartbeat.
 
 ## Options turned down
