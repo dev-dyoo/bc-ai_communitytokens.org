@@ -36,6 +36,8 @@
 # The nightly copy of the database to S3 (ADR 0061), ct-backup.sh with its unit, timer and
 # backup.env, is installed after the release is healthy, and put back after a rollback is. Each
 # happens in a subshell whose failure prints a warning: the job's verdict is the release's alone.
+# The heartbeat to the hub, ct-beacon.service, goes the same way on a gateway other than the hub
+# (ADR 0062), and is restarted each time so it runs the live release's binary.
 #
 # Each switch is two renames, the /opt/ct link and the PREVIOUS file. A job killed between them
 # leaves the first done, so the order is chosen for that case: a forward switch records PREVIOUS
@@ -66,6 +68,7 @@ CT_ETC=/etc/ct
 STATE=/var/lib/ct
 DB=${STATE}/ct.db
 BACKUPS=${STATE}/backups
+BEACON_STATE=/var/lib/ct-beacon
 readonly KEEP_RELEASES=5
 readonly KEEP_BACKUPS=20
 readonly COPY_LATE_SECONDS=$((36 * 3600))
@@ -221,6 +224,8 @@ job() { # job ID KIND [REV]: the body of the unit ct-deploy-ID
 		release "${job_dir}" "$3"
 		(install_copy "${job_dir}") ||
 			say "WARNING: the nightly copy to S3 was not updated (the reason is above); the release is live without the change"
+		(install_beacon "${job_dir}") ||
+			say "WARNING: the heartbeat to the hub was not updated (the reason is above); the release is live without the change"
 		;;
 	rollback)
 		[[ $# -eq 3 ]] || die "usage: remote.sh job ID rollback EXPECTED"
@@ -347,6 +352,42 @@ install_copy() { # install_copy DIR: the uploaded parts, which must all be there
 	done
 	install -d -m 0755 -o root -g root "${CT_ETC}" || return 1
 	replace_copy "${dir}"
+}
+
+# The heartbeat to the hub (ADR 0062). As with the nightly copy, these run where errexit is off.
+beacon_enrolled() { [[ -f "${BEACON_STATE}/constellation-beacon.json" ]]; }
+
+put_beacon() { # put_beacon FILE: install FILE, when it is there, and restart an enrolled gateway's beacon
+	local unit=${UNITS}/ct-beacon.service
+	if [[ -f "$1" ]]; then
+		put "$1" "${unit}" 0644
+		cmp -s "$1" "${unit}" || return 1
+		if [[ "${put_changed}" = 1 ]]; then systemctl daemon-reload || return 1; fi
+	fi
+	systemd-analyze verify "${unit}" || return 1
+	systemctl enable --quiet ct-beacon.service || return 1
+	if ! beacon_enrolled; then
+		say "ct-beacon.service waits: this gateway is not enrolled at the hub"
+		return 0
+	fi
+	systemctl restart ct-beacon.service || return 1
+	say "restarted ct-beacon"
+}
+
+install_beacon() { # install_beacon DIR: the unit DIR holds, or else the installed one; the hub has neither
+	local file=$1/ct-beacon.service unit=${UNITS}/ct-beacon.service before=${job_dir}/before-beacon
+	if [[ ! -f "${file}" && ! -f "${unit}" ]]; then return 0; fi
+	install -d -m 0700 -o ct -g ct "${BEACON_STATE}" || return 1
+	if [[ -f "${unit}" ]]; then install -m 0644 -o root -g root "${unit}" "${before}" || return 1; fi
+	if put_beacon "${file}"; then return 0; fi
+	if [[ ! -f "${before}" ]]; then
+		rm -f "${unit}"
+		systemctl daemon-reload || true
+		return 1
+	fi
+	say "putting back the earlier ct-beacon.service"
+	put_beacon "${before}" || say "could not put it back"
+	return 1
 }
 
 as_caddy() {
@@ -581,7 +622,7 @@ release() {
 	for f in ${CONFIG_FILES}; do install -m 0644 -o root -g root "${f}" "${rel}/config/${f}"; done
 	# The nightly copy's script and units too. Its backup.env stays the host's: the bucket outlives a
 	# release, and an older release may name none.
-	for f in ${COPY_FILES}; do
+	for f in ${COPY_FILES} ct-beacon.service; do
 		if [[ -f "${f}" ]]; then install -m 0644 -o root -g root "${f}" "${rel}/config/${f}" || say "could not keep ${f} with the release"; fi
 	done
 	now=$(date -u +%FT%TZ)
@@ -610,7 +651,11 @@ release() {
 		say "release ${name} is live; previous release: ${prev:-none}; database backup: ${last_backup:-none}"
 		return 0
 	fi
-	if [[ -z "${prev}" ]]; then die "the health check failed, and there is no previous release to go back to"; fi
+	if [[ -z "${prev}" ]]; then
+		say "this was the first deploy, so there is no earlier release to go back to and the new one stays in place"
+		say "fix what the check above names, make sure ${DOMAIN} leads to this server and ports 80 and 443 are open, then deploy again"
+		die "the health check of the first release failed"
+	fi
 	say "the health check failed: switching back to ${prev}"
 	switch_back "${prev}" "${old_previous}"
 	restore_config "${dir}/before"
@@ -635,6 +680,8 @@ rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to
 	healthy "${previous}" || die "the previous release ${previous} is not healthy either"
 	(replace_copy "${previous}/config") ||
 		say "WARNING: the nightly copy to S3 was not put back (the reason is above); see remote.sh status"
+	(install_beacon "${previous}/config") ||
+		say "WARNING: the heartbeat to the hub was not put back (the reason is above); see remote.sh status"
 	say "rolled back to ${previous}; ${current} is now the previous release, so a second rollback returns to it"
 }
 
@@ -675,6 +722,19 @@ copy_status() { # the last nightly copy to S3, with a warning for each thing tha
 	fi
 }
 
+beacon_status() { # whether this gateway's heartbeat to the hub runs
+	local state
+	if [[ ! -f "${UNITS}/ct-beacon.service" ]]; then
+		printf 'heartbeat to hub: none on this server\n'
+	elif ! beacon_enrolled; then
+		printf 'heartbeat to hub: not enrolled\n'
+	else
+		state=$(systemctl is-active ct-beacon.service || true)
+		printf 'heartbeat to hub: %s\n' "${state:-unknown}"
+		if [[ "${state}" != active ]]; then printf '  WARNING: ct-beacon.service is %s\n' "${state:-unknown}"; fi
+	fi
+}
+
 status() {
 	local current previous gateway caddy gateway_state caddy_state holder j verdict first
 	local -a jobs
@@ -688,6 +748,7 @@ status() {
 	caddy_state=$(systemctl is-active caddy.service || true)
 	printf 'services:         ct-gateway %s, caddy %s\n' "${gateway_state}" "${caddy_state}"
 	(copy_status) || printf 'nightly S3 copy:  WARNING: could not read its state\n'
+	beacon_status
 	if lock_is_free; then
 		printf 'deploy lock:      free\n'
 	else

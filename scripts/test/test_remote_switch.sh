@@ -16,6 +16,9 @@
 # Last, the nightly copy to S3 (ADR 0061): a deploy installs it once its release is healthy, and
 # with a part of it missing or broken the deploy still succeeds, a failed one still switches back,
 # and a rollback still rolls back; and what status says about the last copy.
+# And the heartbeat to the hub (ADR 0062): a deploy that carries ct-beacon.service installs it, starts
+# it only when the gateway is enrolled, and restarts it, as a rollback does, so it runs the live
+# binary; without the unit, as on the hub, a deploy leaves it alone.
 #
 # Usage: scripts/test/test_remote_switch.sh
 # bash 3.2 (macOS) or later; python3 does the renames, as rename(2) over a symlink.
@@ -207,6 +210,7 @@ CT_ETC=${host}/etc/ct
 STATE=${host}/var/lib/ct
 DB=${STATE}/ct.db
 BACKUPS=${STATE}/backups
+BEACON_STATE=${host}/var/lib/ct-beacon
 uname() { echo aarch64; }
 sqlite3() { :; }
 ensure_user() { :; }
@@ -226,6 +230,7 @@ systemctl() { # FAIL_SYSTEMCTL names the unit whose calls fail
 	case $* in
 	"is-active ct-backup.timer") echo "${TIMER:-active}" ;;
 	"is-failed ct-backup.service") echo "${COPY:-inactive}" ;;
+	"is-active ct-beacon.service") echo "${BEACON:-active}" ;;
 	*) ;;
 	esac
 	[[ -z "${FAIL_SYSTEMCTL:-}" || "$*" != *"${FAIL_SYSTEMCTL}"* ]]
@@ -488,6 +493,104 @@ printf 'BACKUP_BUCKET=\n' >"${h}/etc/ct/backup.env"
 says "status says when no bucket is configured" "no bucket is configured"
 rm "${h}/etc/ct/backup.env"
 says "status says when the nightly copy is not installed" "not installed"
+
+# The heartbeat to the hub.
+with_beacon() { # with_beacon HOST ID REV: upload, and the beacon's unit as a target's deploy adds it
+	upload "$@"
+	printf 'beacon unit %s\n' "$3" >"$1/jobs/$2/ct-beacon.service"
+}
+beacon() { # beacon HOST: the revision its unit names, and what systemctl was told since the last look
+	local unit=$1/etc/systemd/system/ct-beacon.service rev=none told
+	if [[ -f "${unit}" ]]; then rev=$(sed 's/^beacon unit //' "${unit}"); fi
+	told=$(grep -E '^(systemctl (restart|enable|start) .*ct-beacon|restart ct-gateway)' "$1/calls" | tr '\n' ';' || true)
+	: >"$1/calls"
+	printf '%s | %s' "${rev}" "${told}"
+}
+h=${work}/host-beacon
+new_host "${h}"
+upload "${h}" 20261225T000001Z-aaaaaaa aaaaaaa
+on_host "${h}" "" job 20261225T000001Z-aaaaaaa deploy aaaaaaa || true
+got=$(beacon "${h}")
+check "a deploy without the beacon's unit, as on the hub, touches none" "none | restart ct-gateway;" "${got}"
+
+with_beacon "${h}" 20261225T000002Z-bbbbbbb bbbbbbb
+on_host "${h}" "" job 20261225T000002Z-bbbbbbb deploy bbbbbbb || true
+got=$(beacon "${h}")
+check "a deploy to a gateway that is not enrolled installs the unit and starts nothing" \
+	"bbbbbbb | restart ct-gateway;systemctl enable --quiet ct-beacon.service;" "${got}"
+if [[ -d "${h}/var/lib/ct-beacon" ]]; then pass "the folder for the beacon's config is there"; else fail "the folder for the beacon's config is there"; fi
+
+printf '{}\n' >"${h}/var/lib/ct-beacon/constellation-beacon.json"
+with_beacon "${h}" 20261225T000003Z-ccccccc ccccccc
+on_host "${h}" "" job 20261225T000003Z-ccccccc deploy ccccccc || true
+got=$(beacon "${h}")
+check "a deploy to an enrolled gateway restarts the beacon after the gateway" \
+	"ccccccc | restart ct-gateway;systemctl enable --quiet ct-beacon.service;systemctl restart ct-beacon.service;" "${got}"
+
+with_beacon "${h}" 20261225T000004Z-ddddddd ddddddd
+on_host "${h}" ddddddd job 20261225T000004Z-ddddddd deploy ddddddd || true
+got=$(beacon "${h}")
+check "a deploy that switches back leaves the beacon as it was" "ccccccc | restart ct-gateway;restart ct-gateway;" "${got}"
+
+with_beacon "${h}" 20261225T000005Z-eeeeeee eeeeeee
+printf 'broken\n' >"${h}/jobs/20261225T000005Z-eeeeeee/ct-beacon.service"
+on_host "${h}" "" job 20261225T000005Z-eeeeeee deploy eeeeeee || true
+got=$(verdict "${h}" 20261225T000005Z-eeeeeee)
+current=$(readlink "${h}/opt/ct")
+check "a deploy with a broken beacon unit goes live" "0 eeeeeee" "${got} ${current##*-}"
+got=$(beacon "${h}")
+check "it puts the earlier unit back and restarts it, so it runs the live binary" \
+	"ccccccc | restart ct-gateway;systemctl enable --quiet ct-beacon.service;systemctl restart ct-beacon.service;" "${got}"
+if grep -Fq "WARNING: the heartbeat to the hub" "${h}/out"; then pass "it warns"; else fail "it warns"; fi
+
+mkdir -p "${h}/jobs/20261225T000006Z-rollback"
+on_host "${h}" "" job 20261225T000006Z-rollback rollback "${current}" || true
+got=$(beacon "${h}")
+check "a rollback puts back the release's unit and restarts it" \
+	"ccccccc | restart ct-gateway;systemctl enable --quiet ct-beacon.service;systemctl restart ct-beacon.service;" "${got}"
+
+# From ccccccc back to a release whose config/ holds no beacon unit.
+live=$(readlink "${h}/opt/ct")
+rm "${live}/config/ct-beacon.service"
+with_beacon "${h}" 20261225T000007Z-fffffff fffffff
+on_host "${h}" "" job 20261225T000007Z-fffffff deploy fffffff || true
+beacon "${h}" >/dev/null
+newest=$(readlink "${h}/opt/ct")
+mkdir -p "${h}/jobs/20261225T000008Z-rollback" "${h}/jobs/20261225T000009Z-rollback"
+on_host "${h}" "" job 20261225T000008Z-rollback rollback "${newest}" || true
+got=$(beacon "${h}")
+check "a rollback to a release without the unit keeps the installed one and restarts it" \
+	"fffffff | restart ct-gateway;systemctl enable --quiet ct-beacon.service;systemctl restart ct-beacon.service;" "${got}"
+FAIL_SYSTEMCTL=ct-beacon.service on_host "${h}" "" job 20261225T000009Z-rollback rollback "${live}" || true
+got=$(verdict "${h}" 20261225T000009Z-rollback)
+current=$(readlink "${h}/opt/ct")
+check "a rollback succeeds when the beacon cannot be restarted" "0 ${newest}" "${got} ${current}"
+
+says "status gives the heartbeat's state" "heartbeat to hub: active"
+says "status warns when the heartbeat is down" "WARNING: ct-beacon.service is failed" BEACON=failed
+rm "${h}/var/lib/ct-beacon/constellation-beacon.json"
+says "status says when the gateway is not enrolled" "heartbeat to hub: not enrolled"
+rm "${h}/etc/systemd/system/ct-beacon.service"
+says "status says when there is no beacon, as on the hub" "heartbeat to hub: none on this server"
+
+# A first deploy that fails has no release to go back to.
+h=${work}/host-first
+new_host "${h}"
+rm "${h}/opt/ct" "${h}/opt/ct-releases/PREVIOUS"
+rm -r "${h}/opt/ct-releases/20261201T000000Z-0000001" "${h}/opt/ct-releases/20261202T000000Z-0000002"
+upload "${h}" 20261225T000001Z-aaaaaaa aaaaaaa
+on_host "${h}" aaaaaaa job 20261225T000001Z-aaaaaaa deploy aaaaaaa || true
+got=$(verdict "${h}" 20261225T000001Z-aaaaaaa)
+if [[ "${got}" != 0 ]] && grep -Fq "no earlier release to go back to" "${h}/out" && grep -Fq "then deploy again" "${h}/out"; then
+	pass "a failed first deploy says what to do next"
+else
+	fail "a failed first deploy says what to do next"
+	sed 's/^/      /' "${h}/out"
+fi
+upload "${h}" 20261225T000002Z-bbbbbbb bbbbbbb
+on_host "${h}" "" job 20261225T000002Z-bbbbbbb deploy bbbbbbb || true
+got=$(verdict "${h}" 20261225T000002Z-bbbbbbb)
+check "the next deploy goes live" 0 "${got}"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]
