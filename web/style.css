@@ -1977,6 +1977,31 @@ pre.code code {
   image-rendering: pixelated;
 }
 
+/* What stands for the badges a card or a row has no room for */
+.badge-row .badge-more,
+.hero-dir-badges .badge-more {
+  display: inline-flex;
+  align-items: center;
+  height: 31px;
+  padding: 0 0.6rem;
+  font-family: var(--pixel);
+  background: var(--light);
+  color: var(--navy);
+  border: 2px solid;
+  border-color: var(--white) var(--shade) var(--shade) var(--white);
+  white-space: nowrap;
+}
+
+.lb-badges .badge-more {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  font-family: var(--pixel);
+  color: var(--white);
+  /* on: --night */
+}
+
 .hero-stickers {
   margin-top: 0.5rem;
 }

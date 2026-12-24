@@ -83,6 +83,36 @@ func TestManifest(t *testing.T) {
 	}
 }
 
+// TestShowOrder: every badge of the manifest has a place of its own, from 1, in the order the pages
+// keep when a box holds more than they have room for: the Foundation's badges, then Genesis Member,
+// then the hardest to come by. A badge that another on the same count goes beyond, such as the
+// 100th call beside the 1,000th, comes after it. An id the manifest lacks has no place.
+func TestShowOrder(t *testing.T) {
+	at := map[int]string{}
+	for _, b := range All() {
+		n := ShowOrder(b.ID)
+		if n < 1 || n > len(All()) || at[n] != "" {
+			t.Errorf("%s has place %d, beside %q", b.ID, n, at[n])
+		}
+		at[n] = b.ID
+	}
+	for _, chain := range [][]string{
+		{"eow-founder", "eow-member", "community-builder", "genesis-member", "ai-worker"},
+		{"ai-worker", "public-ai-supporter", "compute-provider"},
+		{"growth-ambassador", "network-weaver", "seed-recruiter", "friend-bringer"},
+		{"multi-gpu-operator", "cuda-runner", "gpu-contributor"},
+	} {
+		for i := range len(chain) - 1 {
+			if ShowOrder(chain[i]) >= ShowOrder(chain[i+1]) {
+				t.Errorf("%s (%d) does not come before %s (%d)", chain[i], ShowOrder(chain[i]), chain[i+1], ShowOrder(chain[i+1]))
+			}
+		}
+	}
+	if n := ShowOrder("nope"); n != 0 {
+		t.Errorf("an unknown badge has place %d", n)
+	}
+}
+
 // TestAllIsACopy: a caller that changes what All or Get returned leaves the manifest as it was.
 func TestAllIsACopy(t *testing.T) {
 	a := All()

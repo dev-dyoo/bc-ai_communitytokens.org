@@ -71,7 +71,8 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     const badges = el("span", "lb-badges");
-    for (const b of r.badges) {
+    const few = CT.fewBadges(r.badges, CT.ROW_BADGES);
+    for (const b of few.shown) {
       const img = el("img");
       img.src = b.icon;
       img.width = 24;
@@ -79,6 +80,9 @@ document.addEventListener("DOMContentLoaded", () => {
       img.alt = b.label;
       img.title = b.label;
       badges.append(img);
+    }
+    if (few.more > 0) {
+      badges.append(CT.moreBadges(r.box, few.more, "+" + few.more));
     }
     li.append(who, el("span", "lb-class", r.class), badges);
     return li;

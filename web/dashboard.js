@@ -1227,16 +1227,15 @@ function main(handed, takeKey) {
     return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
   }
 
-  // fillBadges shows a card's badges in award order at 88x31, the 2x image on dense screens. Each
+  // fillBadges shows a card's badges in award order at 88x31, the 2x image on dense screens, or
+  // the first few and a link to the rest when the box holds many (CT.fewBadges). Each
   // is a link to its entry on /badges, which writes the box's name into the embed code, and its
   // name says the badge, its how_earned sentence and the day it was awarded.
   function fillBadges(ul, name, list) {
     const items = [];
-    for (const b of Array.isArray(list) ? list : []) {
-      if (!b || !BADGE_ID.test(b.id) || typeof b.label !== "string" || typeof b.how_earned !== "string" ||
-        !BADGE_IMG.test(b.image) || !BADGE_IMG.test(b.image_2x)) {
-        continue;
-      }
+    const few = CT.fewBadges((Array.isArray(list) ? list : []).filter((b) => b && BADGE_ID.test(b.id) && typeof b.label === "string" &&
+      typeof b.how_earned === "string" && BADGE_IMG.test(b.image) && BADGE_IMG.test(b.image_2x)), CT.CARD_BADGES);
+    for (const b of few.shown) {
       const day = awardedDay(b.awarded_at);
       const said = b.label + ". " + b.how_earned + (day ? " Awarded " + day + "." : "");
       const a = document.createElement("a");
@@ -1252,6 +1251,11 @@ function main(handed, takeKey) {
       a.append(img);
       const li = document.createElement("li");
       li.append(a);
+      items.push(li);
+    }
+    if (few.more > 0) {
+      const li = document.createElement("li");
+      li.append(CT.moreBadges(name, few.more, "+" + few.more + " more"));
       items.push(li);
     }
     ul.replaceChildren(...items);

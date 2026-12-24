@@ -634,6 +634,8 @@ type badgeView struct {
 	AwardedAt time.Time `json:"awarded_at"`
 	Image     string    `json:"image"`
 	Image2x   string    `json:"image_2x"`
+	// ShowOrder is the badge's place when a page has room for a few (badges.ShowOrder).
+	ShowOrder int `json:"show_order"`
 }
 
 // badgeImage is where web/ serves a badge's image at a scale: "" for 88×31, "@2x" or "@4x".
@@ -653,7 +655,7 @@ func badgeViews(box string, as []store.Award) []badgeView {
 			continue
 		}
 		out = append(out, badgeView{ID: b.ID, Label: b.Label, HowEarned: b.HowEarned, AwardedAt: a.AwardedAt.UTC(),
-			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x")})
+			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), ShowOrder: badges.ShowOrder(b.ID)})
 	}
 	return out
 }

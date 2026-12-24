@@ -230,7 +230,8 @@ document.addEventListener("DOMContentLoaded", () => {
         img.title = s.alt + ": " + s.description;
         strip.append(img);
       }
-      for (const b of (Array.isArray(c.badges) ? c.badges : []).filter(validBadge)) {
+      const few = CT.fewBadges((Array.isArray(c.badges) ? c.badges : []).filter(validBadge), CT.CARD_BADGES);
+      for (const b of few.shown) {
         const img = el("img");
         img.src = b.image;
         img.srcset = b.image_2x + " 2x";
@@ -238,6 +239,9 @@ document.addEventListener("DOMContentLoaded", () => {
         img.height = 31;
         img.alt = b.label;
         strip.append(img);
+      }
+      if (few.more > 0) { // the whole card links to the profile, which shows them all
+        strip.append(el("span", "badge-more", "+" + few.more + " more"));
       }
       a.append(top, sub, strip);
       li.append(a);
@@ -485,6 +489,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     wireEmbedGenerator(card.name, card.display_name, held);
+    // A link to the badges finds their window hidden until now. The fonts set the heights above it.
+    if (location.hash === "#hero-badges-window") {
+      document.fonts.ready.then(() => $("hero-badges-window").scrollIntoView({ block: "start" }));
+    }
   }
 
   const boxName = requestedBox();

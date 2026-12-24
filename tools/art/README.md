@@ -20,6 +20,10 @@ The prompt sent for an icon is its subject, a space, then the shared style. Its 
 by `eow_logo.py`, which no prompt drew, so its `prompt_sha256` is `supplied` and its entry in
 `prompts.json` names the script (`"supplied"`). `master.py` lists it as it stands.
 
+An icon drawn by hand has a `hand` credit in `prompts.json` that names the design it follows, and
+its `redraw` is the art. No model draws it. `master.py` writes its master, and its source as that
+master at 8 times the size, PNG and lossless WebP. Its `prompt_sha256` is `hand-drawn`.
+
 ## Make the icons
 
 The pipeline needs Python 3 with Pillow and numpy (built with Pillow 11.2.1 and numpy 2.2.5).
@@ -55,7 +59,8 @@ and teal.
 A master that does not read is redrawn by hand on the source's lines, as 24 rows of 24 letters
 under `redraw` in `prompts.json`. The letters name the palette: `K` black, `W` white, `G` grey,
 `L` light, `D` dim, `S` shade, `R` dark, `M` muted, `C` cobalt, `N` navy, `T` night, `E` green,
-`H` green-light, `F` green-dark, `O` online, `X` error, and `.` is clear. The contact sheet shows
+`H` green-light, `F` green-dark, `O` online, `X` error, `P` purple, `J` teal, `Y` gold, `V` silver,
+`B` bronze, and `.` is clear. The contact sheet shows
 the sampled master beside each redraw.
 
 ## Review of 11 December 2026
@@ -92,6 +97,30 @@ The logo's first redraw was black alone: 2.35:1 on cobalt, 1.31:1 on navy and 1.
 (`#000020`), where it vanished. The white mark measures 8.95:1 on
 cobalt and 20.57:1 on night, and its outline carries it on white (21:1) and grey (11.54:1). The
 ring meets the left edge of the 24-pixel square, so the outline stops there.
+
+## Icons after April's sheets, 23 December 2026
+
+April designed the badge sheets these icons follow (#148). Each was redrawn by hand at 24×24 in the
+site's palette and looked at at 1× and 5× on white, grey, purple, teal and night.
+
+| Icon | April's design | Changes for 24 pixels |
+|---|---|---|
+| robot | AI Worker | Fewer shades; the green eyes and smile stay |
+| picture | Image Generator | One mountain range, one spark |
+| film-frame | Video Generator | Five holes a side, a purple play mark |
+| sound-wave | Voice Generator | Seven bars, white with green tips; the palette has no cyan or pink |
+| transcript | Transcribe Bot | The bars stand on a page above lines of writing, so it reads apart from sound-wave |
+| lightning-bolt | CUDA Runner | April's yellow bolt in gold; the maker's mark in the sheet's list stays out |
+| gpu-trio | Multi-GPU Operator | One fan and two vents a card, since two fans read as eyes |
+| memory-module | Memory Contributor | 17 rows tall, so "Contributor" fits under it |
+| seedling | Seed Recruiter | As drawn |
+| linked-computers | Network Weaver | Screens without stands |
+| people-star | Growth Ambassador | 17 rows tall; white in place of cyan; the star is the middle person's head |
+
+The four modality stickers are drawn in `tools/cmd/badges/stickers.go`, each on the lines of one of
+April's designs: Chat Buddy, Pixel Creator, Sound Crafter and Film Maker. They take the sheets'
+eight-sided frame, dithered ground and bold label. The slant stays out: at seven pixels tall it
+turns C and B into G. The clear corners let them sit on light and dark pages.
 
 ## Economy of Wisdom badge art
 

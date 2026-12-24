@@ -440,8 +440,37 @@ window.CT = (function () {
     return MODALITY_STICKERS.filter((s) => s.capabilities.some((c) => have.has(c)));
   }
 
+  // A card, a leaderboard row and a card of the hero directory have room for a few badges: 8 on a
+  // card, three to a phone's line with the link to the rest, and 6 icons on a row. A box that holds
+  // more shows the first room of them by show_order, still in the order they were awarded, then how
+  // many more it holds; its hero profile shows every one.
+  const CARD_BADGES = 8;
+  const ROW_BADGES = 6;
+
+  function fewBadges(list, room) {
+    if (list.length <= room) {
+      return { shown: list, more: 0 };
+    }
+    const place = (b) => (Number.isInteger(b.show_order) && b.show_order > 0 ? b.show_order : Infinity);
+    const first = new Set(list.map((b, i) => [place(b), i, b]).sort((x, y) => (x[0] === y[0] ? x[1] - y[1] : x[0] - y[0]))
+      .slice(0, room).map((e) => e[2]));
+    return { shown: list.filter((b) => first.has(b)), more: list.length - room };
+  }
+
+  // moreBadges is the link from a box's few badges to all of them, on its hero profile.
+  function moreBadges(box, more, text) {
+    const a = document.createElement("a");
+    a.className = "badge-more";
+    a.href = "/hero/" + encodeURIComponent(box) + "#hero-badges-window";
+    a.textContent = text;
+    const said = more + (more === 1 ? " more badge" : " more badges") + " on the hero profile of " + box;
+    a.setAttribute("aria-label", text + ": " + said);
+    a.title = said;
+    return a;
+  }
+
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
     setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo,
   };
 })();

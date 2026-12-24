@@ -1141,7 +1141,8 @@ func badgesOf(t *testing.T, card map[string]any) []map[string]any {
 }
 
 // TestCardBadges: each card carries the badges its box holds, in award order, each as its id,
-// label, how it is earned, when it was awarded and its 1x and 2x images, on /api/boxes and on
+// label, how it is earned, when it was awarded, its place when a page has room for a few, and its
+// 1x and 2x images, on /api/boxes and on
 // /api/boxes/{name}. A revoked badge is left out, and so is an award of a badge the manifest no
 // longer lists. A box with none has an empty list, and a test box's card carries none, though the
 // rules award it. A new award shows once the card's cached figures are read again.
@@ -1175,11 +1176,12 @@ func TestCardBadges(t *testing.T) {
 		for i, w := range want {
 			b, _ := badges.Get(w.id)
 			g := got[i]
-			if f := fieldsOf(g); !slices.Equal(f, []string{"awarded_at", "how_earned", "id", "image", "image_2x", "label"}) {
+			if f := fieldsOf(g); !slices.Equal(f, []string{"awarded_at", "how_earned", "id", "image", "image_2x", "label", "show_order"}) {
 				t.Errorf("%s: badge %d fields %q", where, i, f)
 			}
 			if g["id"] != w.id || g["label"] != b.Label || g["how_earned"] != b.HowEarned ||
-				g["image"] != "/img/badges/"+w.id+".png" || g["image_2x"] != "/img/badges/"+w.id+"@2x.png" {
+				g["image"] != "/img/badges/"+w.id+".png" || g["image_2x"] != "/img/badges/"+w.id+"@2x.png" ||
+				g["show_order"] != float64(badges.ShowOrder(w.id)) {
 				t.Errorf("%s: badge %d is %v, want %s", where, i, g, w.id)
 			}
 			if at, _ := g["awarded_at"].(string); at != w.at.UTC().Format(time.RFC3339Nano) {
