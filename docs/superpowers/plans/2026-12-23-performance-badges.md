@@ -25,8 +25,8 @@
 
 ## Tasks
 
-- [ ] **1. Rules.** `internal/gateway/performance.go` (the reader), a new `internal/gateway/perf_badges.go` (the folds), `internal/gateway/badges.go` (rules), `internal/store` (a read of merged connection time). Tests first: each rule one short of its mark and at its mark; 2 keys and 3 keys; own-key and test calls; a fault, a covered failure, a cancel, an abandoned chat and an unjudged row inside a streak; an image-only box earning Clean Streak; overlapping connections; a window that starts mid-connection; a box younger than 7 days; a restart that reads the ledger again and awards nothing twice; a released name.
-- [ ] **2. Manifest, artwork, labels.** `internal/badges/badges.json`, `badges.go` (`showOrder`), `tools/art/prompts.json`, masters through `master.py`, PNGs through `tools/cmd/badges`. Update the exact lists in the tests that hold them.
-- [ ] **3. Docs.** ADR 0059, `docs/design/2026-12-11-badges-design.md`, `tools/art/README.md`.
+- [x] **1. Rules.** `internal/gateway/performance.go` (the reader), a new `internal/gateway/perf_badges.go` (the folds), `internal/gateway/badges.go` (rules), `internal/store` (a read of merged connection time). Tests first: each rule one short of its mark and at its mark; 2 keys and 3 keys; own-key and test calls; a fault, a covered failure, a cancel, an abandoned chat and an unjudged row inside a streak; an image-only box earning Clean Streak; overlapping connections; a window that starts mid-connection; a box younger than 7 days; a restart that reads the ledger again and awards nothing twice; a released name.
+- [x] **2. Manifest, artwork, labels.** `internal/badges/badges.json`, `badges.go` (`showOrder`), `tools/art/prompts.json`, masters through `master.py`, PNGs through `tools/cmd/badges`. Update the exact lists in the tests that hold them.
+- [x] **3. Docs.** ADR 0059, `docs/design/2026-12-11-badges-design.md`, `tools/art/README.md`.
 
 `ct-agent` does not change, so its Version stays.
