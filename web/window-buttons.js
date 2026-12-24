@@ -11,6 +11,10 @@
 // stands; Maximize fixes it over the screen, with the page behind it out of reach; Close takes it
 // off the page. The stylesheets draw each state from the classes set here: is-min and is-max on
 // the window, has-max and has-taskbar on the root.
+//
+// A page can open or put away a window of its own with an event on it: ct-window with the detail
+// "open" shows it, out of the taskbar too, and puts the focus on its title; "away" hides it and
+// takes its taskbar button off.
 "use strict";
 
 (function () {
@@ -58,6 +62,15 @@
     head.addEventListener("dblclick", (e) => {
       if (!control(e.target)) {
         set(w, w.state === "max" ? "normal" : "max");
+      }
+    });
+    win.addEventListener("ct-window", (e) => {
+      if (e.detail === "open") {
+        win.hidden = false;
+        reopen(w);
+      } else if (e.detail === "away") {
+        set(w, "normal");
+        win.hidden = true;
       }
     });
     all.push(w);

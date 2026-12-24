@@ -485,6 +485,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     wireEmbedGenerator(card.name, card.display_name, held);
+    CT.ownBox(card.name);
   }
 
   const boxName = requestedBox();

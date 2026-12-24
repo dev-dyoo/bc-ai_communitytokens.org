@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/style.css">
 <script src="/common.js" defer></script>
 <script src="/hero.js" defer></script>
+<script src="/own-box.js" defer></script>
 <script src="/window-buttons.js" defer></script>
 </head>
 <body>
@@ -135,6 +136,64 @@
     </div>
   </div>
 </section>
+
+<section id="own-window" class="window" aria-labelledby="own-title" hidden>
+  <div class="titlebar">
+    <h2 id="own-title">YourBox.exe</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize YourBox.exe"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize YourBox.exe"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close YourBox.exe"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body own-body">
+    <p class="lede">Do you share this box? Its owner key opens two windows: PerformanceRanking.exe and HardwareProfiler.exe. The box's rank and figures show to you and the gateway's operator alone.</p>
+    <form id="own-form" novalidate>
+      <div class="field narrow">
+        <label for="own-key">Owner key of <span id="own-key-of">this box</span></label>
+        <input id="own-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="own-key-hint">
+        <p class="hint" id="own-key-hint">The home page showed it once, when you shared your computer. This page keeps it in memory until you press Forget key, close both windows or leave the page.</p>
+      </div>
+      <div class="actions">
+        <button type="submit" class="go" id="own-open">Open</button>
+        <button type="button" id="own-forget">Forget key</button>
+      </div>
+      <p id="own-result" class="message" role="status"></p>
+    </form>
+  </div>
+</section>
+
+<div class="own-windows">
+
+<section id="own-perf-window" class="window" aria-labelledby="own-perf-title" hidden>
+  <div class="titlebar">
+    <h2 id="own-perf-title">PerformanceRanking.exe</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize PerformanceRanking.exe"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize PerformanceRanking.exe"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close PerformanceRanking.exe"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body own-body">
+    <div id="own-perf" class="own-content"></div>
+  </div>
+</section>
+
+<section id="own-hw-window" class="window" aria-labelledby="own-hw-title" hidden>
+  <div class="titlebar">
+    <h2 id="own-hw-title">HardwareProfiler.exe</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize HardwareProfiler.exe"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize HardwareProfiler.exe"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close HardwareProfiler.exe"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body own-body">
+    <div id="own-hw" class="own-content"></div>
+  </div>
+</section>
+
+</div>
 
 <section id="hero-badges-window" class="window" aria-labelledby="hero-badges-title" hidden>
   <div class="titlebar">

@@ -1,0 +1,390 @@
+// YourBox.exe on a box's hero profile: the box's owner key opens PerformanceRanking.exe, the box's
+// own rank and figures, and HardwareProfiler.exe, its detected hardware and what suits it. The key
+// stays in its field, in this page's memory, and goes to the API in the Authorization header. Forget
+// key, closing both windows and leaving the page each clear the key and everything it opened. Every
+// value goes into the page via textContent, and a figure the API lacks shows a dash.
+"use strict";
+
+(function () {
+  const { $, num, setText, say, call, secs, plural } = CT;
+  const DASH = "–";
+  const KINDS = {
+    multimodal: "Text and images", chat: "Chat", coding: "Coding", images: "Image generation",
+    speech: "Speech", transcriptions: "Transcription", videos: "Video",
+  };
+  // The runners a command is taken from when no recommended engine for that kind of work has one,
+  // in the order ct-agent's own report uses.
+  const RUNNERS = ["ollama", "llama-server", "mlx", "vllm", "bridge"];
+
+  const isNum = (v) => typeof v === "number" && isFinite(v);
+  const text = (v) => (typeof v === "string" ? v.trim() : "");
+  const count = (v) => (isNum(v) ? num(v) : DASH);
+  const above0 = (v, unit) => (isNum(v) && v > 0 ? num(v) + unit : DASH);
+  const unbroken = (s) => s.replace(/ /g, "\u00a0"); // a figure stays on one line with its unit
+  const time = (ms) => (isNum(ms) ? unbroken(secs(ms)) : DASH);
+  const pct = (v) => (isNum(v) ? v.toFixed(1) + "%" : DASH);
+
+  function el(tag, cls, content) {
+    const e = document.createElement(tag);
+    if (cls) {
+      e.className = cls;
+    }
+    if (content !== undefined) {
+      e.textContent = String(content);
+    }
+    return e;
+  }
+
+  function ordinal(n) {
+    const tens = n % 100;
+    const end = tens > 10 && tens < 14 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
+    return num(n) + end;
+  }
+
+  function day(ts) {
+    const d = new Date(ts);
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-CA", { year: "numeric", month: "short", day: "numeric" }) : "";
+  }
+
+  // tiles is a row of labelled values: [label, value, what is under it].
+  function tiles(rows) {
+    const dl = el("dl", "hero-stats");
+    for (const [label, value, sub] of rows) {
+      const box = el("div", "hero-stat");
+      box.append(el("dt", "", label), el("dd", "hero-stat-val", value));
+      if (sub) {
+        box.append(el("dd", "hero-stat-sub", sub));
+      }
+      dl.append(box);
+    }
+    return dl;
+  }
+
+  // table is a table that turns into one block a row on a phone, named by its heading. The first
+  // cell of a row is its header. A cell is a text, or a node.
+  function table(id, title, heads, rows) {
+    const h = el("h3", "", title);
+    h.id = id;
+    const wrap = el("div", "table-wrap");
+    wrap.setAttribute("role", "region");
+    wrap.setAttribute("aria-labelledby", id);
+    wrap.tabIndex = 0;
+    const t = el("table", "stack");
+    const head = el("tr");
+    for (const name of heads) {
+      const th = el("th", "", name);
+      th.scope = "col";
+      head.append(th);
+    }
+    const thead = el("thead");
+    thead.append(head);
+    const body = el("tbody");
+    for (const cells of rows) {
+      const tr = el("tr");
+      cells.forEach((cell, i) => {
+        const c = el(i === 0 ? "th" : "td", i === 0 ? "lead" : "");
+        if (i === 0) {
+          c.scope = "row";
+        } else {
+          c.dataset.label = heads[i];
+        }
+        c.append(cell);
+        tr.append(c);
+      });
+      body.append(tr);
+    }
+    t.append(thead, body);
+    wrap.append(t);
+    return [h, wrap];
+  }
+
+  // two is a cell with the all-time value over the last 7 days'.
+  function two(all, week) {
+    const s = el("span", "own-two");
+    s.append(el("span", "", all), el("span", "own-week", "7 days: " + week));
+    return s;
+  }
+
+  function hardwareTiles(hw) {
+    return [
+      ["Chip", text(hw.chip) || DASH, text(hw.os)],
+      ["GPU", text(hw.gpu) || DASH, isNum(hw.gpu_cores) && hw.gpu_cores > 0 ? plural(hw.gpu_cores, "core", "cores") : ""],
+      ["Memory", above0(hw.memory_gb, " GB"), ""],
+    ];
+  }
+
+  // rankTile is a window's rank, or what the box still needs to have one.
+  function rankTile(label, w, r) {
+    if (w.rank) {
+      const among = r.board === "media" ? "among boxes that serve images, audio or video alone" : "among boxes that serve chat";
+      return [label, ordinal(w.rank.position) + " of " + num(w.rank.of), among];
+    }
+    const needs = [];
+    if (w.calls_needed > 0) {
+      needs.push(plural(w.calls_needed, "more counted call", "more counted calls"));
+    }
+    if (w.keys_needed > 0) {
+      needs.push("calls from " + plural(w.keys_needed, "more key", "more keys"));
+    }
+    if (needs.length > 0) {
+      return [label, DASH, "To rank, the box needs " + needs.join(" and ") + "."];
+    }
+    return [label, DASH, "A rank shows once " + num(r.lines.boxes) + " boxes have enough calls."];
+  }
+
+  const line = (r) => "First word within " + unbroken(num(r.lines.word_ms / 1000) + " s");
+  const share = (f) => (isNum(f.quick_chats) ? num(f.quick_chats) + " of " + num(f.timed_chats) + " (" + pct(f.quick_pct) + ")" : DASH);
+
+  function turns(m) {
+    if (m.goes_last === true) {
+      return "Last: " + text(m.why);
+    }
+    return m.goes_last === false ? "Normal turns" : DASH;
+  }
+
+  function renderPerformance(r) {
+    const all = r.all_time;
+    const week = r.last_7_days;
+    const nodes = [
+      tiles(hardwareTiles(r.hardware || {})),
+      tiles([rankTile("Rank, all time", all, r), rankTile("Rank, last 7 days", week, r)]),
+    ];
+    const row = (name, f) => [name, f(all), f(week)];
+    nodes.push(...table("own-figures-title", "Figures", ["Figure", "All time", "Last 7 days"], [
+      row("Reliability", (f) => pct(f.reliability_pct)),
+      row("Calls answered", (f) => count(f.answered)),
+      row("Calls that failed through the box", (f) => count(f.failed)),
+      row("Chats callers abandoned", (f) => count(f.abandoned)),
+      row(line(r), share),
+      row("Median time to first word", (f) => time(f.p50_ms)),
+      row("90th percentile", (f) => time(f.p90_ms)),
+    ]));
+
+    const models = Array.isArray(r.models) ? r.models : [];
+    if (models.length > 0) {
+      nodes.push(...table("own-models-title", "Each model", ["Model", "Reliability", line(r), "Median", "90th percentile", "Pool turns"],
+        models.map((m) => {
+          const a = m.all_time;
+          const w = m.last_7_days;
+          return [text(m.model), two(pct(a.reliability_pct), pct(w.reliability_pct)), two(share(a), share(w)),
+            two(time(a.p50_ms), time(w.p50_ms)), two(time(a.p90_ms), time(w.p90_ms)), turns(m)];
+        })));
+    }
+    if (r.health_order === false) {
+      nodes.push(el("p", "", "The operator has turned the health order off, so the pool gives every box normal turns."));
+    }
+
+    const notes = [];
+    const from = day(r.recorded_from);
+    if (from) {
+      let s = "All time: failed calls and abandoned chats are on record for this box from " + from + ".";
+      if (r.answered_before > 0) {
+        s += " It answered " + plural(r.answered_before, "call", "calls") + " with no such record, which count toward neither the reliability nor the rank.";
+      }
+      notes.push(s);
+    } else if (r.answered_before > 0) {
+      notes.push("The box answered " + plural(r.answered_before, "call", "calls") + " before failed calls were on record. They count toward neither the reliability nor the rank.");
+    }
+    const timed = day(r.timed_from);
+    if (timed) {
+      notes.push("Times to the first answer word are on record from " + timed + ". Each runs from when your box takes a streamed chat.");
+    }
+    notes.push("Reliability is the calls answered, out of those answered, failed and abandoned. Failed calls include the ones another box took over. An abandoned chat is one its caller left after a long wait with no answer.");
+    notes.push("Reliability ranks first, then the share of quick first words. A box ranks from " + num(r.lines.calls) + " counted calls made with " + num(r.lines.keys) +
+      " keys. Test calls and calls with your own key do not count.");
+    notes.push("Pool turns read every call of the last 24 hours, yours included. A health reset by the operator starts that reading afresh and leaves the other figures as they are.");
+    notes.push("A dash means there is no record, or too few calls for a share: it takes " + num(r.lines.share) + ".");
+    const ul = el("ul", "own-notes");
+    ul.append(...notes.map((s) => el("li", "", s)));
+    nodes.push(ul);
+    $("own-perf").replaceChildren(...nodes);
+  }
+
+  // commandFor picks a model's runner and command as ct-agent's report does: the first recommended engine for
+  // the kind of work that has one, then RUNNERS, then the first by name.
+  function commandFor(engines, kind, cmds) {
+    const keys = engines.filter((b) => Array.isArray(b.modalities) && b.modalities.includes(kind)).map((b) => b.runner_key);
+    const key = keys.concat(RUNNERS, Object.keys(cmds).sort()).find((k) => k && Object.hasOwn(cmds, k) && text(cmds[k]));
+    return key ? { runner: key, cmd: text(cmds[key]) } : null;
+  }
+
+  // A media bridge's entry in the catalog says what to run in words, so it shows as text.
+  function commandCell(found, i) {
+    if (!found) {
+      return DASH;
+    }
+    if (found.runner === "bridge") {
+      return found.cmd;
+    }
+    const box = el("div", "copyable");
+    const code = el("code", "code cmd-code", found.cmd);
+    code.id = "own-cmd-" + i;
+    const copy = el("button", "copy", "Copy");
+    copy.type = "button";
+    copy.dataset.copy = code.id;
+    copy.setAttribute("aria-label", "Copy the command");
+    box.append(code, copy);
+    return box;
+  }
+
+  function modelCell(top) {
+    const s = el("span", "own-two");
+    s.append(el("span", "", text(top.name)));
+    s.append(el("span", "own-week", [text(top.quantization), text(top.licence)].filter(Boolean).join(", ")));
+    if (isNum(top.score)) {
+      s.append(el("span", "own-week", "Score " + num(top.score) + (text(top.score_metric) ? ", " + text(top.score_metric) : "")));
+    }
+    return s;
+  }
+
+  function renderHardware(r) {
+    const c = r.classification || {};
+    const basis = { estimated: "estimated from the memory", detected: "from the limit detected" }[c.usable_gpu_memory_basis] || "";
+    const cores = isNum(c.gpu_cores) && c.gpu_cores > 0 ? plural(c.gpu_cores, "core", "cores") : "";
+    const cards = isNum(c.gpu_count) && c.gpu_count > 1 ? plural(c.gpu_count, "GPU", "GPUs") : "";
+    const own = isNum(c.discrete_vram_gb) && c.discrete_vram_gb > 0 ? num(c.discrete_vram_gb) + " GB of its own memory" : "";
+    const nodes = [
+      tiles([
+        ["Chip", text(c.chip) || DASH, text(r.hardware && r.hardware.OS)],
+        ["GPU", text(c.gpu) || DASH, [cards, cores, own].filter(Boolean).join(", ")],
+        ["Memory", above0(c.system_memory_gb, " GB"), c.memory_architecture === "unified" ? "shared by the chip and the GPU" : ""],
+        ["Usable for models", above0(c.usable_gpu_memory_gb, " GB"), basis],
+      ]),
+      el("p", "hint", "ct-agent reads the hardware each time it starts. After a change to the computer, restart it."),
+    ];
+
+    const engines = Array.isArray(r.backends) ? r.backends : [];
+    const best = engines.find((b) => b.role === "primary") || engines[0];
+    if (best) {
+      nodes.push(el("h3", "", "Recommended engine"));
+      const p = el("p");
+      p.append(el("strong", "", text(best.name)), " " + text(best.reason));
+      if (/^https:\/\//.test(text(best.install_url))) {
+        const a = el("a", "", "Get " + text(best.name));
+        a.href = best.install_url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        p.append(" ", a);
+      }
+      nodes.push(p);
+    }
+
+    const picks = (Array.isArray(r.modalities) ? r.modalities : []).filter((m) => m && m.top);
+    if (picks.length > 0) {
+      nodes.push(...table("own-picks-title", "Top model for each kind of work", ["Kind", "Model", "Fit", "How to run it"], picks.map((m, i) => [
+        KINDS[m.modality] || text(m.modality),
+        modelCell(m.top),
+        (m.top.headroom === "comfortable" ? "Fits with room to spare" : "Fits, with little room") + ": needs " + above0(m.top.min_memory_gb, " GB"),
+        commandCell(commandFor(engines, m.modality, m.top.runner_commands || {}), i),
+      ])));
+    }
+    const without = Array.isArray(r.modalities_without_fit) ? r.modalities_without_fit : [];
+    if (without.length > 0) {
+      nodes.push(el("p", "", "The catalog has no model that fits this box for: " + without.map((m) => KINDS[m] || text(m)).join(", ") + "."));
+    }
+    if (text(r.catalog_warning)) {
+      nodes.push(el("p", "warn", text(r.catalog_warning)));
+    }
+    // ADR 0053: the attribution and the notice go wherever the picks and scores show.
+    const credit = r.attribution || {};
+    const lines = [text(credit.source), text(credit.notice), text(r.catalog_fetched_at) ? "Model catalog of " + text(r.catalog_fetched_at) + "." : ""];
+    nodes.push(...lines.filter(Boolean).map((s) => el("p", "own-credit", s)));
+    $("own-hw").replaceChildren(...nodes);
+  }
+
+  const REFUSALS = {
+    "invalid key": "That key was not accepted. Check it and try again.",
+    "box is disabled": "This box is turned off on the network, so its windows stay shut.",
+  };
+
+  const windows = () => [$("own-perf-window"), $("own-hw-window")];
+  const put = (win, how) => win.dispatchEvent(new CustomEvent("ct-window", { detail: how }));
+  let seq = 0; // the latest request; an older one's answer is dropped, as is any after Forget key
+
+  function clear() {
+    seq++;
+    for (const win of windows()) {
+      put(win, "away");
+    }
+    $("own-perf").replaceChildren();
+    $("own-hw").replaceChildren();
+    $("own-open").disabled = false;
+  }
+
+  function forget(message) {
+    $("own-key").value = "";
+    clear();
+    say($("own-result"), message);
+  }
+
+  async function open(box) {
+    const field = $("own-key");
+    const key = field.value.trim();
+    const result = $("own-result");
+    if (!key) {
+      say(result, "Enter the owner key of " + box + ".", true);
+      field.focus();
+      return;
+    }
+    const mine = ++seq;
+    $("own-open").disabled = true;
+    say(result, "Opening.");
+    const path = "/api/boxes/" + encodeURIComponent(box);
+    const auth = { headers: { Authorization: "Bearer " + key } };
+    // The figures come first: that route takes this box's own key alone, and the other takes any
+    // box's owner key.
+    const perf = await call("GET", path + "/performance", auth);
+    const hw = perf.ok && perf.data && mine === seq ? await call("GET", path + "/recommendations", auth) : null;
+    if (mine !== seq) {
+      return;
+    }
+    if (!perf.ok || !perf.data) {
+      clear();
+      say(result, perf.status === 403 && !REFUSALS[perf.message] ? "That key does not open this box. Enter the owner key of " + box + "." :
+        REFUSALS[perf.message] || perf.message || "The server refused it.", true);
+      field.focus();
+      return;
+    }
+    $("own-open").disabled = false;
+    renderPerformance(perf.data);
+    if (hw.ok && hw.data) {
+      renderHardware(hw.data);
+    } else {
+      $("own-hw").replaceChildren(el("p", "message error", hw.message || "The server sent no hardware profile."));
+    }
+    say(result, "Open below. The figures refresh at most once a minute: press Open to read them again.");
+    put($("own-hw-window"), "open");
+    put($("own-perf-window"), "open"); // last, so the focus rests on its title
+  }
+
+  let current = "";
+
+  // ownBox shows YourBox.exe for box. The hero profile calls it each time it draws a box.
+  CT.ownBox = function (box) {
+    if (current !== box) {
+      current = box;
+      forget("");
+    }
+    setText($("own-key-of"), box);
+    $("own-window").hidden = false;
+  };
+
+  $("own-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    open(current);
+  });
+  $("own-forget").addEventListener("click", () => {
+    forget("The key and the figures are gone from this page.");
+    $("own-key").focus();
+  });
+  for (const win of windows()) {
+    // window-buttons.js listens to the same click. This runs after it, once the window is closed.
+    win.querySelector(".tb-close").addEventListener("click", () => window.setTimeout(() => {
+      if (windows().every((w) => w.hidden) && $("own-key").value) {
+        forget("Both windows are closed, so the key and the figures are gone from this page.");
+        $("own-key").focus();
+      }
+    }, 0));
+  }
+  window.addEventListener("pagehide", () => forget(""));
+})();
