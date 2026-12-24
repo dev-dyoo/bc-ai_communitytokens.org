@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS boxes (
   created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
   enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
   referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0,
-  health_since INTEGER NOT NULL DEFAULT 0);
+  health_since INTEGER NOT NULL DEFAULT 0, last_disconnect INTEGER);
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
@@ -185,6 +185,7 @@ var addedColumns = [][3]string{
 	{"usage", "abandoned", "INTEGER NOT NULL DEFAULT 0"},           // 1 when the caller left a chat after a long wait with no answer
 	{"boxes", "health_since", "INTEGER NOT NULL DEFAULT 0"},        // Unix seconds of the last box-health-reset; later calls alone count
 	{"usage", "work", "TEXT"},                                      // the kind of work the call asked for, by its endpoint: chat, images, speech, transcriptions or videos; NULL on older rows
+	{"boxes", "last_disconnect", "INTEGER"},                        // Unix seconds when the box's connection last ended; NULL before the first (SetLastDisconnect)
 	{"relay_failures", "work", "TEXT"},                             // the same for a covered failure
 	{"relay_failures", "after_event", "INTEGER"},                   // the journal's newest id when the failure was noted: its place among the calls (performance.go)
 	{"keys", "expires_at", "INTEGER"},                              // Unix seconds when a session key expires; NULL for permanent keys
@@ -413,7 +414,7 @@ func (s *Store) SetBoxCard(ctx context.Context, name, cardJSON string) error {
 	return err
 }
 
-// Connection is one period an agent was connected; DisconnectedAt is nil while it lasts.
+// Connection is one period an agent was connected and took work; DisconnectedAt is nil while it lasts.
 type Connection struct {
 	Box            string
 	ConnectedAt    time.Time
@@ -506,6 +507,13 @@ func openConnections(ctx context.Context, tx *sql.Tx, box string) (int, error) {
 	var n int
 	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM connections WHERE box=? AND disconnected_at IS NULL`, box).Scan(&n)
 	return n, err
+}
+
+// SetLastDisconnect records that box's connection ended at at, unless a later end is on record. A
+// paused box has no open row in connections, so its rows alone would show the pause.
+func (s *Store) SetLastDisconnect(ctx context.Context, box string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE boxes SET last_disconnect=MAX(COALESCE(last_disconnect,0),?) WHERE name=?`, at.Unix(), box)
+	return err
 }
 
 // ListConnections returns a box's connection periods oldest first.
@@ -1392,8 +1400,9 @@ func (s *Store) BoxConnStats(ctx context.Context, name string, now time.Time) (C
 const (
 	sqlBoxTotal = `SELECT COUNT(*), ` + usageSums + `
 FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at`
-	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?) - connected_at),0), MAX(disconnected_at)
-FROM connections WHERE box=?`
+	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?1) - connected_at),0),
+ NULLIF(MAX(COALESCE(MAX(disconnected_at),0), COALESCE((SELECT last_disconnect FROM boxes WHERE name=?2),0)),0)
+FROM connections WHERE box=?2`
 )
 
 // ConnectedBoxes names the boxes with an open connection.
@@ -1411,14 +1420,15 @@ func (s *Store) ConnectedBoxes(ctx context.Context) (map[string]bool, error) {
 
 // ConnStats sums a box's connection history.
 type ConnStats struct {
-	Online       time.Duration // connected time, an open connection counted to now
-	Disconnected *time.Time    // the last disconnect, nil if none
+	Online       time.Duration // time connected and serving, an open row counted to now
+	Disconnected *time.Time    // the last disconnect, by the rows or SetLastDisconnect; nil if none
 }
 
-// ConnectionStats returns ConnStats for every box with connection rows.
+// ConnectionStats returns ConnStats for every box that has connection rows or has disconnected.
 func (s *Store) ConnectionStats(ctx context.Context, now time.Time) (map[string]ConnStats, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT box, SUM(COALESCE(disconnected_at, ?) - connected_at), MAX(disconnected_at)
-FROM connections GROUP BY box`, now.Unix())
+	rows, err := s.db.QueryContext(ctx, `SELECT box, SUM(secs), MAX(ended) FROM (
+ SELECT box, COALESCE(disconnected_at, ?) - connected_at AS secs, disconnected_at AS ended FROM connections
+ UNION ALL SELECT name, 0, last_disconnect FROM boxes WHERE last_disconnect IS NOT NULL) GROUP BY box`, now.Unix())
 	if err != nil {
 		return nil, err
 	}

@@ -13,12 +13,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
 
 // Frame is one message on the agent connection. T is one of:
-// hello welcome req head body end error cancel ping pong loaded notice.
+// hello welcome req head body end error cancel ping pong loaded notice avail.
 type Frame struct {
 	T      string            `json:"t"`
 	ID     uint64            `json:"id,omitempty"`
@@ -36,7 +37,30 @@ type Frame struct {
 	// Notice carries a gateway-to-agent update or operator message on "welcome" (advisory) or on a
 	// dedicated "notice" frame (live broadcast or unsupported-version refusal before closing).
 	Notice *Notice `json:"notice,omitempty"`
+	// Avail says whether the box takes new work: on the first hello, where none means serving, and on
+	// avail, which carries the whole state each time. A later hello never changes it.
+	Avail *Avail `json:"avail,omitempty"`
+	// Reason is one of the Reason constants on an error frame, when the agent ended the call for a
+	// pause. The gateway then blames the box for nothing. Empty when the call failed.
+	Reason string `json:"reason,omitempty"`
 }
+
+// Avail is whether a connected box takes new work.
+type Avail struct {
+	State  string     `json:"state"`            // StateServing or StatePaused
+	Reason string     `json:"reason,omitempty"` // why it is paused: one of the Reason constants
+	Until  *time.Time `json:"until,omitempty"`  // when the state changes next, in UTC, when the agent knows
+}
+
+// The values of Avail.State. A gateway leaves the state as it is for any other.
+const (
+	StateServing = "serving"
+	StatePaused  = "paused"
+)
+
+// ReasonDrain is why a box is paused, on Avail.Reason, or why a call was ended, on Frame.Reason: the
+// agent is stopping. A paused box with a reason the gateway does not know is paused all the same.
+const ReasonDrain = "drain"
 
 // Notice is a gateway-to-agent message explaining an available update, an unsupported agent
 // version, or another operator notice so box providers and supervisors know why a node cannot

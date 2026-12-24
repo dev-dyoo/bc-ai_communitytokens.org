@@ -40,8 +40,9 @@ type leftError struct {
 
 func (e *leftError) Unwrap() error { return e.error }
 
-// AgentError is an error the agent reported for one request.
-type AgentError struct{ Msg string }
+// AgentError is an error the agent reported for one request. Reason is set when the agent ended the
+// call for a pause (proto.Frame.Reason).
+type AgentError struct{ Msg, Reason string }
 
 func (e *AgentError) Error() string {
 	if e.Msg == "" {
@@ -94,6 +95,9 @@ type Hub struct {
 	// sets it to Gateway.checkBadges before the gateway serves; sweep says the sweep is asking. Nil
 	// checks nothing.
 	checkBadges func(ctx context.Context, box string, sweep bool)
+	// resumed is called with h.mu held when a paused box takes calls again; NewGateway sets it to clear
+	// the box's rests in the pool. Nil does nothing.
+	resumed func(box string)
 
 	conns connSet       // agent connections, and ServeAgent handlers, heartbeats and the badge sweep
 	quit  chan struct{} // closed by Close, which ends the badge sweep
@@ -116,9 +120,10 @@ type boxState struct {
 }
 
 type waiter struct {
-	owner bool
-	ready chan struct{} // closed when the waiter gets a slot or, with err set, is turned away
-	err   error
+	owner   bool
+	jobRead bool          // it stays in the queue when the box pauses
+	ready   chan struct{} // closed when the waiter gets a slot or, with err set, is turned away
+	err     error
 }
 
 // afterFunc is Hub.AfterFunc on the wall clock.
@@ -178,7 +183,8 @@ func (h *Hub) box(name string) *boxState {
 	return b
 }
 
-// Online reports whether box has an agent connected.
+// Online reports whether box has an agent connected, paused or not. Serving says whether it takes
+// new work.
 func (h *Hub) Online(box string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -298,13 +304,13 @@ type boxSnapshot struct {
 	loaded       map[string]bool // models the box reports loaded; for routing alone
 }
 
-// onlineSnapshots returns a point-in-time view of every currently connected box in the hub.
+// onlineSnapshots returns a point-in-time view of every box in the hub that takes new work.
 func (h *Hub) onlineSnapshots() []boxSnapshot {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make([]boxSnapshot, 0, len(h.boxes))
 	for name, b := range h.boxes {
-		if b == nil || b.conn == nil || b.card == nil {
+		if b == nil || b.conn == nil || b.card == nil || b.conn.avail.paused {
 			continue
 		}
 		out = append(out, boxSnapshot{
@@ -456,6 +462,13 @@ type agentConn struct {
 	// Only the connection's reader touches the two.
 	namesOf   *proto.Card
 	cardNames map[string]bool
+
+	avail availability // whether the box takes new work; written by the reader under Hub.mu
+
+	// The open connection row, 0 while paused, and when the avail frames of the last minute came. Only
+	// the connection's handler, which is its reader, touches the two.
+	row     int64
+	availAt []time.Time
 }
 
 func (ac *agentConn) add(s *Stream) bool {
@@ -497,7 +510,8 @@ func (ac *agentConn) failAll(err error) {
 
 // ServeAgent accepts an agent's websocket at /agent/connect. The agent authenticates with
 // "Authorization: Bearer <box token>" and sends hello with its card first; the hub answers
-// welcome (header "box" holds the box name). The handler returns when the connection ends.
+// welcome (header "box" holds the box name). A hello may say that the box starts paused. The handler
+// returns when the connection ends.
 func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	token, ok := bearer(r)
 	if !ok {
@@ -564,19 +578,25 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	connected := h.now()
 	ac.open(connected)
-	connID, err := h.st.OpenConnection(ctx, box.Name, connected)
-	if err != nil {
-		log.Printf("box %s: recording connect: %v", box.Name, err)
+	ac.avail, _ = availabilityOf(hello.Avail, connected)
+	online := "online"
+	if ac.avail.paused {
+		online = "connected, paused"
+	} else {
+		h.openRow(ctx, ac)
 	}
 	h.mu.Lock()
 	b := h.box(box.Name)
 	old := b.conn
 	b.conn, b.loaded = ac, nil // the new connection has reported nothing loaded yet
+	if ac.avail.paused {
+		b.turnAway()
+	}
 	h.mu.Unlock()
 	if old != nil { // the agent reconnected, or a second agent runs on the token; the old connection's reader cleans up
 		old.closeWith("replaced by a new connection on the same box token")
 	}
-	h.logf("box %s: online", box.Name)
+	h.logf("box %s: %s", box.Name, online)
 	bctx := context.WithoutCancel(ctx) // the heartbeat may outlast ctx by one check after the reader ends
 	ac.startHeartbeat(&h.conns.wg, h.pulse(), func() string { return h.recheck(bctx, ac) },
 		func() error { return h.send(bctx, ac, proto.Frame{T: "ping"}) })
@@ -590,8 +610,9 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	ac.failAll(ErrWentOffline) // after the box shows offline, so a consumer who sees the error sees it offline
 	close(ac.done)
-	if err := h.st.CloseConnection(ctx, connID, h.now()); err != nil {
-		log.Printf("box %s: recording disconnect: %v", box.Name, err)
+	h.closeRow(ctx, ac)
+	if err := h.st.SetLastDisconnect(ctx, box.Name, h.now()); err != nil {
+		log.Printf("box %s: recording when it was last here: %v", box.Name, err)
 	}
 	h.logf("%s", ac.closedLine(h.now(), readErr))
 	h.checkBox(ctx, box.Name) // the time online may have passed a threshold
@@ -617,6 +638,12 @@ func (h *Hub) read(ctx context.Context, ac *agentConn) error {
 			}
 		case "loaded":
 			h.setLoaded(ac, f.Loaded)
+		case "avail":
+			if ac.tooManyAvails(h.now()) {
+				ac.closeWith(tooManyAvailsReason) // the next Recv fails
+				continue
+			}
+			h.setAvail(ctx, ac, f.Avail)
 		}
 	}
 }
@@ -642,26 +669,32 @@ func (h *Hub) recheck(ctx context.Context, ac *agentConn) string {
 
 // acquire takes one of box's slots, waiting up to QueueWait behind the requests already waiting.
 // An owner's request waits ahead of every consumer's; when the wait list is full it takes the
-// place of the consumer who arrived last. waited says the call joined the wait list.
-func (h *Hub) acquire(ctx context.Context, name string, owner, wait bool) (waited bool, err error) {
+// place of the consumer who arrived last. A paused box gives a slot to the reads of a video job
+// alone. waited says the call joined the wait list.
+func (h *Hub) acquire(ctx context.Context, name string, ask slotAsk) (waited bool, err error) {
 	h.mu.Lock()
 	b := h.boxes[name]
 	if b == nil || b.conn == nil {
 		h.mu.Unlock()
 		return false, ErrOffline
 	}
+	if b.conn.avail.paused && !ask.jobRead {
+		err := &pausedError{b.conn.avail.until}
+		h.mu.Unlock()
+		return false, err
+	}
 	if b.running < h.boxSlots(b) && len(b.waiting) == 0 {
 		b.running++
 		h.mu.Unlock()
 		return false, nil
 	}
-	if !wait {
+	if !ask.wait {
 		h.mu.Unlock()
 		return false, ErrBusy
 	}
 	if len(b.waiting) >= h.MaxWaiting {
 		last := -1 // the consumer who arrived last
-		for i := len(b.waiting) - 1; owner && i >= 0; i-- {
+		for i := len(b.waiting) - 1; ask.owner && i >= 0; i-- {
 			if !b.waiting[i].owner {
 				last = i
 				break
@@ -676,9 +709,9 @@ func (h *Hub) acquire(ctx context.Context, name string, owner, wait bool) (waite
 		v.err = ErrBusy
 		close(v.ready)
 	}
-	w := &waiter{owner: owner, ready: make(chan struct{})}
+	w := &waiter{owner: ask.owner, jobRead: ask.jobRead, ready: make(chan struct{})}
 	pos := len(b.waiting)
-	if owner {
+	if ask.owner {
 		pos = 0
 		for pos < len(b.waiting) && b.waiting[pos].owner {
 			pos++
@@ -745,7 +778,7 @@ func (h *Hub) release(name string) {
 // wait for the first body frame. A batch answer's first body frame is the whole answer, which a
 // large model can take minutes to write, so a batch call waits up to Total, as every call's slot
 // does. A call that waited for a slot gets ErrOffline when the box was switched off, disabled or
-// released during the wait. Errors: ErrOffline, ErrBusy, ErrWentOffline, ErrTimeout (a stream with
+// released during the wait. Errors: ErrOffline, ErrPaused, ErrBusy, ErrWentOffline, ErrTimeout (a stream with
 // no body within FirstByte, even after a head, or any call past Total), *AgentError, or ctx's
 // error. Nothing has reached the consumer when Do fails, so the proxy can still answer with an
 // error status. The caller reads the body with Next and must Close the stream.
@@ -768,7 +801,7 @@ func (h *Hub) TryDo(ctx context.Context, box string, owner, stream bool, req pro
 }
 
 func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.Frame, wait bool) (*Stream, error) {
-	waited, err := h.acquire(ctx, box, owner, wait)
+	waited, err := h.acquire(ctx, box, slotAsk{owner: owner, wait: wait, jobRead: isJobRead(req)})
 	if err != nil {
 		return nil, err
 	}
@@ -920,7 +953,7 @@ func (s *Stream) deliver(f proto.Frame) {
 		s.done, s.agentDone = true, true
 		s.timing = f.Timing
 	case "error":
-		s.done, s.agentDone, s.err = true, true, &AgentError{Msg: f.Err}
+		s.done, s.agentDone, s.err = true, true, &AgentError{Msg: f.Err, Reason: f.Reason}
 	}
 	s.mu.Unlock()
 	s.poke()

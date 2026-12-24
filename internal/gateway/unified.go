@@ -125,6 +125,13 @@ func (rh *replicaHealthState) clear(box, model, reqCap string, hasImages bool) {
 	}
 }
 
+// clearBox ends every rest and cooldown of box: it has said that it takes calls again.
+func (rh *replicaHealthState) clearBox(box string) {
+	rh.mu.Lock()
+	defer rh.mu.Unlock()
+	maps.DeleteFunc(rh.cooldowns, func(k replicaCooldownKey, _ time.Time) bool { return k.box == box })
+}
+
 func (rh *replicaHealthState) inCooldown(box, model, reqCap string, hasImages bool, now time.Time) bool {
 	rh.mu.Lock()
 	defer rh.mu.Unlock()
@@ -1022,7 +1029,9 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if ctx.Err() != nil {
 				return false, false
 			}
-			g.replicaHealth.recordFailure(cand.box, prep.model, reqCap, false, false, p.now())
+			if !errors.Is(err, ErrPaused) { // a box that pauses has not failed
+				g.replicaHealth.recordFailure(cand.box, prep.model, reqCap, false, false, p.now())
+			}
 		}
 
 		if refused != nil { // the caller has their own 400 coming, and waits in no queue for it
@@ -1048,7 +1057,8 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if ctx.Err() != nil {
 				return false, false
 			}
-			if !errors.Is(err, ErrBusy) { // a queue that ran out of time is a busy box, which has not failed
+			// A queue that ran out of time is a busy box, and it has not failed, nor has a box that pauses.
+			if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrPaused) {
 				g.replicaHealth.recordFailure(prep.cand.box, prep.model, reqCap, false, false, p.now())
 			}
 		}
@@ -1091,6 +1101,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		}
 	}
 	if ctx.Err() == nil {
+		p.setRetryAfter(w, lastErr)
 		writeError(w, status, msg)
 	}
 	if lastBox != "" && (lastErr == nil || isHubRelayErr(lastErr)) {
@@ -1104,7 +1115,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 
 func isHubRelayErr(err error) bool {
 	var ae *AgentError
-	return errors.Is(err, ErrBusy) || errors.Is(err, ErrOffline) || errors.Is(err, ErrWentOffline) ||
+	return errors.Is(err, ErrBusy) || errors.Is(err, ErrOffline) || errors.Is(err, ErrPaused) || errors.Is(err, ErrWentOffline) ||
 		errors.Is(err, ErrTimeout) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.As(err, &ae) || errors.Is(err, errTooSlow)
 }

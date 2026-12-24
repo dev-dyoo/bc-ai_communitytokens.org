@@ -222,7 +222,7 @@ func statusOf(err error) int {
 	switch {
 	case errors.Is(err, ErrBusy):
 		return http.StatusTooManyRequests
-	case errors.Is(err, ErrOffline), errors.Is(err, ErrWentOffline):
+	case errors.Is(err, ErrOffline), errors.Is(err, ErrPaused), errors.Is(err, ErrWentOffline):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrTimeout):
 		return http.StatusGatewayTimeout
@@ -546,6 +546,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string,
 	if err != nil {
 		status := statusOf(err)
 		if ctx.Err() == nil {
+			p.setRetryAfter(w, err)
 			writeError(w, status, err.Error())
 		}
 		return status, leftMeter(err), false, p.relayBlame(ctx, box, model, req, err)

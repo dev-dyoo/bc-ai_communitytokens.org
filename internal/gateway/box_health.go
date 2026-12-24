@@ -88,13 +88,15 @@ func (p *Proxy) answerFault(box, model, path string, status int, header map[stri
 
 // relayFault reports whether err, which ended a relayed call, is the box's failure. A full box, an
 // offline one and one switched off took no call; a caller who left or read too slowly, the steward
-// who switched the box off during the call and a gateway that shuts down ended it themselves.
+// who switched the box off during the call and a gateway that shuts down ended it themselves. A
+// paused box took no call either, and one the agent ended for a pause carries its reason: the box's
+// state now would say less, since its connection may have dropped after the call.
 func (p *Proxy) relayFault(ctx context.Context, box string, err error) bool {
 	var ae *AgentError
 	if errors.Is(err, ErrWentOffline) {
 		return !p.hub.conns.shutting() && !p.hub.outOfService(context.WithoutCancel(ctx), box)
 	}
-	return errors.Is(err, ErrTimeout) || errors.As(err, &ae)
+	return errors.Is(err, ErrTimeout) || errors.As(err, &ae) && ae.Reason == ""
 }
 
 // advertises reports whether a card with these capabilities offers reqCap for model. A card lists

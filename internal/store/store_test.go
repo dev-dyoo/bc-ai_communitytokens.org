@@ -778,3 +778,80 @@ func TestOpenUpgradesOlderDatabase(t *testing.T) {
 		t.Errorf("a second Open changed the database:\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
 }
+
+// TestLastDisconnect (#229): a box's last disconnect is the later of its own mark and its last closed
+// row, and a database from before the mark reads its rows.
+func TestLastDisconnect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ct.db")
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0).UTC()
+	for _, b := range []string{"rows", "mark", "both"} {
+		if err := s.InsertBox(t.Context(), Box{Name: b, CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, b := range []string{"rows", "both"} {
+		id, err := s.OpenConnection(t.Context(), b, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CloseConnection(t.Context(), id, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(what string, want map[string]time.Duration) {
+		t.Helper()
+		all, err := s.ConnectionStats(t.Context(), now.Add(24*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for b, d := range want {
+			one, err := s.BoxConnStats(t.Context(), b, now.Add(24*time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for how, cs := range map[string]ConnStats{"alone": one, "among all": all[b]} {
+				if d == 0 && cs.Disconnected == nil {
+					continue
+				}
+				if cs.Disconnected == nil || !cs.Disconnected.Equal(now.Add(d)) {
+					t.Errorf("%s: %s, read %s: last disconnect %v, want %v", what, b, how, cs.Disconnected, now.Add(d))
+				}
+			}
+		}
+	}
+	// The database as the release before left it.
+	if _, err := s.db.ExecContext(t.Context(), `ALTER TABLE boxes DROP COLUMN last_disconnect`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = Open(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	check("from the release before", map[string]time.Duration{"rows": time.Hour, "mark": 0, "both": time.Hour})
+
+	for _, at := range []time.Duration{10 * time.Hour, 2 * time.Hour} { // the later time stays
+		for _, b := range []string{"mark", "both"} {
+			if err := s.SetLastDisconnect(t.Context(), b, now.Add(at)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check("marked at 10 h", map[string]time.Duration{"rows": time.Hour, "mark": 10 * time.Hour, "both": 10 * time.Hour})
+	if cs, _ := s.BoxConnStats(t.Context(), "both", now.Add(24*time.Hour)); cs.Online != time.Hour {
+		t.Errorf("online for %v, want 1h: the mark adds no time", cs.Online)
+	}
+	if _, err := s.OpenConnection(t.Context(), "both", now.Add(11*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseOpenConnections(t.Context(), now.Add(12*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check("after a restart closed its row", map[string]time.Duration{"both": 12 * time.Hour})
+}
