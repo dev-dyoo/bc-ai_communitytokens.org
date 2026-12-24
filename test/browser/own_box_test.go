@@ -130,10 +130,8 @@ func TestOwnBoxWindows(t *testing.T) {
 			has("#own-hw", "Usable for models", "estimated from the memory", "Ollama (Metal)", "ollama pull", "Fits with room to spare",
 				"Source: Artificial Analysis (https://artificialanalysis.ai)", "do not represent the views or endorsement of Artificial Analysis",
 				"reads the hardware each time it starts")
-			for _, other := range []string{"apr", "bob", "cleo", "dan"} {
-				if strings.Contains(p.text("main"), other) {
-					t.Errorf("the page names %s", other)
-				}
+			if got, want := strings.Join(strings.Fields(p.text("#own-top-chat")), " "), "1st apr 2nd sev (your box) 3rd bob 3rd cleo 3rd dan"; got != want {
+				t.Errorf("the top boxes read %q, want %q: positions and names alone", got, want)
 			}
 			checkCode(t, p)
 			if w := eval[int64](p, "layout width", `window.innerWidth`); w != vp.width {
@@ -187,7 +185,7 @@ func TestOwnBoxWindows(t *testing.T) {
 			enter(keys["blank"])
 			p.wait("the blank card's windows", opened, 10*time.Second)
 			has("#own-perf", "Outside the pool: the box's card lists no kind of work, and z-image-turbo makes images.", "Update ct-agent", "own address")
-			hasNot("#own-perf", "First word")
+			hasNot("#own-perf", "First word", "Top boxes", "apr")
 			p.snap("outside", "#own-perf-window")
 			eval[bool](p, "an old catalog", `(window.fetch = ((call) => async (url, init) => {
 				const res = await call(url, init);

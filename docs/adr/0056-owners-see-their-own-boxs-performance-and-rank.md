@@ -66,6 +66,16 @@ This extends ADR 0035 and ADR 0054: a box's own figures also reach its owner.
 - **A position shows from 5 ranked boxes** on the list. Below that the answer
   says only that the list is short, with no number. The operator's list shows
   every rank.
+- **The top boxes.** The first decision was that an owner sees nothing about
+  any other box. On 23 December 2026 the maintainer relaxed it: "It's limited to
+  each provider's own box only and maybe high-level rankings for other boxes."
+  An owner therefore sees who holds the first five places for the kinds of work
+  their box does: a position and a display name each, with their own row marked.
+  The answer leaves out every other box's score, share, speed, reliability, model
+  and reason, and names nobody below the fifth place. The list shows from 5
+  ranked boxes, behind the owner key, with `no-store`, and stays off
+  public routes, MCP and logs. A box in two of those places is named once, at its better
+  one.
 - **Access.** The route takes the owner key of the box in the address. Any
   other enabled key gets one 403, the same for a box with figures, without
   any, or that does not exist. A missing, unknown, disabled or expired key gets
@@ -93,6 +103,11 @@ This extends ADR 0035 and ADR 0054: a box's own figures also reach its owner.
   the last one's position, and between which of their own scores its score
   lies. A longer list makes that need more boxes of one's own. The 5-box line is
   the maintainer's answer to it.
+- With the top boxes an owner knows who does best, and that each named box scores
+  above or below their own. A gap in the positions shows that one box holds two
+  of them. Two owners who compare their windows learn both boxes' positions and
+  which one scores higher. A box missing from the list is new, below the fifth
+  place, or out of the pool for that work, and the list does not say which.
 - Anyone can make several consumer keys, so an owner can raise their own score
   with one. The gain is more work for their box.
 - An owner's own pool calls that failed over to another box count against

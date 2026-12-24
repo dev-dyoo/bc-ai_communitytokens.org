@@ -27,10 +27,11 @@ import (
 // /api/boxes/{name}/performance) and the operator's commands. An owner sees their own box in detail,
 // and the operator every box. No public route serves any of it.
 const (
-	perfMinCalls = 20                 // counted calls a box and model needs to rank
-	perfMinBoxes = 5                  // boxes a list must rank before an owner sees a position on it
-	perfMinShare = 6                  // calls, or timed chats, a share, a median or a 90th percentile needs
-	perfRecent   = 7 * 24 * time.Hour // the shorter window of the figures
+	perfMinCalls  = 20                 // counted calls a box and model needs to rank
+	perfMinBoxes  = 5                  // boxes a list must rank before an owner sees a position on it
+	perfTopPlaces = 5                  // places on a list whose boxes the owners who do that work see by name
+	perfMinShare  = 6                  // calls, or timed chats, a share, a median or a 90th percentile needs
+	perfRecent    = 7 * 24 * time.Hour // the shorter window of the figures
 )
 
 // perfTally is one box and model's calls over a window, by how they ended.
@@ -303,6 +304,47 @@ type performanceView struct {
 	AllTime        perfFigures     `json:"all_time"`
 	LastSevenDays  perfFigures     `json:"last_7_days"`
 	Models         []perfModelView `json:"models"`
+	// TopBoxes is who holds the first places for each kind of work the box does in the pool.
+	TopBoxes []perfTopList `json:"top_boxes"`
+}
+
+// perfTopList names the boxes in the first perfTopPlaces places of one list. It is all an owner sees
+// of another box: a position and a display name (ADR 0056).
+type perfTopList struct {
+	Kind  string       `json:"kind"`
+	Boxes []perfTopBox `json:"boxes"`
+}
+
+type perfTopBox struct {
+	Position int    `json:"position"`
+	Name     string `json:"name"`
+	Yours    bool   `json:"yours"`
+}
+
+// topBoxes is the top list of each kind of work that box does in the pool, for the lists that rank
+// perfMinBoxes boxes. A box in two of the first places is named once, at its better one.
+func (b *scoreBook) topBoxes(box string) []perfTopList {
+	out := []perfTopList{}
+	for _, work := range workNames {
+		list := b.lists[work.kind]
+		does := false
+		for _, r := range b.models {
+			does = does || r.box == box && r.score.kind == work.kind && r.outside == ""
+		}
+		if !does || len(list) == 0 || list[0].boxes < perfMinBoxes {
+			continue
+		}
+		top := perfTopList{Kind: work.kind}
+		named := map[string]bool{}
+		for _, r := range list[:min(len(list), perfTopPlaces)] {
+			if !named[r.box] {
+				named[r.box] = true
+				top.Boxes = append(top.Boxes, perfTopBox{Position: r.position, Name: r.display, Yours: r.box == box})
+			}
+		}
+		out = append(out, top)
+	}
+	return out
 }
 
 type perfLines struct {
@@ -471,11 +513,12 @@ func (g *Gateway) performanceOf(ctx context.Context, b store.Box) (performanceVi
 	return p.ledger.view(b, p.book.Load()), nil
 }
 
-// view is what b's owner sees: the box's own rows and its places, and nothing of another box.
+// view is what b's owner sees: the box's own rows and its places, and of the others the top list
+// alone.
 func (l *perfLedger) view(b store.Box, book *scoreBook) performanceView {
 	var c proto.Card
 	_ = json.Unmarshal([]byte(b.CardJSON), &c)
-	v := performanceView{Box: b.Name, Hardware: hardwareOf(c.Hardware), ReadAt: book.at.UTC(), HealthOrder: !book.loadOnly, Models: []perfModelView{},
+	v := performanceView{Box: b.Name, Hardware: hardwareOf(c.Hardware), ReadAt: book.at.UTC(), HealthOrder: !book.loadOnly, Models: []perfModelView{}, TopBoxes: book.topBoxes(b.Name),
 		Lines: perfLines{Calls: perfMinCalls, Boxes: perfMinBoxes, Share: perfMinShare, WordMS: firstContentWithin}}
 
 	recent := map[*perfModel]*perfTally{}

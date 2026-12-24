@@ -124,7 +124,7 @@ func asJSON(t *testing.T, v any) string {
 // TestPerformanceForTheOwner (#404, #408): an owner sees their own box: its detected hardware, each
 // model's score with what it is made of and its place, and the figures all time and over 7 days. The
 // box's own calls count for nothing. A health reset starts the score afresh and leaves the figures.
-// Another box's name is nowhere in the answer.
+// Another box's name is in the answer's top list alone (TestTopBoxes).
 func TestPerformanceForTheOwner(t *testing.T) {
 	e := newPerfEnv(t)
 	start := e.clock.Now()
@@ -157,7 +157,7 @@ func TestPerformanceForTheOwner(t *testing.T) {
 	if got := r.hdr.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control %q, want no-store", got)
 	}
-	for _, s := range []string{"apr", "bob", "cat", "dan", "k1", e.keys["sev"], own.OwnerKeyID} {
+	for _, s := range []string{"k1", e.keys["sev"], own.OwnerKeyID} {
 		if strings.Contains(string(r.body), `"`+s+`"`) {
 			t.Errorf("the answer holds %q: %s", s, r.body)
 		}
@@ -175,9 +175,56 @@ func TestPerformanceForTheOwner(t *testing.T) {
 		`"answered":0,"failed":0,"abandoned":0,"waited_s":0,"standard_s":null,"outside_pool":""},"all_time":` + none + `,"last_7_days":` + none + `},` +
 		`{"model":"m1","kind":"chat","score":{"score":45.3,"size_pct":78,"auto_score":35.3,"rank":{"position":5,"of":5},"counted_calls":20,"calls_needed":0,` +
 		`"answered":17,"failed":1,"abandoned":2,"waited_s":120,"standard_s":10.4,"outside_pool":""},` +
-		`"all_time":{"answered":107,"failed":11,"abandoned":2,"reliability_pct":89.1,` + timed + `,"last_7_days":` + week + `}]}`
+		`"all_time":{"answered":107,"failed":11,"abandoned":2,"reliability_pct":89.1,` + timed + `,"last_7_days":` + week + `}],` +
+		`"top_boxes":[{"kind":"chat","boxes":[{"position":1,"name":"apr","yours":false},{"position":1,"name":"bob","yours":false},` +
+		`{"position":1,"name":"cat","yours":false},{"position":1,"name":"dan","yours":false},{"position":5,"name":"sev","yours":true}]}]}`
 	if got := strings.TrimSpace(string(r.body)); got != want {
 		t.Errorf("performance\n got %s\nwant %s", got, want)
+	}
+}
+
+// TestTopBoxes (#408, ADR 0056): an owner sees who holds the first five places for the work their box
+// does: a position and a display name each, their own row marked, and nothing more. Nobody below the
+// fifth place is named. A list of fewer than 5 ranked boxes names nobody, nor does one for work the
+// owner's box does not do. A box in two places is named once, at its better one.
+func TestTopBoxes(t *testing.T) {
+	e := newPerfEnv(t)
+	e.add([]string{"chat"}, []string{"m:7b", "m:9b"}, "both")
+	e.add([]string{"chat"}, []string{"m:7b"}, "ann", "ben", "cid", "deb", "eve", "new")
+	e.add([]string{"images"}, []string{"flux"}, "pic-a", "pic-b", "pic-c", "pic-d")
+	if _, err := e.st.UpdateBoxProfile(t.Context(), "ann", strp("Ann's Studio"), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	with := func(model string, ms int) store.Usage { u := chat(ms); u.Model = model; return u }
+	e.rows("both", 20, with("m:9b", 100))
+	e.rows("both", 20, with("m:7b", 500))
+	for i, box := range []string{"ann", "ben", "cid", "deb", "eve"} {
+		e.rows(box, 20, with("m:7b", 2000*(i+1)))
+	}
+	for _, box := range []string{"pic-a", "pic-b", "pic-c", "pic-d"} {
+		e.rows(box, 20, drawn(30))
+	}
+	top := func(box string) string {
+		t.Helper()
+		e.readScores()
+		var v struct {
+			Top json.RawMessage `json:"top_boxes"`
+		}
+		e.ask(box, e.keys[box]).want(t, 200).decode(t, &v)
+		return string(v.Top)
+	}
+	list := func(yours string) string {
+		out := `[{"kind":"chat","boxes":[{"position":1,"name":"both","yours":false},{"position":3,"name":"Ann's Studio","yours":false},` +
+			`{"position":4,"name":"ben","yours":false},{"position":5,"name":"cid","yours":false}]}]`
+		return strings.Replace(out, `"name":"`+yours+`","yours":false`, `"name":"`+yours+`","yours":true`, 1)
+	}
+	for box, name := range map[string]string{"ann": "Ann's Studio", "both": "both", "eve": "nobody", "new": "nobody"} {
+		if got, want := top(box), list(name); got != want {
+			t.Errorf("%s's owner sees %s, want %s", box, got, want)
+		}
+	}
+	if got := top("pic-a"); got != "[]" {
+		t.Errorf("with 4 ranked image boxes an owner sees %s, want no list", got)
 	}
 }
 
@@ -452,7 +499,7 @@ func TestPerformanceStaysPrivate(t *testing.T) {
 	check := func(what string, body []byte) {
 		t.Helper()
 		for _, s := range []string{"score", "reliab", "fault", "abandon", "p50", "p90", "quick_", "health_order", "performance", "calls_needed",
-			"position", "standard_s", ":1234,"} {
+			"position", "standard_s", "top_boxes", "yours", ":1234,"} {
 			if bytes.Contains(body, []byte(s)) {
 				t.Errorf("%s carries %q: %s", what, s, body)
 			}

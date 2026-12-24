@@ -207,6 +207,10 @@
     notes.push("After a repair, the operator can put your box back on the starting score. The history below stays as it is.");
     nodes.push(notesList(notes));
 
+    for (const top of Array.isArray(r.top_boxes) ? r.top_boxes : []) {
+      nodes.push(...topBoxes(top));
+    }
+
     // The first-word figures are for streamed chats: a box that never served one goes without them.
     const words = isNum(all.timed_chats) || chats;
     const row = (name, f) => [name, f(all), f(week)];
@@ -252,6 +256,22 @@
     facts.push("A dash means there is no record, or too few calls for a share: it takes " + num(r.lines.share) + ".");
     nodes.push(notesList(facts));
     $("own-perf").replaceChildren(...nodes);
+  }
+
+  // topBoxes is who holds the first places for one kind of work: a position and a name each.
+  function topBoxes(top) {
+    const work = WORK[top.kind] || { name: text(top.kind) };
+    const h = el("h3", "", "Top boxes for " + work.name);
+    h.id = "own-top-title-" + top.kind;
+    const ul = el("ul", "own-top");
+    ul.id = "own-top-" + top.kind;
+    ul.setAttribute("aria-labelledby", h.id);
+    ul.append(...top.boxes.map((b) => {
+      const li = el("li", b.yours ? "yours" : "");
+      li.append(el("span", "own-place", ordinal(b.position)), " ", el("bdi", "", text(b.name)), b.yours ? " (your box) " : " ");
+      return li;
+    }));
+    return [h, ul];
   }
 
   function notesList(notes) {
