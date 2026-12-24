@@ -1069,6 +1069,11 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		enrolled.BoxToken = token // printed once, for the supervisor to keep (ADR 0021)
 	}
 	env.report(enrolled)
+	// A run that is open with another box or gateway keeps serving that one.
+	if held, running, err := lockHolder(env.ConfigPath + ".lock"); err == nil && running && !held.serves(box, server) {
+		text := held.restartText(env, box, server, env.NoSaveToken)
+		env.printf("\n%s%s\n", strings.ToUpper(text[:1]), text[1:])
+	}
 	return nil
 }
 
@@ -1369,10 +1374,10 @@ func Run(ctx context.Context, env Env) error {
 	}
 	// One run per configuration: two on one box token take turns replacing each other's
 	// connection, and every call in flight fails with "box went offline". The lock file names the
-	// holder's process and box.
-	release, holder, err := lockRun(env.ConfigPath+".lock", cfg.Box)
+	// holder's process, box and gateway.
+	release, held, err := lockRun(env.ConfigPath+".lock", cfg.Box, server)
 	if errors.Is(err, errLocked) {
-		return lockedOut(env, cfg, holder)
+		return lockedOut(env, cfg, server, held)
 	}
 	if err != nil {
 		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
@@ -1407,36 +1412,24 @@ func Run(ctx context.Context, env Env) error {
 	return r.loop(ctx)
 }
 
-// lockedOut is what Run does when another run holds the configuration's lock: holder is the lock
-// file's "PID BOX". Running the install command again while run is open enrolls the box again
-// and then starts a second run. When the open run serves the box the configuration names, it
-// reads the new enrollment from the configuration itself (runner.reload), so the second run says
-// so and returns nil, and install.sh exits 0. When the configuration now names another box, the
-// second run fails and names the box being served. A lock from an agent older than the box in
-// the lock file names no box, and the second run fails as before.
-func lockedOut(env Env, cfg Config, holder string) error {
-	f := strings.Fields(holder)
-	who := "another ct-agent run"
-	if len(f) > 0 {
-		if _, e := strconv.Atoi(f[0]); e == nil {
-			who += " (process " + f[0] + ")"
-		}
-	}
-	switch {
-	case len(f) == 2 && f[1] == cfg.Box:
-		env.report(&event.Stopped{Box: cfg.Box, Reason: event.ReasonAlreadyServing, Holder: who, Config: env.ConfigPath})
+// lockedOut is what Run does when another run holds the configuration's lock, which says held.
+// Running the install command again while run is open enrolls the box again and then starts a second
+// run. When the open run serves the box the configuration names on the gateway it names, it reads
+// the new enrollment from the configuration itself (runner.reload), so the second run says so and
+// returns nil, and install.sh exits 0. Otherwise the open run goes on with the box and gateway it
+// has, since that gateway still accepts its token, so the second run fails and says how to restart.
+// It fails as well when the lock names no gateway, as one from an older agent does: that run may
+// serve another gateway, and success here would hide it.
+func lockedOut(env Env, cfg Config, server string, held lockHeld) error {
+	if held.serves(cfg.Box, server) {
+		env.report(&event.Stopped{Box: cfg.Box, Reason: event.ReasonAlreadyServing, Holder: held.String(), Config: env.ConfigPath})
 		return nil
-	case len(f) == 2 && validBox(f[1]):
-		return event.WithCode(event.CodeLocked, fmt.Errorf("%s is serving %s from %s, which now names %s: stop it, then run "+
-			"ct-agent run again", who, f[1], env.ConfigPath, cfg.Box))
 	}
-	return event.WithCode(event.CodeLocked, fmt.Errorf("%s is already serving %s from %s: stop it first, since two runs on "+
-		"one box token knock each other offline", who, cfg.Box, env.ConfigPath))
+	return event.WithCode(event.CodeLocked, errors.New(held.restartText(env, cfg.Box, server, cfg.TokenFromSupervisor || env.Token != "")))
 }
 
 // validBox reports whether s has a box name's characters, as the gateway names boxes: lowercase
-// letters, digits and hyphens. The lock file is the agent's own, and the check keeps anything
-// else written there out of the message.
+// letters, digits and hyphens.
 func validBox(s string) bool {
 	return s != "" && len(s) <= 63 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
 }
@@ -1730,7 +1723,7 @@ func (r *runner) reload(ctx context.Context) error {
 		return refused(err.Error())
 	case cfg.Token == "" || cfg.Token == r.cfg.Token:
 		return refused("the box was enrolled again or its name released; enroll again from " + enrollPage(r.server))
-	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box:
+	case !r.sameServer(cfg.Server) || cfg.Box != r.cfg.Box:
 		return refused(r.env.ConfigPath + " now names another box or server; start ct-agent run again")
 	}
 	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) && cfg.ShareAll == r.cfg.ShareAll {
@@ -1750,6 +1743,13 @@ func (r *runner) reload(ctx context.Context) error {
 		return event.WithCode(event.Code(err), &fatalError{"the new enrollment in " + r.env.ConfigPath + ": " + err.Error()})
 	}
 	return nil
+}
+
+// sameServer reports whether raw, from the configuration, is the gateway run serves. A second run
+// compares its own gateway with the lock's in the same form (lockedOut).
+func (r *runner) sameServer(raw string) bool {
+	server, err := checkServer(raw)
+	return err == nil && server == r.server
 }
 
 // currentCard returns a copy of the card the next hello carries.

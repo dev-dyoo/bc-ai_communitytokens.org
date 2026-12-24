@@ -1,20 +1,25 @@
 # Share from Windows
 
-`install.sh` is for macOS and Linux. On Windows 10 or 11, install `ct-agent` from PowerShell. These steps download the agent for this PC and `SHA256SUMS` into `~\.communitytokens\bin`, refuse a download whose checksum does not match, then enroll and serve. Replace `CODE` with the code from [Share your computer](https://communitytokens.org/#share-your-computer).
+`install.sh` is for macOS and Linux. On Windows 10 or 11, install `ct-agent` from PowerShell. These steps download the agent for this PC and `SHA256SUMS` into `~\.communitytokens\bin`, refuse a download whose checksum does not match, then enroll and serve.
+
+Set `$server` in the first line to the address of the gateway whose page gave you the code, such as `https://frankfurt.communitytokens.org`. A code works only on the gateway that made it. Replace `CODE` with the code from that page, under "Share your computer".
+
+When a `ct-agent` is open on this PC, stop it first with `~\.communitytokens\bin\ct-agent.exe stop`. Windows keeps a program's file in place while it runs, and an open agent goes on serving the gateway it started with.
 
 ```powershell
+$server = 'https://communitytokens.org'
 $ProgressPreference = 'SilentlyContinue'
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
 $file = "ct-agent-windows-$arch.exe"
 $dir = Join-Path $HOME '.communitytokens\bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Invoke-WebRequest "https://communitytokens.org/dl/SHA256SUMS" -OutFile "$dir\SHA256SUMS"
-Invoke-WebRequest "https://communitytokens.org/dl/$file" -OutFile "$dir\$file.download"
+Invoke-WebRequest "$server/dl/SHA256SUMS" -OutFile "$dir\SHA256SUMS"
+Invoke-WebRequest "$server/dl/$file" -OutFile "$dir\$file.download"
 $want = (Get-Content "$dir\SHA256SUMS" | Where-Object { $_ -match "^([0-9a-f]{64})  $([regex]::Escape($file))$" } | ForEach-Object { $Matches[1] })
 $got = (Get-FileHash "$dir\$file.download" -Algorithm SHA256).Hash.ToLower()
 if (-not $want -or $got -ne $want) { Remove-Item "$dir\$file.download"; throw "$file does not match SHA256SUMS; nothing was installed" }
 Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
-& "$dir\ct-agent.exe" enroll CODE
+& "$dir\ct-agent.exe" enroll CODE --server $server
 & "$dir\ct-agent.exe" run
 ```
 

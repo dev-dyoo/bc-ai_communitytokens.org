@@ -11,8 +11,10 @@
 # It downloads ct-agent for this system and SHA256SUMS into ~/.communitytokens/bin, checks the
 # agent against SHA256SUMS, then runs `ct-agent enroll CODE` and `ct-agent run`. It needs no
 # administrator rights and writes only inside ~/.communitytokens. To serve again later, run
-# ~/.communitytokens/bin/ct-agent run. When a ct-agent run is already serving this computer's box,
-# it takes the new enrollment from the configuration, and the run here says so and exits 0.
+# ~/.communitytokens/bin/ct-agent run. When a ct-agent run is already serving this computer's box
+# on this gateway, it takes the new enrollment from the configuration, and the run here says so and
+# exits 0. When it serves another box or gateway, or is too old to say which gateway, it stays there:
+# the run here prints the commands that restart the agent and exits 1.
 #
 # CT_SERVER names another gateway: https://HOST[:PORT], or http://127.0.0.1:PORT in local tests.
 #
@@ -67,7 +69,7 @@ main() {
 	case ${system} in
 	Darwin) os=darwin ;;
 	Linux) os=linux ;;
-	MINGW* | MSYS* | CYGWIN*) fail "ct-agent runs on Windows from the steps in the README, https://github.com/economyofwisdom/communitytokens.org#share-from-windows; install.sh is for macOS and Linux." ;;
+	MINGW* | MSYS* | CYGWIN*) fail "install.sh is for macOS and Linux; ct-agent runs on Windows from the steps at https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/windows.md: set \$server to ${server} there." ;;
 	*) fail "ct-agent runs on macOS and Linux; this system reports ${system}." ;;
 	esac
 	case ${machine} in

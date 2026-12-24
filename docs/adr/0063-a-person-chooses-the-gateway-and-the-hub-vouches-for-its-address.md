@@ -58,14 +58,16 @@ connection. It obeys no message that names another gateway.
   over HTTPS from the hub address built into the agent, whatever the flags say.
 - An answer above 1 MiB is refused, and 100 entries are read.
 - Each address must be a bare `https://` origin on a public host name in ASCII
-  letters. An IP address, a local name, a path, a query or a user name leaves
-  the entry out, with a line that says why. A hub on this computer may list this
+  letters, with a port from 1 to 65535 when it names one. An IP address, a name
+  under an ending private networks use (`.local`, `.internal`, `.lan`,
+  `.home.arpa` and the others in `internal/proto/host.go`), a path, a query or a
+  user name leaves the entry out, with a line that says why. A hub on this computer may list this
   computer, for local runs.
 - Names and places lose their control and direction characters and are cut at 80
   characters. A gateway declares its own name, so the id and the address are
   shown beside it, in the terminal and on the page.
 - A gateway's other texts are cleaned the same way and cut at 1000 characters:
-  its errors, its update notices, why it closed a connection and a box's status.
+  its errors, its update notices, the version `ct-agent update` offers, why it closed a connection and a box's status.
   A confirmation code, a box name or a box token of the wrong shape ends the
   enrollment.
 
@@ -83,6 +85,25 @@ token out as well when there is no configuration, and says so. With `--server`
 and no configuration the token goes to that server, since the supervisor named
 it. Enrolling on another gateway replaces the saved box, so enroll says so first.
 A second gateway on one computer uses a second `--config`.
+
+**A move takes a restart.** A `ct-agent run` that is open when its box moves to
+another gateway goes on serving the first one, since that gateway still accepts
+its token.
+
+- The run lock's file names the gateway beside the process and the box: `PID BOX
+  SERVER`.
+- A second run ends with success only when the lock names its own box and its own
+  gateway. The open run then takes the new enrollment by itself.
+- With another box or gateway in the lock, the second run fails with the code
+  `locked`. It names both gateways and prints the commands that restart the
+  agent: `ct-agent stop`, then the installed service's own restart or
+  `ct-agent run`.
+- A lock from `ct-agent` before 0.1.23 names no gateway, so the second run cannot
+  know where the box is served. It fails the same way and says so. A provider who
+  enrolls again on the same gateway with an old agent open restarts it once, which
+  starts the new version too.
+- `enroll` prints the same words after it saves the configuration, and
+  `install.sh` ends with the second run's exit status.
 
 **Nearest is a hint.** `ct-agent gateways` times one request to each online
 gateway and marks the quickest. It chooses none.
@@ -110,10 +131,11 @@ gets the same words, so the answer tells a guesser nothing.
 | A gateway takes the id of another | an invite tied to one id and one address; the cities' ids are held | an untied invite: its holder can take any free id that is not held |
 | A gateway takes the name of another | the id and the address are shown with the name, and the address has a line of its own at enrollment | a person who reads the name alone |
 | Someone alters the list on the way | HTTPS to a built-in address, no redirects | the hub itself: whoever runs it decides the list |
-| The list points at the person's own network | IP addresses and local names are refused | a public name that resolves to a private address: it must still present a valid certificate for that name, and it gets one plain request |
+| The list points at the person's own network | IP addresses and the names private networks use are refused | a public name that resolves to a private address: it must still present a valid certificate for that name, and it gets one plain request |
 | A list or a gateway floods the terminal or writes over it | caps on size, count, text length and time; control characters removed from every text a gateway sends | a gateway's words are its own: an error or an update notice can still ask for something harmful |
 | An enrollment code reaches the wrong gateway | the code goes to the chosen address alone, which is printed first and which the steward approved for that id | that gateway can redeem the code at the one that issued it and pass the confirmation code back. If the person then presses Confirm, it holds the box's token at the issuing gateway. Compare the printed address with the page's before Confirm |
 | A box token reaches another gateway | it is sent to its own server alone, and no redirect is followed | with `--server`, a supervisor's token goes to the server the supervisor names |
+| Calls go on through a gateway the person has left | the lock names the gateway an open run serves, and both `enroll` and the next run say so | the person has to restart the agent |
 | A chosen gateway misbehaves | each gateway has its own tokens and invites, so it holds none of another's | it relays the calls to the box, and `ct-agent update` downloads the agent from it: join a gateway whose steward you trust |
 
 ## Consequences
@@ -141,5 +163,7 @@ gets the same words, so the answer tells a guesser nothing.
 - **A signed list.** The agent has one built-in address and reads the list from
   it over HTTPS. A signature by the same hub would guard against nothing more
   until the list is served from elsewhere.
+- **`install.sh` stops the open run itself.** Calls may be in flight, and the
+  person may want the box to stay where it is until they end.
 - **The hub's page posts an invite to another gateway.** One page would then
   handle every gateway's invites.

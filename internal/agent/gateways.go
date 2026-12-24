@@ -217,6 +217,9 @@ func listedAddress(raw string, localHub bool) (string, error) {
 	if err != nil {
 		return "", errors.New("its address could not be read")
 	}
+	if !proto.PublicPort(u.Port()) {
+		return "", errors.New("its address has a port outside 1 to 65535")
+	}
 	host := u.Hostname()
 	if localHub && loopbackHost(host) {
 		return u.String(), nil

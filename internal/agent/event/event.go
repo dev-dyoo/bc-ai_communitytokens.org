@@ -434,7 +434,7 @@ const (
 	CodeBoxDisabled        = "box_disabled"        // the operator disabled the box
 	CodeUnsupportedVersion = "unsupported_version" // the gateway requires a newer ct-agent version
 	CodeConfirmTimeout     = "confirm_timeout"     // nobody pressed Confirm within 10 minutes
-	CodeLocked             = "locked"              // another run serves another box from this configuration
+	CodeLocked             = "locked"              // another run holds this configuration, and serves another box or gateway or does not say which
 	CodeStopped            = "stopped"             // a signal stopped the command before it finished
 	CodeInternal           = "internal"            // anything else
 )
