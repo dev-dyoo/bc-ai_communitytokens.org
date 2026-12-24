@@ -82,9 +82,13 @@ func TestUnitServes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, config := range []string{"", "/a/c.json", "/a b/c&d.json", "/a"} {
-				if got := unitServes(goos, unit, config); got != (config == installed) {
+			for _, config := range []string{"/a/c.json", "/a b/c&d.json", "/a"} {
+				if got := unitServes(goos, unit, config, false); got != (config == installed) {
 					t.Errorf("%s: a unit for %q serves %q: %v", goos, installed, config, got)
+				}
+				// As the default configuration, a unit runs it by naming it or by naming none.
+				if got := unitServes(goos, unit, config, true); got != (config == installed || installed == "") {
+					t.Errorf("%s: a unit for %q serves %q, the default: %v", goos, installed, config, got)
 				}
 			}
 		}

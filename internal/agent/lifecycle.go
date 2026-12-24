@@ -71,8 +71,8 @@ func (h lockHeld) String() string {
 }
 
 // restartText says what the open run serves, what the configuration names now, and how to restart
-// the agent so it serves that.
-func (h lockHeld) restartText(env Env, box, server string) string {
+// the agent so it serves that. supervised says that another program passes run its box token.
+func (h lockHeld) restartText(env Env, box, server string, supervised bool) string {
 	what := " is serving " + h.box + " on " + h.server
 	switch {
 	case h.box == "":
@@ -81,24 +81,29 @@ func (h lockHeld) restartText(env Env, box, server string) string {
 		what = " is serving " + h.box + ", and its lock file does not say on which gateway (ct-agent before 0.1.23 leaves that out)"
 	}
 	return fmt.Sprintf("%s%s. %s now names %s on %s. To serve that, restart ct-agent:\n%s", h, what, env.ConfigPath, box, server,
-		restartSteps(env))
+		restartSteps(env, supervised))
 }
 
 // restartSteps are the commands that restart the agent for this configuration: stop, which ends the
-// run whether a terminal or the service started it, then the installed service or run.
-func restartSteps(env Env) string {
+// run whether a terminal or the service started it, then the installed service or run. A plain run
+// may have no box token when a supervisor passes it, so then that program does the second step.
+func restartSteps(env Env, supervised bool) string {
 	exe, err := os.Executable()
 	if err != nil {
 		exe = "ct-agent"
 	}
-	config := env.ConfigPath
+	config, isDefault := env.ConfigPath, false
 	if def, err := DefaultConfigPath(); err == nil && config == def {
-		config = ""
+		config, isDefault = "", true
+	}
+	if supervised {
+		return "  " + agentCommand(runtime.GOOS, exe, "stop", config) +
+			"\nThen start ct-agent run again from the program that supervises it, which passes the box token with " + supervisorFlags + "."
 	}
 	service := ""
 	if home, err := os.UserHomeDir(); err == nil {
 		if path, err := serviceUnitPath(runtime.GOOS, home); err == nil {
-			if unit, err := os.ReadFile(path); err == nil && unitServes(runtime.GOOS, string(unit), config) { //nolint:gosec // G304: the agent's own service unit under the home folder
+			if unit, err := os.ReadFile(path); err == nil && unitServes(runtime.GOOS, string(unit), env.ConfigPath, isDefault) { //nolint:gosec // G304: the agent's own service unit under the home folder
 				_, service = installedServiceHint()
 			}
 		}
@@ -106,12 +111,12 @@ func restartSteps(env Env) string {
 	return restartCommands(runtime.GOOS, exe, config, service)
 }
 
-// unitServes reports whether a service unit that ServiceInstall wrote runs config; "" is the default
-// configuration.
-func unitServes(goos, unit, config string) bool {
+// unitServes reports whether a service unit that ServiceInstall wrote runs config. A unit that names
+// no configuration runs the default one, which isDefault says config is.
+func unitServes(goos, unit, config string, isDefault bool) bool {
 	switch {
-	case config == "":
-		return !strings.Contains(unit, "--config")
+	case !strings.Contains(unit, "--config"):
+		return isDefault
 	case goos == "darwin":
 		return strings.Contains(unit, "<string>"+xmlEscape(config)+"</string>")
 	}
@@ -122,21 +127,24 @@ func unitServes(goos, unit, config string) bool {
 // the installed service, "" for none. A unit file can be there with no service loaded from it, so run
 // follows it as the way out.
 func restartCommands(goos, exe, config, service string) string {
-	cmd := func(verb string) string {
-		s := shellWord(goos, exe) + " " + verb
-		if goos == "windows" && strings.HasPrefix(s, `"`) {
-			s = "& " + s // PowerShell runs a quoted path only after &
-		}
-		if config != "" {
-			s += " --config " + shellWord(goos, config)
-		}
-		return s
-	}
+	cmd := func(verb string) string { return agentCommand(goos, exe, verb, config) }
 	if service != "" {
 		return "  " + cmd("stop") + "\n  " + service +
 			"\nThe second command restarts the installed service. If it finds no service, run this in its place:\n  " + cmd("run")
 	}
 	return "  " + cmd("stop") + "\n  " + cmd("run")
+}
+
+// agentCommand is one ct-agent command as goos's shell takes it; config "" is the default one.
+func agentCommand(goos, exe, verb, config string) string {
+	s := shellWord(goos, exe) + " " + verb
+	if goos == "windows" && strings.HasPrefix(s, `"`) {
+		s = "& " + s // PowerShell runs a quoted path only after &
+	}
+	if config != "" {
+		s += " --config " + shellWord(goos, config)
+	}
+	return s
 }
 
 // shellWord quotes s for a POSIX shell, or for PowerShell on Windows, when it holds more than the

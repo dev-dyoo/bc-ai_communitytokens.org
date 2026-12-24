@@ -1071,7 +1071,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	env.report(enrolled)
 	// A run that is open with another box or gateway keeps serving that one.
 	if held, running, err := lockHolder(env.ConfigPath + ".lock"); err == nil && running && !held.serves(box, server) {
-		text := held.restartText(env, box, server)
+		text := held.restartText(env, box, server, env.NoSaveToken)
 		env.printf("\n%s%s\n", strings.ToUpper(text[:1]), text[1:])
 	}
 	return nil
@@ -1425,7 +1425,7 @@ func lockedOut(env Env, cfg Config, server string, held lockHeld) error {
 		env.report(&event.Stopped{Box: cfg.Box, Reason: event.ReasonAlreadyServing, Holder: held.String(), Config: env.ConfigPath})
 		return nil
 	}
-	return event.WithCode(event.CodeLocked, errors.New(held.restartText(env, cfg.Box, server)))
+	return event.WithCode(event.CodeLocked, errors.New(held.restartText(env, cfg.Box, server, cfg.TokenFromSupervisor || env.Token != "")))
 }
 
 // validBox reports whether s has a box name's characters, as the gateway names boxes: lowercase

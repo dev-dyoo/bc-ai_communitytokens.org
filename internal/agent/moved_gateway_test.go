@@ -187,11 +187,41 @@ func TestRestartNamesTheService(t *testing.T) {
 	if _, err = secondRun(t, env); err == nil || !strings.Contains(err.Error(), " stop\n  "+restart) {
 		t.Errorf("with the service installed: %v\nwant in it %q", err, restart)
 	}
+	// The same service, installed with the default path written out.
+	if err := ServiceInstall(Env{Out: &syncBuf{}, ConfigPath: env.ConfigPath}, "/bin/ct-agent"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = secondRun(t, env); err == nil || !strings.Contains(err.Error(), " stop\n  "+restart) {
+		t.Errorf("with the service installed for the default path by name: %v\nwant in it %q", err, restart)
+	}
 	if err := ServiceInstall(Env{Out: &syncBuf{}, ConfigPath: filepath.Join(home, "other.json")}, "/bin/ct-agent"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = secondRun(t, env); err == nil || strings.Contains(err.Error(), restart) {
 		t.Errorf("with a service for another configuration: %v", err)
+	}
+}
+
+// TestRestartUnderASupervisor: a plain run has no box token when a supervisor holds it, so the text
+// sends the person to that program and never prints the token.
+func TestRestartUnderASupervisor(t *testing.T) {
+	env, _ := newTestEnv(t, "")
+	if err := SaveConfig(env.ConfigPath, Config{Server: "https://frankfurt.example.org", Box: "sevslaptop",
+		TokenFromSupervisor: true, Models: []string{"m"}, EngineBaseURL: "http://127.0.0.1:9"}); err != nil {
+		t.Fatal(err)
+	}
+	holdLock(t, env.ConfigPath+".lock", "41 sevslaptop https://communitytokens.org\n")
+	env.Token = "ctt_from_the_supervisor"
+	_, err := secondRun(t, env)
+	if err == nil {
+		t.Fatal("the second run reported success")
+	}
+	text := err.Error()
+	if !strings.Contains(text, " stop --config ") || !strings.Contains(text, "from the program that supervises it") || !strings.Contains(text, supervisorFlags) {
+		t.Errorf("the text does not say how to restart: %s", text)
+	}
+	if strings.Contains(text, " run --config ") || strings.Contains(text, env.Token) {
+		t.Errorf("the text gives a command that cannot work, or the token: %s", text)
 	}
 }
 
