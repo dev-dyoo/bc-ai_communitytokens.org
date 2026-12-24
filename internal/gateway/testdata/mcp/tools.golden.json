@@ -131,7 +131,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List the Constellation of opted-in community gateways enrolled at this hub, with status, region, online box counts, capabilities, shared models, and public URLs.",
+    "description": "List the Constellation of opted-in community gateways enrolled at this hub, with status, declared place and coordinates, online box counts, capabilities, shared models, and public URLs.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},

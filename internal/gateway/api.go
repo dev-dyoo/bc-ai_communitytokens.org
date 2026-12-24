@@ -56,6 +56,7 @@ const (
 	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
 	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.orderPool)
 	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
+	settingGatewayPlace   = "gateway_place"         // the gateway's declared place as JSON, set by admin gateway-place (Gateway.gatewayPlaceNow)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
@@ -82,6 +83,9 @@ type Gateway struct {
 	nameAt       time.Time  // when nameSet was read; zero before the first read
 	nameSet      string     // the gateway_name setting as the settings table gave it at nameAt
 	donateSet    string     // the donate_url setting as the settings table gave it at donateAt
+	originsMu    sync.Mutex // held while the peers' addresses are read, so one read serves every dashboard in capTTL
+	originsAt    time.Time  // when origins was read; zero before the first read
+	origins      []string   // the peers the dashboard may read (peerOrigins)
 
 	hub   *Hub
 	proxy *Proxy
@@ -220,9 +224,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
-	if r.URL.Path == "/browser-node" || r.URL.Path == "/browser-node-worker.js" {
+	switch r.URL.Path {
+	case "/browser-node", "/browser-node-worker.js":
 		hd.Set("Content-Security-Policy", g.browserNodeCSP())
-	} else {
+	case "/dashboard":
+		hd.Set("Content-Security-Policy", g.dashboardCSP(context.WithoutCancel(r.Context())))
+	default:
 		hd.Set("Content-Security-Policy", g.csp())
 	}
 	hd.Set("Referrer-Policy", "no-referrer")
@@ -330,9 +337,13 @@ func (g *Gateway) boxURL(name string) string { return g.hostURL(name + "." + g.p
 
 // csp is the site's Content-Security-Policy: every resource from the site itself, and calls to
 // the boxes, which the page's Try it makes from the browser.
-func (g *Gateway) csp() string {
+func (g *Gateway) csp() string { return g.cspWith(nil) }
+
+// cspWith is csp with more origins the page may call. Each comes from validConstellationURL.
+func (g *Gateway) cspWith(origins []string) string {
+	connect := strings.Join(append([]string{"'self'", g.hostURL("*." + g.proxy.Domain)}, origins...), " ")
 	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
-		"media-src 'self' blob:; connect-src 'self' " + g.hostURL("*."+g.proxy.Domain) + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		"media-src 'self' blob:; connect-src " + connect + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
 // browserNodeCSP scopes WebAssembly instantiation ('wasm-unsafe-eval') and WebSocket / model weight
@@ -913,8 +924,10 @@ func (g *Gateway) cards(ctx context.Context, keep func(store.Box) bool) ([]cardV
 
 // listCards serves the cards; test boxes only with include_test=1. The boxes' rows are read on
 // each request, and their ledger totals, connection histories and badges through cardAggs,
-// together, at most once every 2 seconds.
+// together, at most once every 2 seconds. A page on any site may read the list, without
+// credentials: it is public, and another gateway's dashboard draws it on its map (ADR 0060).
 func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	withTest := includeTest(r)
 	cs, err := g.cards(sctx, func(b store.Box) bool { return withTest || !isTest(b.Name) })

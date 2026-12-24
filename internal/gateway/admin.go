@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   donate-url --clear       remove the setting, so the --donate-url flag's value (none if unset) applies
   gateway-name "TEXT"      name the gateway on the site: 1 to 40 letters, digits, spaces, hyphens and apostrophes (default Vancouver Community Gateway)
   gateway-name --clear     return to the default name
+  gateway-place "PLACE" LAT LON  declare where the gateway is, for the dashboard's map: a text of 1 to 64 characters, then degrees north and degrees east
+  gateway-place --clear    declare no place; the map then draws the gateway beside it
   disable-key ID           disable a key, by id or by the label the ledger shows
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
   box-off NAME             switch a box off: its agent is dropped within 15 s and refused with 503 until box-on; its card shows offline and its ledger rows stay
@@ -278,6 +281,25 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("gateway name set to %s\n", a)
+	case "gateway-place":
+		if len(rest) == 1 && rest[0] == "--clear" {
+			if err := st.SetSetting(ctx, settingGatewayPlace, ""); err != nil {
+				return err
+			}
+			return done("gateway place setting cleared\n")
+		}
+		p, err := parseGatewayPlace(rest)
+		if err != nil {
+			return fmt.Errorf("gateway-place: %w\n%s", err, AdminUsage)
+		}
+		b, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		if err := st.SetSetting(ctx, settingGatewayPlace, string(b)); err != nil {
+			return err
+		}
+		return done("gateway place set to %s (%v, %v)\n", p.Place, *p.Lat, *p.Lon)
 	case "disable-key":
 		a, err := arg()
 		if err != nil {

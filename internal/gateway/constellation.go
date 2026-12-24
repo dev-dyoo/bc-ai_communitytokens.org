@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -30,6 +32,10 @@ const (
 	constellationMaxHeartbeatBody = 16 << 10
 )
 
+// constellationHost is the host of a public address: labels of letters, digits and hyphens, joined
+// by dots. The dashboard's policy header names it (peerOrigins), so it holds nothing else.
+var constellationHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
 // ConstellationHeartbeat is the signed summary payload pushed by an opt-in community gateway's
 // beacon to the hub. It holds aggregate counts only: zero prompt text, zero keys, zero PII.
 type ConstellationHeartbeat struct {
@@ -37,6 +43,8 @@ type ConstellationHeartbeat struct {
 	Name           string   `json:"name"`
 	PublicURL      string   `json:"public_url"`
 	Location       string   `json:"location,omitempty"`
+	Lat            *float64 `json:"lat,omitempty"` // declared degrees north, with Lon or not at all: an older beacon sends neither
+	Lon            *float64 `json:"lon,omitempty"` // declared degrees east
 	Version        string   `json:"version,omitempty"`
 	OptInDashboard bool     `json:"opt_in_dashboard"`
 	OpenToMembers  bool     `json:"open_to_members"`
@@ -88,6 +96,8 @@ type ConstellationGatewayView struct {
 	Name          string   `json:"name"`
 	PublicURL     string   `json:"public_url"`
 	Location      string   `json:"location,omitempty"`
+	Lat           *float64 `json:"lat,omitempty"` // declared degrees north; absent with Lon when no place is declared
+	Lon           *float64 `json:"lon,omitempty"` // declared degrees east
 	Status        string   `json:"status"`
 	OpenToMembers bool     `json:"open_to_members"`
 	OnlineBoxes   int      `json:"online_boxes"`
@@ -157,8 +167,12 @@ func validConstellationURL(raw string, allowHTTP bool) (string, error) {
 	if host == "" {
 		return "", errors.New("public_url host is required")
 	}
+	ip := net.ParseIP(host)
+	if ip == nil && !constellationHost.MatchString(host) {
+		return "", errors.New("public_url host must be letters, digits, hyphens and dots")
+	}
 	if !allowHTTP {
-		if ip := net.ParseIP(host); ip != nil {
+		if ip != nil {
 			return "", errors.New("public_url must use a domain name")
 		}
 		if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || !strings.Contains(host, ".") {
@@ -166,8 +180,16 @@ func validConstellationURL(raw string, allowHTTP bool) (string, error) {
 		}
 	}
 	port := u.Port()
+	if port != "" || strings.HasSuffix(u.Host, ":") {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return "", errors.New("public_url port must be a number from 1 to 65535")
+		}
+	}
 	if port != "" && ((scheme == "https" && port != "443") || (scheme == "http" && port != "80")) {
 		return scheme + "://" + net.JoinHostPort(host, port), nil
+	}
+	if strings.Contains(host, ":") { // an IPv6 address
+		host = "[" + host + "]"
 	}
 	return scheme + "://" + host, nil
 }
@@ -389,6 +411,10 @@ func (g *Gateway) heartbeatConstellation(w http.ResponseWriter, r *http.Request)
 		}
 		pubURL = validated
 	}
+	if err := checkCoords(hb.Lat, hb.Lon); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if hb.OnlineBoxes < 0 {
 		hb.OnlineBoxes = 0
 	}
@@ -483,6 +509,9 @@ func (g *Gateway) constellationView(ctx context.Context) (ConstellationView, err
 		if p.HeartbeatJSON != "" {
 			_ = json.Unmarshal([]byte(p.HeartbeatJSON), &hb)
 		}
+		if checkCoords(hb.Lat, hb.Lon) != nil {
+			hb.Lat, hb.Lon = nil, nil
+		}
 		status := "offline"
 		lastHB := ""
 		if p.LastHeartbeatAt != nil {
@@ -506,6 +535,8 @@ func (g *Gateway) constellationView(ctx context.Context) (ConstellationView, err
 			Name:          p.Name,
 			PublicURL:     p.PublicURL,
 			Location:      p.Location,
+			Lat:           hb.Lat,
+			Lon:           hb.Lon,
 			Status:        status,
 			OpenToMembers: p.OpenToMembers,
 			OnlineBoxes:   onlineBoxes,
@@ -583,11 +614,15 @@ func (g *Gateway) selfConstellationView(ctx context.Context, now time.Time) (Con
 			tokens24h += t.PromptTokens + t.CompletionTokens + t.EquivalentTokens
 		}
 	}
+	place := g.gatewayPlaceNow(ctx)
 	return ConstellationGatewayView{
 		ID:            "self",
 		Self:          true,
 		Name:          g.gatewayNameNow(ctx),
 		PublicURL:     g.baseURL(),
+		Location:      place.Place,
+		Lat:           place.Lat,
+		Lon:           place.Lon,
 		Status:        "online",
 		OpenToMembers: true,
 		OnlineBoxes:   onlineBoxes,

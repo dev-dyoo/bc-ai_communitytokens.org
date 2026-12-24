@@ -20,18 +20,20 @@ import (
 // BeaconConfig holds a community steward's opt-in Constellation beacon credentials and settings.
 // Stored on disk with mode 0600; never logged or exposed on public routes.
 type BeaconConfig struct {
-	HubURL         string `json:"hub_url"`
-	LocalURL       string `json:"local_url"`
-	GatewayID      string `json:"gateway_id"`
-	Name           string `json:"name"`
-	PublicURL      string `json:"public_url"`
-	Location       string `json:"location,omitempty"`
-	OptInDashboard bool   `json:"opt_in_dashboard"`
-	OpenToMembers  bool   `json:"open_to_members"`
-	PublicKey      string `json:"public_key"`  // base64url 32-byte Ed25519 public key
-	PrivateKey     string `json:"private_key"` // base64url 32-byte Ed25519 seed
-	Token          string `json:"token"`       // ctg_... bearer token from hub enrollment
-	IntervalSec    int    `json:"interval_seconds,omitempty"`
+	HubURL         string   `json:"hub_url"`
+	LocalURL       string   `json:"local_url"`
+	GatewayID      string   `json:"gateway_id"`
+	Name           string   `json:"name"`
+	PublicURL      string   `json:"public_url"`
+	Location       string   `json:"location,omitempty"`
+	Lat            *float64 `json:"lat,omitempty"` // declared degrees north, with Lon or not at all
+	Lon            *float64 `json:"lon,omitempty"` // declared degrees east
+	OptInDashboard bool     `json:"opt_in_dashboard"`
+	OpenToMembers  bool     `json:"open_to_members"`
+	PublicKey      string   `json:"public_key"`  // base64url 32-byte Ed25519 public key
+	PrivateKey     string   `json:"private_key"` // base64url 32-byte Ed25519 seed
+	Token          string   `json:"token"`       // ctg_... bearer token from hub enrollment
+	IntervalSec    int      `json:"interval_seconds,omitempty"`
 }
 
 // BeaconEnrollOptions holds the inputs for enrolling a community gateway at a Constellation hub.
@@ -43,6 +45,7 @@ type BeaconEnrollOptions struct {
 	Name           string
 	PublicURL      string
 	Location       string
+	Lat, Lon       *float64 // the declared place in degrees, or neither
 	OptInDashboard bool
 	OpenToMembers  bool
 	Client         *http.Client
@@ -104,6 +107,9 @@ func EnrollBeacon(ctx context.Context, opts BeaconEnrollOptions) (BeaconConfig, 
 	if hubURL == "" {
 		return BeaconConfig{}, errors.New("hub URL is required")
 	}
+	if err := checkCoords(opts.Lat, opts.Lon); err != nil { // before the one-time invite is spent
+		return BeaconConfig{}, err
+	}
 	localURL := strings.TrimRight(strings.TrimSpace(opts.LocalURL), "/")
 	if localURL == "" {
 		localURL = "http://127.0.0.1:8080"
@@ -159,6 +165,8 @@ func EnrollBeacon(ctx context.Context, opts BeaconEnrollOptions) (BeaconConfig, 
 		Name:           strings.TrimSpace(opts.Name),
 		PublicURL:      strings.TrimRight(strings.TrimSpace(opts.PublicURL), "/"),
 		Location:       strings.TrimSpace(opts.Location),
+		Lat:            opts.Lat,
+		Lon:            opts.Lon,
 		OptInDashboard: out.OptInDashboard,
 		OpenToMembers:  openMem,
 		PublicKey:      pubB64,
@@ -177,6 +185,9 @@ func PushBeaconHeartbeat(ctx context.Context, cfg BeaconConfig, client *http.Cli
 	priv, err := cfg.privateKey()
 	if err != nil {
 		return ConstellationHeartbeat{}, err
+	}
+	if err := checkCoords(cfg.Lat, cfg.Lon); err != nil {
+		return ConstellationHeartbeat{}, fmt.Errorf("beacon config: %w", err)
 	}
 	hc := beaconHTTPClient(client)
 	localURL := strings.TrimRight(strings.TrimSpace(cfg.LocalURL), "/")
@@ -218,6 +229,8 @@ func PushBeaconHeartbeat(ctx context.Context, cfg BeaconConfig, client *http.Cli
 		Name:           name,
 		PublicURL:      cfg.PublicURL,
 		Location:       cfg.Location,
+		Lat:            cfg.Lat,
+		Lon:            cfg.Lon,
 		Version:        self.Version,
 		OptInDashboard: cfg.OptInDashboard,
 		OpenToMembers:  cfg.OpenToMembers,
