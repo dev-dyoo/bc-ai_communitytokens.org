@@ -205,6 +205,14 @@ func TestChatVoiceTurns(t *testing.T) {
 		m.say("Tell me about the docks")
 		m.heardAgain("See a link to example.com or the guide. Dock, Year. North, 1912. Use snake_case_names.")
 	})
+	step("a play aloud", func(t *testing.T) {
+		m.set(func() { m.answer = "[Alice]: Hello Bob!\n[Bob]: Hi Alice.\n\n[1]: https://example.net/ref" })
+		m.say("Write a play")
+		m.heardAgain("[Alice]: Hello Bob! [Bob]: Hi Alice.")
+		if strings.Contains(m.said(), "example.net") {
+			t.Errorf("a reference link was read out: %q", m.said())
+		}
+	})
 	step("a worded answer stays", func(t *testing.T) {
 		m.set(func() { m.answer = "The winner is Ann." })
 		p.send("draw a winner from these names: Ann, Bob", true)
@@ -212,8 +220,8 @@ func TestChatVoiceTurns(t *testing.T) {
 		if n := len(m.boxesCalled("image")); n != 0 {
 			t.Errorf("%d image calls replaced a worded answer", n)
 		}
-		m.set(func() { m.answer = "I’m a text model, so I can’t draw images." })
-		p.send("Draw the second one instead", true)
+		m.set(func() { m.answer = "I'm not capable of generating images." })
+		p.send("Draw a picture of my cat", true) // a refusal, whatever its words, does not end the request
 		p.wait("an image in place of a refusal", jsImages+` === 1`+ready, 10*time.Second)
 		m.set(func() { m.answer = "[[GENERATE_IMAGE: a small green dragon named Fern]]" })
 		p.send("Draw the dragon from your story", true)

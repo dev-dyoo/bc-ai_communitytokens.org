@@ -19,7 +19,9 @@ The measured boxes answer at 15.6 to 141.9 tokens a second (#286). A full 1,536-
 ## Decision
 
 - **A plain request for an image or a video goes straight to the box that makes it**, typed or spoken, with no chat call first. The page reads the words itself (`detectDirectMediaIntent`). Questions, refusals and figures of speech go to chat. The person's words are the prompt.
-- **A request with any doubt goes to chat first, with the history.** That covers words that lean on the conversation ("the second one", "his house", "again"), an earlier sentence in the same message, wordings that can mean text or a choice ("draw a winner", "draw me a schedule"), and, once a conversation has turns, "the" or a name in the request. The chat model's own request for an image is carried out. An answer in words stays on the page. The page makes the image from the person's words only when the model says it cannot, or answers with nothing.
+- **A request with any doubt goes to chat first, with the history.** The chat model's own request for an image is carried out. What happens to an answer in words depends on the doubt:
+  - The doubt is where the subject comes from: "the second one", "his house", "a more detailed version", or, once a conversation has turns, "the", a name, or a subject with no article ("draw rex"). The person wants an image all the same, so the page makes one from their words after the answer, whatever the answer says.
+  - The words can mean text, a choice or a second task: "draw a winner", "draw me a schedule", "help me draw a cat", "tell me about the harbour, then draw a boat". The answer stays. The page makes the image only when the answer is a refusal or is empty.
 - **A panel works to a deadline.** Once 2 replies are in, the other boxes get 8 s more. At 45 s the page goes on with any reply in hand. With none, it takes the first to come until 150 s, past the 100 s of the slowest full reply. A panel of one box gets the same 150 s. The page ends the calls still open and names those boxes as too slow. One reply is shown as that box's own answer.
 - **The consensus goes to the box that replied first**, among those whose context holds the replies. A box that gives nothing in 45 s, or fails, passes it to the next, for 3 boxes at most. After that the page shows the replies.
 - **The panel leaves full boxes out** when 3 or more others have a free slot, and asks each box for a chat model by the gateway's rule.
@@ -44,7 +46,8 @@ The measured boxes answer at 15.6 to 141.9 tokens a second (#286). A full 1,536-
 - An image or video that failed or was stopped leaves the history, as a failed chat does. Before, the history said it was made.
 - An image or video asked for with Try again enters the history once it is made, as a first try does.
 - A request sent to chat for doubt costs one chat round. A wrong direct route would give a picture in place of words, so the page leans to chat.
-- A chat model that answers an unclear image request in words, with no refusal, leaves the person without an image. They can ask again in plain words.
+- A request that can mean text, answered in words, leaves the person without an image. They can ask again in plain words.
+- A follow-up the chat model answers in words gets an image from the person's own words, such as "the second one", which may miss the subject. The answer in words gives way to it.
 - A chat with a cold load or a long prompt can pass 120 s to its first token (#282). In voice it then ends as a failure with Try again.
 - A spoken video request that hangs lasts up to the gateway's 30 minutes. The stage says what it is doing, and Stop ends it.
 - A request for two or more images makes one, since the page asks for one at a time.

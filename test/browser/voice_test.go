@@ -423,7 +423,7 @@ func TestChatMediaIntentSkipsChatRound(t *testing.T) {
 	m.never("box-chat chat")
 	p.send("Hey, can you draw me a red fox?", true)
 	p.wait("the image", jsImages+` === 1`, 15*time.Second)
-	p.send("Make a short video of waves", true)
+	p.send("Make a short video of a wave", true)
 	p.wait("the video", jsConvo+`.querySelectorAll(".media-video").length === 1`, 15*time.Second)
 	if got := m.boxesCalled("chat"); len(got) != 0 {
 		t.Errorf("chat calls went to %v, want none", got)
@@ -435,7 +435,7 @@ func TestChatMediaIntentSkipsChatRound(t *testing.T) {
 	m.mu.Lock()
 	body := m.calls[0].body
 	m.mu.Unlock()
-	for _, want := range []string{"Hey, can you draw me a red fox?", "[Generated image: red fox]", "[Generated video: waves]"} {
+	for _, want := range []string{"Hey, can you draw me a red fox?", "[Generated image: red fox]", "[Generated video: a wave]"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the history sent to chat lacks %q: %s", want, body)
 		}

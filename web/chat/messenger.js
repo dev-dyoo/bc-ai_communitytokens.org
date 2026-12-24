@@ -3580,9 +3580,10 @@
       return String(md)
         .replace(/```[\s\S]*?```/g, " code block. ")
         .replace(/`([^`]+)`/g, "$1")
-        .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-        .replace(/^[ \t]*\[[^\]]+\]:[ \t]*\S+.*$/gm, "") // where a reference link points
-        .replace(/\[([^\]]+)\](?:\([^)]*\)|\[[^\]]*\])/g, "$1")
+        .replace(/!\[[^\]]{0,500}\]\([^)]*\)/g, "")
+        .replace(/[ \t]+/g, " ")
+        .replace(/^ ?\[[^\]\n]{1,500}\]: ?<?(?:https?:\/\/|www\.|mailto:).*$/gim, "") // where a reference link points
+        .replace(/\[([^\]]{1,500})\](?:\([^)]*\)|\[[^\]]{0,500}\])/g, "$1")
         .replace(/<?\bhttps?:\/\/(?:www\.)?([^\s/?#:>)\]|]+)[^\s>)\]|]*?(?=[.,;:!?]*(?:[\s>)\]|]|$))>?/gi, "a link to $1")
         .replace(/^[ \t]*\|?(?:[ \t]*:?-{2,}:?[ \t]*\|)+(?:[ \t]*:?-{2,}:?)?[ \t]*$/gm, "")
         .replace(/^[ \t]*\|(.*?)\|?[ \t]*$/gm, (row, cells) => cells.split("|").map((c) => c.trim()).filter(Boolean).join(", ") + ".")
@@ -4934,24 +4935,26 @@
     }
 
     // detectDirectMediaIntent finds a request to make an image or a video in a typed or transcribed
-    // message: { kind, prompt, sure }, or null when the message is for the chat model. talked says
-    // the conversation has turns. sure means the message is a plain request that stands on its own,
-    // so the page makes the image with no chat call first. Any doubt makes it unsure: the chat model
-    // answers first, with the history, and the page makes the image only when the model asks for it
-    // or refuses. Questions, refusals ("don't draw") and figures of speech ("draw a conclusion",
-    // "a picture frame store") give null.
+    // message: { kind, prompt, sure, words }, or null when the message is for the chat model. talked
+    // says the conversation has turns. sure means a plain request that stands on its own, so the page
+    // makes the image with no chat call first. Any doubt sends it to the chat model first, with the
+    // history, for a better prompt. words marks a request that can mean text, a choice or a second
+    // task: an answer in words stays. Without it, the person wants an image whatever the model says,
+    // and the page makes one after the answer. Questions, refusals ("don't draw") and figures of
+    // speech ("draw a conclusion", "a picture frame store") give null.
     function detectDirectMediaIntent(text, talked) {
-      const raw = String(text || "").trim().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+      const raw = String(text || "").trim().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ")
+        .replace(/\b(images?|pictures?|photos?|videos?|drawings?|paintings?) for (?:me|us) (?=(?:of|about|showing|with)\b)/i, "$1 ");
       if (!raw || raw.startsWith("/")) {
         return null;
       }
       const clean = (s) => String(s || "").trim().replace(/[\s,.;:!?]+$/, "").replace(/[\s,.;:!?]+(?:please|thanks|thank you)$/i, "")
         .replace(/\s+for (?:me|us)$/i, "").trim();
-      const VERBS = "create|generate|make|draw|paint|sketch|render|illustrate|design|animate|produce|making|drawing|creating|generating|painting|sketching|designing";
+      const VERBS = "create|generate|make|draw|paint|sketch|render|illustrate|design|animate|produce|making|drawing|creating|generating|painting|sketching|designing|whip up|put together";
       const COUNT = "two|three|four|five|six|seven|eight|nine|ten|\\d+|several|a few|a couple of";
       const PLAIN = "new|nice|cool|quick|short|good|great|small|little|simple";
-      const GREET = "hey|hi|hello|good (?:morning|afternoon|evening)|ok|okay|so|um|uh|well|yes|yeah|yep|sure|great|cool|thanks|thank you|now|and|then|please|alright|right";
-      const ASK = "\\b(" + VERBS + "|do(?= an? )|show me|let me see|give me|get me|i(?:'d| would) (?:like|love)(?: to (?:see|have|get))?|i (?:like|want|need)(?: to (?:see|have|get))?|(?:can|could|may) (?:i|we) (?:please )?(?:get|have|see))\\s+(?:me\\s+|us\\s+)?";
+      const GREET = "(?:hey|hi|hello)(?: there)?|good (?:morning|afternoon|evening)|ok|okay|so|um|uh|well|yes|yeah|yep|sure|great|cool|thanks|thank you|now|and|then|please|alright|right";
+      const ASK = "\\b(" + VERBS + "|do(?= an? )|show me|let me see|give me|get me|i(?:'d| would) (?:like|love)(?: to (?:see|have|get))?|i (?:like|want|need)(?: to (?:see|have|get))?|(?:can|could|may) (?:i|we) (?:please )?(?:get|have|see)|let's have)\\s+(?:me\\s+|us\\s+)?";
       const DET = "((?:an?|some|another|" + COUNT + ")\\s+)?";
       // Up to four describing words, none of which starts a new phrase.
       const DESCRIBE = "((?:(?!(?:an?|the|my|your|our|his|her|its|their|this|that|these|those|of|for|about|to|from|in|on|at|with|and|or|but)\\b)[\\w'-]+\\s+){0,4}?)";
@@ -4989,9 +4992,6 @@
           if (!/^(?:an?|two|three|four|five|my)\s/i.test(rest)) {
             return null; // "paint a picture of the economy"
           }
-          if (verb === "paint") {
-            sure = false;
-          }
         }
         if (kind === "video" && /^(?:paint|sketch|illustrate|show|give|get|can|could|may)|\bsee$/.test(verb)) {
           sure = false; // "show me a video" can ask for one that exists
@@ -5000,7 +5000,7 @@
           sure = false;
         }
         const whole = described || !plainNoun || !rest;
-        return { sure: sure, prompt: clean(whole ? (described ? described + " " : "") + noun + (rest ? " " + (link ? link[1] + " " : "") + rest : "") : rest) };
+        return { sure: sure, subject: rest, prompt: clean(whole ? (described ? described + " " : "") + noun + (rest ? " " + (link ? link[1] + " " : "") + rest : "") : rest) };
       };
 
       let best = null; // the first request in the message: { at, kind, prompt, sure }
@@ -5017,22 +5017,22 @@
         }
         const got = request(m, kind);
         if (got || !/^(?:draw|sketch)/i.test(m[1])) {
-          best = { at: at, end: m[1] ? at : raw.length, kind: kind, prompt: got ? got.prompt : "", sure: Boolean(got) && got.sure };
+          best = { at: at, end: m[1] ? at : raw.length, kind: kind, verb: m[1], subject: got ? got.subject : "", prompt: got ? got.prompt : "", sure: Boolean(got) && got.sure };
         }
       }
       const d = /\b(draw|paint|sketch|illustrate|drawing|painting|sketching)\s+(me\s+|us\s+)?(an?\s+)?(.+)$/i.exec(raw);
       if (d && (!best || d.index < best.at)) {
         const verb = d[1].toLowerCase();
         const prompt = clean(d[4]);
-        const start = Boolean(d[2] || d[3]) || new RegExp("^(?:the|my|our|some|" + COUNT + ")\\s", "i").test(prompt);
+        const named = Boolean(d[2] || d[3]) || new RegExp("^(?:the|my|our|some|" + COUNT + ")\\s", "i").test(prompt);
         // Words that follow "draw" or "sketch" when it means something else.
         if (/^(?:on|upon|from|up|out|down|back|near|in|into|away|off|closer|attention|breath|blood|lots|straws)\b/i.test(prompt) ||
           /^(?:(?:the|my|your|our|some|any)\s+)?(?:\w+\s+){0,2}(?:conclusions?|comparisons?|parallels?|distinctions?|contrasts?|inferences?|lessons?|insights?|analog(?:y|ies)|lines? (?:between|under|in the sand)|strategy|roadmap|proposal|arguments?|differences?|points?|concepts?|benefits?|importance)\b/i.test(prompt) ||
           /^(?:(?:the|my|your|our|big|deep|large|good)\s+)?(?:blank|crowd|bath|breath|salary)$/i.test(prompt) ||
-          ((!start || /^illustrate/.test(verb) && !d[2] && !d[3]) && /^(?:illustrate|drawing|painting|sketching)/.test(verb))) {
+          ((!named || /^illustrate/.test(verb) && !d[2] && !d[3]) && /^(?:illustrate|drawing|painting|sketching)/.test(verb))) {
           return null;
         }
-        best = { at: d.index, kind: "image", prompt: prompt, sure: start && (/^(?:draw|sketch)/.test(verb) || Boolean(d[2])) };
+        best = { at: d.index, kind: "image", prompt: prompt, sure: named || /^(?:draw|paint|sketch)$/.test(verb), alone: true, article: Boolean(d[3]) };
       }
       if (!best || best.prompt.length < 3 || MEDIA.test(best.prompt) || /^(?:please|thanks|thank you)$/i.test(best.prompt)) {
         return null;
@@ -5060,27 +5060,44 @@
         .replace(/[.!?] it (?=(?:should|must|has|is|needs|can)\b)/gi, " ")
         .replace(/\bthat (?=(?:is|are|has|have|says|reads|looks|was|can|does|shows|wears)\b)/gi, " ");
       const first = best.prompt;
-      const leans = /\b(?:this|these|those|that|it|you|your|our|my|me|him|them|he|she|they|again|too|also|instead|same|another|other|else|something|anything)\b/i.test(said.replace(new RegExp("^(?:" + VERBS + "|show|give|get)\\s+me\\b", "i"), "")) ||
+      const leans = /\b(?:version|more|both|all|described|before|earlier|close-?ups?|similar)\b/i.test(first) ||
+        /\b(?:this|these|those|that|it|you|your|our|my|me|him|them|he|she|they|again|too|also|instead|same|another|other|else|something|anything)\b/i.test(said.replace(new RegExp("^(?:" + VERBS + "|show|give|get)\\s+me\\b", "i"), "")) ||
         /(?:^(?:.*\bof )?|\b(?:for|about|from|in|on|at|to|with|by|like|beside|near|around|over|under)\s+)(?:his|her|its|their)\b/i.test(first) ||
         (/\b(?:his|her|its|their)\b/i.test(own) && !new RegExp("\\b(?:an?|some|" + COUNT + ")\\s.*\\b(?:his|her|its|their)\\b", "i").test(own)) ||
         /\bthe (?:\w+ )?(?:first|second|third|fourth|fifth|last|previous|next|main|rest|one|story|plot|scene|character|option|answer|image|picture|photo|video|poem|message)\b|\bthe above\b/i.test(own) ||
         /\bone$|\b(?:better|bigger|smaller|darker|brighter|different)\b/i.test(first) || /\bnext\b(?! to\b)/i.test(first) || /^(?:what|how|who|where|why|when|him|her)\b/i.test(first);
-      const worded = /^(?:\w+\s+){0,3}(?:names?|numbers?|winners?|cards?|lists?|schedules?|budgets?|letters?|will|essays?|plots?|solutions?|proofs?|code|connections?|links?|morals?|audience|traffic|tickets?|plans?|outlines?|timelines?|ideas?|story|stories|poems?|recipes?|emails?|tables?|sentences?|paragraphs?|summary|equations?|random|typical|average|ideal)\b/i.test(first) ||
-        /\b(?:charts?|graphs?|diagrams?|flow ?charts?|docker|container|disk|iso|backup|boot|training|tutorial|marketing|promo(?:tional)?|profile)\b/i.test(first) ||
-        /\b(?:between|or|then|explains?|why|how)\b|\bfrom (?:this|these|the)\b/i.test(first) ||
-        /\band (?:calculate|compute|count|find|solve|work out|write|tell|give|describe|list|say|read|compare|translate|summari[sz]e|send|email|post|save|show|label|what|who|when|where|do|does|can|could|is|are)\b/i.test(first) ||
-        /\b(?:(?:in|as|using)\s+(?:(?:an?|plain|pure|some)\s+)?|with\s+(?:(?:plain|pure)\s+)?)(?:svg|ascii|html|css|code|python|javascript|canvas|mermaid|latex|markdown|emojis?|text|words|characters)\b/i.test(own) ||
+      // Words that follow "draw" or "sketch" when it means writing, a choice or a room to paint. After
+      // "a picture of" the same words name what the picture shows.
+      const listed = Boolean(best.alone) && (/^(?:(?:the|my|some) )?(?:(?!(?:\w+ing|who|that|with|and|an?|the|on|in|at|by|for|from|to|under)\b)\w+ ){0,3}(?:names?|numbers?|winners?|cards?|lists?|schedules?|budgets?|letters?|essays?|plots?|solutions?|proofs?|code|connections?|links?|morals?|tickets?|plans?|outlines?|timelines?|ideas?|story|stories|poems?|recipes?|emails?|tables?|sentences?|paragraphs?|summary|equations?|contracts?|agreements?|invoices?|bill of|business model|hands? of)\b/i
+        .test(first.replace(/\b(?:birthday|christmas|holiday|greetings?|wedding|anniversary|valentine's|thank you|business) cards?\b/gi, " ")) ||
+        /^(?:the line at|will)\b/i.test(first) ||
+        /^(?:\w+ )?(?:inspiration|strength|power|energy|water|money|audience|traffic|customers|visitors|voters|criticism|interest|support|boundaries)(?: (?:from|to|in|on|for|out|into|away|towards?)\b|$)/i.test(first) ||
+        (/^paint/i.test(own) && /^(?:the |my |our )?(?:walls?|rooms?|fences?|ceilings?|nails|house)\b(?! of\b)/i.test(first)));
+      const worded = listed ||
+        /\b(?:charts?|graphs?|diagrams?|flow ?charts?|docker|container|disk|iso|backup|boot)\b/i.test(first) ||
+        /\b(?:and|then) (?:calculate|compute|count|find|solve|work out|write|tell|give|describe|list|say|read|compare|translate|summari[sz]e|explain|send|email|post|save|show|label|what|who|when|where|do|does|can|could|is|are)\b/i.test(first) ||
+        /\b(?:(?:in|as|using)\s+(?:(?:an?|plain|pure|some)\s+)?|with\s+(?:(?:plain|pure)\s+)?)(?:svg|ascii|html|css|code|python|javascript|canvas|mermaid|latex|markdown|emojis?|text|words|characters)\b/i.test(own);
+      // A sentence before or after the request that asks for something else, or takes it back, and an
+      // opening that reports a request or asks for help with one ("help me draw").
+      const other = /\b(?:tell|write|translate|explain|describe|list|give|say|read|compare|summari[sz]e|calculate|find|what(?! an?\b)|who|why|how|when|where)\b|\?/i;
+      const trailing = (/[.!?]\s+(.+)$/.exec(own) || ["", ""])[1];
+      const task = other.test(earlier.replace(/\bhow are you\b\??/i, "")) || other.test(trailing) || /\b(?:never mind|don't|do not|cancel|stop)\b/i.test(trailing) || /^i like$/i.test(best.verb || "") ||
+        (!polite && /\b(?:write|code|tell|explain|describe|give|help|helped|asked|asks|told|says?|said|try|tried|trying|learn|learning|teach|i|he|she|they|we)\b/i.test(lead));
+      const doubt = /\b(?:between|or|then|explains?|why|how|random|typical|average|ideal|training|tutorial|marketing|promo(?:tional)?|profile)\b|\bfrom (?:this|these|the)\b/i.test(first) ||
         /[.!?]\s+(?!(?:it (?:should|must|has|is|needs|can)|make it|use|please|thanks?)\b)\w/i.test(own);
-      // In a conversation "the" and a name can point back at what was said. A place after "in" does not.
+      // In a conversation "the", a name, or a subject with no article can point back at what was said.
+      // A place after "in" does not.
       const points = Boolean(talked) &&
         (/\bthe\b/i.test(own.replace(/\b(?:in|at|on) the (?:snow|rain|sun|woods|forest|sky|sea|ocean|beach|desert|city|dark|night|air|water|wind|mountains|morning|evening)\b|\bthe background\b/gi, " ")) ||
-          /[a-z0-9,'"] [A-Z][a-z]/.test(own.replace(/\b(?:in|at|near) [A-Z]\w+/g, " ")));
-      return { kind: best.kind, prompt: first, sure: best.sure && alone && !leans && !worded && !points };
+          /[a-z0-9,'"] [A-Z][a-z]/.test(own.replace(/\b(?:in|at|near) [A-Z]\w+/g, " ")) ||
+          !(best.article || new RegExp("^(?:for\\s+|with\\s+)?(?:an?|the|some|" + COUNT + ")\\s", "i").test(best.subject || first)));
+      const words = worded || task;
+      return { kind: best.kind, prompt: first, sure: best.sure && alone && !leans && !words && !doubt && !points, words: words };
     }
 
     // looksLikeMediaRefusal reports whether a chat answer says the model cannot make pictures.
     function looksLikeMediaRefusal(answer) {
-      return /\b(?:cannot|can't|unable to|not able to|do not have|don't have|text-only|language model)\b[\s\S]{0,80}\b(?:image|images|picture|pictures|draw|generate|video|videos|visual|media)\b/i.test(String(answer || "").replace(/\u2019/g, "'"));
+      return /\b(?:cannot|can't|unable to|not (?:able|capable|equipped|designed|built)|won't be able|lack|do(?: not|n't) (?:have|generate|create|make|draw|produce)|no way to|text-(?:only|based)|language model)\b[\s\S]{0,80}\b(?:images?|pictures?|draw|generate|videos?|visuals?|visual|media)\b/i.test(String(answer || "").replace(/\u2019/g, "'"));
     }
 
     // ---- Portable conversations (#28) & portable AI personas (#29) ----
@@ -6270,10 +6287,12 @@
             return;
           }
         }
-        // An answer in words stays, unless the model asked for the image or said it cannot make one.
+        // The image the model asked for comes first, then the one the person asked for. Where the
+        // person's words can mean text, an answer in words stays unless it is a refusal.
+        const wanted = attached.length === 0 ? detectDirectMediaIntent(text, convo.turns.length > 0) : null;
         const mediaReq = (directive && (directive.kind === "image" || directive.kind === "video"))
           ? directive
-          : (attached.length === 0 && (!answer.trim() || looksLikeMediaRefusal(answer)) ? detectDirectMediaIntent(text, convo.turns.length > 0) : null);
+          : (wanted && (!wanted.words || !answer.trim() || looksLikeMediaRefusal(answer)) ? wanted : null);
         const mediaCap = mediaReq ? (mediaReq.kind === "video" ? "videos" : "images") : "";
         if (mediaReq && poolHasCap(mediaCap)) {
           if (answerEl && answerEl.parentElement) {
