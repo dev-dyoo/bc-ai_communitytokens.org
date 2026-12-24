@@ -1,6 +1,6 @@
 # Deployment
 
-Community Tokens runs on one small rented server in the Canadian region of Amazon Web Services, where Caddy answers the internet and the gateway keeps the cards, the ledger and the database. A producer's laptop runs ct-agent, which dials out to that server; the gateway sends consumers' chat calls down that connection, and ct-agent passes them to the language model on the same laptop, so the laptop needs no open port. New versions reach the server through one script on the operator's computer, which backs up the database before the switch and, when the new version fails its health check, switches back by itself to the release before it, if there is one. Each night, once a bucket is set up, the server also sends a copy of the database to S3, where the server itself can add copies and can neither read nor delete them.
+The Community Tokens hub runs on one small rented server in the Canadian region of Amazon Web Services, where Caddy answers the internet and the gateway keeps the cards, the ledger and the database. A producer's laptop runs ct-agent, which dials out to that server; the gateway sends consumers' chat calls down that connection, and ct-agent passes them to the language model on the same laptop, so the laptop needs no open port. New versions reach the server through one script on the operator's computer, which backs up the database before the switch and, when the new version fails its health check, switches back by itself to the release before it, if there is one. Each night, once a bucket is set up, the server also sends a copy of the database to S3, where the server itself can add copies and can neither read nor delete them.
 
 Community Tokens is an initiative under the Economy of Wisdom Foundation, a not-for-profit society. This page is the deployment view of the architecture set; [README.md](README.md) lists the other pages. The programs on the host are described in [2-containers.md](2-containers.md), the gateway's insides in [3-components-gateway.md](3-components-gateway.md), the agent's in [3-components-agent.md](3-components-agent.md), and the checks a commit passes before it can ship in [7-delivery-and-gates.md](7-delivery-and-gates.md).
 
@@ -8,13 +8,13 @@ File paths that start with `/` are on the gateway host; file paths that start wi
 
 ## One set of scripts, several gateways
 
-This page describes the hub, the one gateway that runs today. The scripts work on it unless `--target NAME` names another ([ADR 0062](../adr/0062-regional-gateways-from-one-set-of-scripts.md)).
+Three gateways run today. This page describes the hub, and the table below gives what differs on the others. The scripts work on the hub unless `--target NAME` names another ([ADR 0062](../adr/0062-regional-gateways-from-one-set-of-scripts.md)).
 
 | Gateway | Target | Region | Address | Facts in | Status |
 |---|---|---|---|---|---|
 | Vancouver, the hub | none | `ca-central-1` | `communitytokens.org`, also `vancouver.communitytokens.org` | `deploy/aws/infra.env`, `deploy/aws/backup.env` | Running |
-| Frankfurt | `frankfurt` | `eu-central-1` | `frankfurt.communitytokens.org` | `deploy/aws/frankfurt.env`, `deploy/aws/frankfurt.backup.env` | Planned |
-| Singapore | `singapore` | `ap-southeast-1` | `singapore.communitytokens.org` | `deploy/aws/singapore.env`, `deploy/aws/singapore.backup.env` | Planned |
+| Frankfurt | `frankfurt` | `eu-central-1` | `frankfurt.communitytokens.org` | `deploy/aws/frankfurt.env`, `deploy/aws/frankfurt.backup.env` | Running since 24 December 2026 |
+| Singapore | `singapore` | `ap-southeast-1` | `singapore.communitytokens.org` | `deploy/aws/singapore.env`, `deploy/aws/singapore.backup.env` | Running since 24 December 2026 |
 
 A target's gateway has the same parts as the hub, on its own server, with these differences:
 
