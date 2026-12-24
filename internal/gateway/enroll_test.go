@@ -497,6 +497,9 @@ func TestBoxNameRules(t *testing.T) {
 		"dl":                    "3 to 32 characters",
 		"agent":                 "reserved",
 		"status":                "reserved",
+		"vancouver":             "reserved",
+		"frankfurt":             "reserved",
+		"singapore":             "reserved",
 	} {
 		r := e.start(inv, name, "")
 		if r.status != 400 {

@@ -4,7 +4,7 @@ Community Tokens, an initiative under the Economy of Wisdom Foundation, a not-fo
 
 This page is level 2 of the C4 set. [1-system-context.md](1-system-context.md) draws Community Tokens as one box; this page opens that box and shows the programs and data stores inside it, the programs on each producer's computer, and every connection between them. [README.md](README.md) lists the whole set.
 
-The containers below are the ones that run today, on one gateway. The plan for one gateway per community, linked to each other, is in [Direction: community gateways](1-system-context.md#direction-community-gateways). The planned direction for opt-in task allocation with a content-blind gateway is in [10-opt-in-task-allocation.md](10-opt-in-task-allocation.md) and [ADR 0029](../adr/0029-content-blind-gateway-and-opt-in-task-creation-nodes.md).
+The containers below are the ones that run today, on one gateway. Another city's gateway has the same containers on a server of its own, and one more: `ct-beacon.service`, which sends the hub a signed heartbeat ([ADR 0062](../adr/0062-regional-gateways-from-one-set-of-scripts.md)); the Frankfurt and Singapore gateways are planned. The plan for one gateway per community, linked to each other, is in [Direction: community gateways](1-system-context.md#direction-community-gateways). The planned direction for opt-in task allocation with a content-blind gateway is in [10-opt-in-task-allocation.md](10-opt-in-task-allocation.md) and [ADR 0029](../adr/0029-content-blind-gateway-and-opt-in-task-creation-nodes.md).
 
 ## The containers in one picture
 
@@ -83,7 +83,7 @@ Each table gives the container's technology, what it is responsible for, what it
 |---|---|---|
 | Technology | Caddy 2.11.9 for linux/arm64, installed from a release pinned by SHA-256 and SHA-512, run by systemd as user `caddy` | `deploy/remote.sh:41-46`, `deploy/caddy.service:11-15` |
 | Responsibility | Holds the TLS certificates and terminates HTTPS for `communitytokens.org` and every box host; forwards each request for the apex or a box host to the gateway; answers `www.communitytokens.org` itself with a 301 to the apex, so that host never reaches the gateway; deletes secret headers and the `code` query parameter from its own log lines, and keeps no access log | `deploy/Caddyfile:21-57` |
-| Listens on | TCP 443 and TCP 80 on the host's addresses, the one privilege its unit keeps; HTTP/1.1 and HTTP/2, with HTTP/3 off because UDP 443 is closed; its admin API on the socket `/run/caddy/admin.sock` | `deploy/caddy.service:27-29`, `deploy/Caddyfile:5`, `deploy/Caddyfile:16-19`, `deploy/aws/create-infra.sh:39-40` |
+| Listens on | TCP 443 and TCP 80 on the host's addresses, the one privilege its unit keeps; HTTP/1.1 and HTTP/2, with HTTP/3 off because UDP 443 is closed; its admin API on the socket `/run/caddy/admin.sock` | `deploy/caddy.service:27-29`, `deploy/Caddyfile:5`, `deploy/Caddyfile:16-19`, `deploy/aws/create-infra.sh:218-219` |
 | Talks to | The gateway's public listener `127.0.0.1:8080`, for the apex and every other `https://` host, with `flush_interval -1` so a streamed answer passes through as it arrives. The gateway's internal listener, `http://127.0.0.1:8081/internal/tls-ask`, before it gets a certificate for a box host. Let's Encrypt over ACME, with no account email | `deploy/Caddyfile:7-14`, `deploy/Caddyfile:38-42`, `deploy/Caddyfile:49-57` |
 | Data it holds | Certificates and ACME account keys in `/var/lib/caddy`, mode 0700 | `deploy/caddy.service:2-3`, `deploy/caddy.service:22-23` |
 
@@ -98,6 +98,20 @@ Each table gives the container's technology, what it is responsible for, what it
 | Data it holds | In memory, gone on restart: each box's agent connection, latest card, calls running (2 slots a box) and calls waiting (20 at most, for 90 s at most); each key's chat calls in the last minute and the last 24 hours (120 and 2000 by default); 2-second caches of `/api/stats` and of card totals, and the answer cap and the limit for calls that think as last read from the settings (read again at most every 2 seconds); each box, model and kind of work's performance score with the ledger sums behind it, and the calls of the last 7 days (new ledger rows are read every 15 seconds in the background, `internal/gateway/performance.go`). In the binary: the web pages, embedded at build time | `internal/gateway/hub.go:85-90`, `internal/gateway/hub.go:108`, `internal/gateway/proxy.go:74-121`, `internal/gateway/ratewindow.go:11-16`, `internal/gateway/api.go:45-46`, `web/web.go:22`, `web/messenger.go:16-17` |
 
 The parts inside the gateway (hub, proxy, enrollment, site handlers) are on [3-components-gateway.md](3-components-gateway.md).
+
+The hub answers a second host, `vancouver.communitytokens.org` (`serve --alias`). A page load there gets a 307 to the same path on `communitytokens.org`. The API, `/v1/`, `/mcp`, `/install.sh`, `/dl/` and the agents' connections answer on it directly (`internal/gateway/alias.go`, `deploy/ct-gateway.service:17`).
+
+### Heartbeat to the hub (ct-beacon)
+
+This container runs on a gateway other than the hub, so it runs nowhere until the first of those is made.
+
+| | What | Source |
+|---|---|---|
+| Technology | The gateway's own binary, as `ct-gateway beacon run`, in the systemd unit `ct-beacon.service`, user `ct` | `deploy/ct-beacon.service:15-19` |
+| Responsibility | Reads the gateway's own counts and sends them to the hub, signed with an Ed25519 key, once a minute by default. The unit starts once the gateway is enrolled at the hub, and a deploy or a rollback restarts it | `internal/gateway/beacon.go`, `deploy/remote.sh:357-393` |
+| Listens on | No port: the unit denies every bind | `deploy/ct-beacon.service` |
+| Talks to | `GET /api/constellation` on `127.0.0.1:8080`, and `POST /api/constellation/heartbeat` at `https://gateway.communitytokens.org`, with a bearer token. The unit denies private, link-local and cloud metadata addresses | `internal/gateway/beacon.go`, `deploy/ct-beacon.service` |
+| Data it holds | `/var/lib/ct-beacon/constellation-beacon.json`, mode 0600: its signing key and its `ctg_` token. A heartbeat holds counts, model names and the gateway's declared name, place and address, with no prompt, answer or key. The database folder is hidden from the unit | `internal/gateway/beacon.go`, `deploy/ct-beacon.service` |
 
 ### SQLite database
 
@@ -169,7 +183,7 @@ The node's design is ADR 0023 and ADR 0024; its concepts and packages are on [9-
 |---|---|---|---|
 | Producer | The landing page to enroll, a terminal for the install command, and the page again to type the confirmation code the agent prints | HTTPS, TCP 443 | `web/index.html:171-295`, `internal/agent/agent.go:779-781` |
 | Consumer | The landing page for a key, then the dashboard and messenger in a browser, or an API client such as `curl` or the OpenAI Python library, the two examples the landing page shows | HTTPS, TCP 443 | `web/index.html:297-378`, `web/app.js:509-532` |
-| Administrator | `deploy/admin.sh`, which runs `ct-gateway admin` for Community Tokens: invites, the key limit, the answer cap, the limit for calls that think, and disabling a key or a box | SSH, TCP 22, from the one address the security group allows | `internal/gateway/admin.go:22-34`, `deploy/aws/create-infra.sh:41` |
+| Administrator | `deploy/admin.sh`, which runs `ct-gateway admin` for Community Tokens: invites, the key limit, the answer cap, the limit for calls that think, and disabling a key or a box | SSH, TCP 22, from the one address the security group allows | `internal/gateway/admin.go:22-34`, `deploy/aws/create-infra.sh:220` |
 | Let's Encrypt | Issues Caddy's certificates | ACME over HTTPS, from Caddy | `deploy/Caddyfile:7-8` |
 
 ## Each arrow, with its source
@@ -182,7 +196,7 @@ The numbers follow the order of the arrows in the picture's source.
 | 2 | Consumer | Web pages | Typing and clicking in a browser on the landing page, the dashboard and the messenger; the pages' own requests are arrows 11 and 12 | The consumer key, held in page memory for Try it and chat, or remembered for up to 24 hours in Messenger `localStorage` for browser session keys (ADR 0041) | `web/dashboard.js:30-35`, `web/chat/messenger.js:24-36`, `web/chat/messenger.js:250-310` |
 | 3 | Producer | Caddy | HTTPS, TCP 443: the `curl -fsSL https://communitytokens.org/install.sh` at the start of the pasted command, run in the producer's terminal before `install.sh` is on the computer; the gateway answers from the download folder | An open download | `internal/gateway/enroll.go:369-370`, `internal/gateway/api.go:162`, `internal/gateway/api.go:1159-1163` |
 | 4 | Producer | install.sh | The same command, `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, pipes the script into `sh` | The enrollment code, as the script's argument | `internal/gateway/enroll.go:293-294`, `deploy/install.sh:25-28` |
-| 5 | install.sh | Caddy | HTTPS, TCP 443, TLS 1.2 or later: `GET /dl/SHA256SUMS`, then `GET /dl/ct-agent-<os>-<arch>` | An open download; `install.sh` checks the binary against its line in `SHA256SUMS` before it runs it | `deploy/install.sh:34-39`, `deploy/install.sh:86-107` |
+| 5 | install.sh | Caddy | HTTPS, TCP 443, TLS 1.2 or later: `GET /dl/SHA256SUMS`, then `GET /dl/ct-agent-<os>-<arch>` | An open download; `install.sh` checks the binary against its line in `SHA256SUMS` before it runs it | `deploy/install.sh:29-49`, `deploy/install.sh:86-107` |
 | 6 | install.sh | ct-agent | Runs `ct-agent enroll CODE --server <server>`, then `exec ct-agent run` | | `deploy/install.sh:118-120` |
 | 7 | ct-agent | Caddy | WebSocket over TLS, TCP 443, `GET wss://communitytokens.org/agent/connect`; dialled out and kept open, with frames both ways | `Authorization: Bearer <box token>` | `internal/agent/agent.go:1322-1330`, `internal/gateway/api.go:164`, `internal/gateway/hub.go:472-495` |
 | 8 | ct-agent | Caddy | HTTPS, TCP 443: `POST /api/enroll/redeem`, then `GET /api/enroll/token` every 2 s until Confirm; `GET /api/boxes/{name}` for `ct-agent status` | The enrollment code in the redeem body, with the saved box token as `box_token` when `config.json` holds one for the same server: for a name already taken, that token proves this computer serves the box. Then the `X-Enroll-Code` and `X-Redeem-Secret` headers on each token poll. The status call sends none | `internal/agent/agent.go:670-672`, `internal/agent/agent.go:877-914`, `internal/agent/agent.go:962-974`, `internal/gateway/enroll.go:323-363` |
@@ -197,7 +211,7 @@ The numbers follow the order of the arrows in the picture's source.
 | 17 | Public listener | SQLite database | SQL inside the process, through `modernc.org/sqlite` | File permissions: `/var/lib/ct` belongs to `ct` with mode 0700 | `internal/store/store.go:14`, `internal/store/store.go:163-179`, `deploy/remote.sh:328` |
 | 18 | Internal listener | SQLite database | A lookup of the asked box name, inside the process | | `internal/gateway/api.go:340-353` |
 | 19 | Public listener | Agent download | File read through `os.OpenRoot`, on each request | The name pattern check | `internal/gateway/api.go:1146-1188` |
-| 20 | Administrator | SQLite database | SSH, TCP 22, then `sudo -u ct /opt/ct/ct-gateway admin` | An SSH key, with the host key pinned in `deploy/aws/known_hosts` | `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:41` |
+| 20 | Administrator | SQLite database | SSH, TCP 22, then `sudo -u ct /opt/ct/ct-gateway admin` | An SSH key, with the host key pinned in `deploy/aws/known_hosts` | `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:220` |
 
 ## How the agent reaches the network
 

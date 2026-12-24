@@ -1181,7 +1181,7 @@ var lookPages = []lookPage{
 	{"dashboard", "/dashboard", `document.querySelector("#dash-status").textContent.startsWith("Live") &&
 		document.querySelectorAll('#net-svg .node[data-status="online"]').length === 5 && document.querySelectorAll("#cards .card").length === 5 &&
 		document.querySelectorAll("#thr-svg .bar").length === 60`},
-	{"messenger", "/messenger", `document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway" &&
+	{"messenger", "/messenger", `document.querySelector("#status").textContent === "Connected to the Community Gateway" &&
 		document.querySelector("#model-pick").options.length > 0`},
 }
 

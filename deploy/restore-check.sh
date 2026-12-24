@@ -8,8 +8,10 @@
 # It reads S3 and this computer, and reaches no gateway host. docs/operations.md, "Restoring a
 # gateway's database", gives the steps that put a copy on a server.
 #
-# Usage: AWS_PROFILE=communitytokens deploy/restore-check.sh [--key KEY] [--keep DIR] [--config FILE]
+# Usage: AWS_PROFILE=communitytokens deploy/restore-check.sh [--target NAME] [--key KEY]
+#            [--keep DIR] [--config FILE]
 #
+#   --target NAME  the gateway in deploy/aws/NAME.backup.env (ADR 0062), where the hub is the default
 #   --key KEY      check this copy (db/YYYY/MM/ct-UTC.db.gz) where the newest is the default
 #   --keep DIR     leave the checked database in DIR/ct.db, as it came from S3; DIR must be new.
 #                  It holds what the live database holds: delete it when you are done
@@ -22,11 +24,11 @@ export AWS_PAGER='' LC_ALL=C
 umask 077
 
 readonly LATE_HOURS=36
-readonly DOMAIN=communitytokens.org
 readonly KEY_RE='^[a-z0-9-]+/(monthly/)?[0-9]{4}/[0-9]{2}/ct-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})Z\.db\.gz$'
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-config=${root}/deploy/aws/backup.env
+config=
+target=
 key=
 keep=
 
@@ -36,9 +38,12 @@ die() {
 	exit 1
 }
 
+# shellcheck source=deploy/target.sh
+source "${root}/deploy/target.sh"
+
 while [[ $# -gt 0 ]]; do
 	case $1 in
-	--key | --keep | --config)
+	--target | --key | --keep | --config)
 		[[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value"
 		printf -v "${1#--}" '%s' "$2"
 		shift
@@ -51,6 +56,10 @@ while [[ $# -gt 0 ]]; do
 	esac
 	shift
 done
+
+[[ -z "${target}" || -z "${config}" ]] || die "--target names the config: leave out --config"
+name_target "${target}" "${root}/deploy/aws"
+config=${config:-${target_backup}}
 
 BACKUP_BUCKET=
 BACKUP_REGION=
@@ -158,7 +167,8 @@ if [[ -z "${address}" ]]; then
 	sed 's/^/  /' "${folder}/log" >&2
 	die "this checkout's ct-gateway did not open the copy"
 fi
-boxes=$(curl -q -fsS --noproxy '*' --max-time 10 -H "Host: ${DOMAIN}" "http://${address}/api/boxes") || die "the gateway did not answer /api/boxes"
+# It serves the default domain, whichever gateway the copy came from.
+boxes=$(curl -q -fsS --noproxy '*' --max-time 10 -H "Host: ${HUB_DOMAIN}" "http://${address}/api/boxes") || die "the gateway did not answer /api/boxes"
 [[ "${boxes}" = '['* ]] || die "the gateway's /api/boxes is not a list"
 stop_gateway
 say "ct-gateway opened the copy and answered /api/boxes"

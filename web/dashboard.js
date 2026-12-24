@@ -307,7 +307,7 @@ function main(handed, takeKey) {
   const NET_GAP = 6; // and this far from the gateway and from each other (two computers: 4)
 
   const net = { nodes: new Map(), key: "", links: null, boxes: null, gateway: null, more: null };
-  const GATEWAY_NAME = "Vancouver Community Gateway"; // the default, until /api/site gives the setting
+  const GATEWAY_NAME = "Community Gateway"; // until /api/site gives the setting
   const GATEWAY_LINE = 24; // characters a line of the gateway's label holds before it wraps at a space
   let gatewayName = GATEWAY_NAME;
 
@@ -2248,6 +2248,10 @@ function main(handed, takeKey) {
     }
   }
 
+  for (const el of document.querySelectorAll("[data-site-host]")) { // where other gateways enroll with this one
+    el.textContent = location.host.replace(/^www\./, "");
+  }
+
   function renderConstellation(view) {
     const list = $("constellation-list");
     const summary = $("constellation-summary");
@@ -2275,7 +2279,7 @@ function main(handed, takeKey) {
       const pill = document.createElement("span");
       if (gw.self) {
         pill.className = "constellation-pill self";
-        pill.textContent = "THIS HUB";
+        pill.textContent = "THIS GATEWAY";
       } else if (gw.status === "online") {
         pill.className = "constellation-pill online";
         pill.textContent = "ONLINE";

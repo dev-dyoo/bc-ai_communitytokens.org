@@ -1,8 +1,8 @@
 # Operations
 
 How merges, gate changes, flaky tests, the change freeze, CI outages,
-switching a box off, the nightly backups, the receipt key and the catalog
-refresh work.
+switching a box off, the nightly backups, adding a region, the receipt key and
+the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -363,16 +363,22 @@ Until a bucket is named, the nightly run says there is nothing to do.
 1. Print what will be made, and read it:
    `AWS_PROFILE=communitytokens deploy/aws/create-backup.sh --dry-run`.
 2. Run it again without `--dry-run`. It makes the bucket and the server's
-   role, and writes `BACKUP_BUCKET` into `deploy/aws/backup.env`. It is safe
-   to run again.
+   role, both named `communitytokens-backup-hub-ca-central-1`, and writes
+   `BACKUP_BUCKET` into `deploy/aws/backup.env`. It is safe to run again. When
+   a run fails halfway, the bucket exists and the config does not name it yet.
+   The next run then stops and prints the `--bucket` flag that finishes the
+   work. Use that flag for a bucket this gateway's own run left, since another
+   gateway's bucket holds another community's data.
 3. Commit `deploy/aws/backup.env` through a pull request, then deploy.
 4. On the server, make the first copy now:
    `sudo systemctl start ct-backup.service`. The command returns when the copy
    is in S3, or fails.
 5. Run the restore check below.
 
-`--config FILE` and `--infra FILE` name another gateway's `backup.env` and
-`infra.env`.
+For another gateway, add `--target NAME` to `create-backup.sh`,
+`restore-check.sh` and `deploy.sh`. The bucket is then named
+`communitytokens-backup-NAME-REGION` and written into
+`deploy/aws/NAME.backup.env`.
 
 ### Checking that a copy restores
 
@@ -427,6 +433,170 @@ be newer than last night's.
      new one, and each node's operator re-enrolls (see "The receipt key").
 7. Delete `ct-restore` on your computer, and `/var/lib/ct/replaced` once the
    gateway has run well for a few days.
+
+## Adding a region
+
+Each city's gateway is a server of its own, made and deployed by the same
+scripts with `--target NAME` (ADR 0062). Without `--target` every script works
+on the hub, `communitytokens.org`.
+
+| Target | Region | Address |
+|---|---|---|
+| none, the hub | `ca-central-1` | `communitytokens.org`, also `vancouver.communitytokens.org` |
+| `frankfurt` | `eu-central-1` | `frankfurt.communitytokens.org` |
+| `singapore` | `ap-southeast-1` | `singapore.communitytokens.org` |
+
+`create-infra.sh` makes these in the target's region, each named
+`ct-gateway-NAME`: a key pair from the operator's public key, a security group
+(80 and 443 open, 22 for the operator's address alone), one `t4g.small` server
+with a 20 GB disk, one Elastic IP, and two DNS records,
+`NAME.communitytokens.org` and `*.NAME.communitytokens.org`. It refuses to
+change any other DNS name. `create-backup.sh` makes one S3 bucket, one role and
+one instance profile. All of them add to the monthly bill.
+
+Run the steps from the root of a checkout of `main`, on the operator's
+computer. The commands below are for Frankfurt and Singapore. Every step is
+safe to run again. Read each dry run before you run the command after it.
+
+### 1. Check the names and deploy the hub
+
+The hub's release reserves the city names and answers
+`vancouver.communitytokens.org`. First see that no box holds one of the names.
+Each line must print 404:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://communitytokens.org/api/boxes/vancouver
+curl -s -o /dev/null -w '%{http_code}\n' https://communitytokens.org/api/boxes/frankfurt
+curl -s -o /dev/null -w '%{http_code}\n' https://communitytokens.org/api/boxes/singapore
+```
+
+A disabled box prints 404 too. The hub has a certificate for every box, so
+`curl -sS https://frankfurt.communitytokens.org/` fails with a TLS error when no
+box ever held the name. Stop when a box holds one: its owner needs another name
+first. Then deploy the hub:
+
+```sh
+scripts/build.sh
+deploy/deploy.sh --dry-run
+deploy/deploy.sh
+curl -sI https://vancouver.communitytokens.org/dashboard
+```
+
+The last command shows a 307 to `https://communitytokens.org/dashboard`. The
+address needs no DNS change: the hub's `*.communitytokens.org` record covers it.
+
+### 2. Make the servers
+
+```sh
+AWS_PROFILE=communitytokens deploy/aws/create-infra.sh --target frankfurt --dry-run
+AWS_PROFILE=communitytokens deploy/aws/create-infra.sh --target frankfurt
+AWS_PROFILE=communitytokens deploy/aws/create-infra.sh --target singapore --dry-run
+AWS_PROFILE=communitytokens deploy/aws/create-infra.sh --target singapore
+```
+
+The dry run reads AWS and changes nothing. Its DNS line must name the target's
+own two names and no other. The run makes the server, its address and its DNS
+records, writes the ids into `deploy/aws/NAME.env`, waits some minutes for the
+server's console, and pins the host keys it shows in `deploy/aws/known_hosts`.
+When the console is still empty the script says so: run it again later, and it
+picks up the keys and makes nothing twice.
+
+### 3. Make the backup buckets
+
+```sh
+AWS_PROFILE=communitytokens deploy/aws/create-backup.sh --target frankfurt --dry-run
+AWS_PROFILE=communitytokens deploy/aws/create-backup.sh --target frankfurt
+AWS_PROFILE=communitytokens deploy/aws/create-backup.sh --target singapore --dry-run
+AWS_PROFILE=communitytokens deploy/aws/create-backup.sh --target singapore
+```
+
+### 4. Commit what the scripts wrote
+
+`git status --short` shows five changed files: `deploy/aws/known_hosts`,
+`frankfurt.env`, `frankfurt.backup.env`, `singapore.env` and
+`singapore.backup.env`. None of them is secret. Commit them on a branch and
+merge the pull request, since a deploy takes a clean tree at a commit on
+`origin/main` whose `ci-status` is green.
+
+### 5. Deploy
+
+Wait at least five minutes after step 2. Until then a resolver may still hold
+the hub's address for the new names. Each `dig` must print the `ELASTIC_IP` of
+the target's file:
+
+```sh
+dig +short frankfurt.communitytokens.org
+dig +short singapore.communitytokens.org
+git switch main && git pull --ff-only
+scripts/build.sh
+deploy/deploy.sh --target frankfurt --dry-run
+deploy/deploy.sh --target frankfurt
+deploy/deploy.sh --target singapore --dry-run
+deploy/deploy.sh --target singapore
+```
+
+The dry run prints the files and what it filled in, and connects to no server.
+It is of a deploy: with `--rollback`, `--status` or `--follow` it is refused.
+The first health check waits for a certificate, up to some minutes.
+
+A first deploy that fails its check has no earlier release to go back to. The
+new release stays in place, and the log says which check failed. See that the
+address leads to the server and that ports 80 and 443 are open, then deploy
+again. `deploy/deploy.sh --target NAME --status` shows the state of the server.
+
+### 6. Enroll at the hub
+
+This lists the gateway on the hub's dashboard. The first command makes a
+one-time invite at the hub, and the pipe hands it over without showing it:
+
+```sh
+deploy/admin.sh gateway-invite "Frankfurt Community Gateway" |
+  deploy/admin.sh --target frankfurt beacon enroll --invite-stdin --opt-in-dashboard \
+    --id frankfurt --name "Frankfurt Community Gateway" \
+    --url https://frankfurt.communitytokens.org --location "Frankfurt, Germany"
+deploy/admin.sh gateway-invite "Singapore Community Gateway" |
+  deploy/admin.sh --target singapore beacon enroll --invite-stdin --opt-in-dashboard \
+    --id singapore --name "Singapore Community Gateway" \
+    --url https://singapore.communitytokens.org --location "Singapore"
+deploy/admin.sh gateways
+```
+
+Enrolling starts `ct-beacon.service`, which sends a heartbeat each minute. A
+deploy restarts it. `deploy/admin.sh --target NAME beacon leave` takes the
+gateway off the dashboard. The config with its key is
+`/var/lib/ct-beacon/constellation-beacon.json` on the server, and it is outside
+the nightly copy: on a new server, remove the gateway at the hub with
+`deploy/admin.sh remove-gateway NAME` and enroll again.
+
+### 7. Check it
+
+1. Make the first nightly copy now, then prove that it restores. `IP` is the
+   `ELASTIC_IP` in the target's file:
+
+   ```sh
+   ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@IP sudo systemctl start ct-backup.service
+   AWS_PROFILE=communitytokens deploy/restore-check.sh --target frankfurt
+   AWS_PROFILE=communitytokens deploy/restore-check.sh --target singapore
+   ```
+
+2. `deploy/deploy.sh --target NAME --status` shows the last copy, and
+   `heartbeat to hub: active`.
+3. Make a producer invite with `deploy/admin.sh --target NAME invite "NOTE"`,
+   and enroll a computer at the gateway's address. The command on the page
+   names that gateway in `CT_SERVER`. An invite works at the gateway that made
+   it.
+4. Mark the gateway as running in `docs/architecture/1-system-context.md` and
+   `docs/architecture/4-deployment.md`.
+
+### Another city
+
+Reserve its name in `internal/gateway/enroll.go`, and add
+`deploy/aws/NAME.env` and `deploy/aws/NAME.backup.env` in the shape of
+Frankfurt's, with the ids and the bucket empty. `TestRegionNamesReserved` fails
+until the name is reserved. Then follow the steps above. A city may share a
+region with another gateway: its bucket and role carry its own name. S3 takes
+63 characters, so a name of more than 25 can need `--bucket` with a shorter
+one.
 
 ## The receipt key
 

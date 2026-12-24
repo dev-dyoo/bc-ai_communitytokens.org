@@ -30,6 +30,7 @@ const (
 const usage = `usage:
   ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
                    [--domain communitytokens.org] [--origin https://communitytokens.org]
+                   [--alias vancouver.communitytokens.org] [--gateway-name "TEXT"]
                    [--donate-url https://buy.stripe.com/...] [--receipt-key PATH]
   ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
   ct-gateway beacon COMMAND (opt-in Constellation enrollment and heartbeats)
@@ -76,6 +77,7 @@ func main() {
 
 type serveConfig struct {
 	db, listen, internalListen, dl, domain, origin, donate, receiptKey string
+	alias, gatewayName                                                 string
 	minAgentVersion, latestAgentVersion, updateReason                  string
 }
 
@@ -94,6 +96,10 @@ func parseServe(args []string) (serveConfig, error) {
 	fs.StringVar(&c.domain, "domain", "communitytokens.org", "apex domain; boxes are <box>.<domain>")
 	fs.StringVar(&c.origin, "origin", "", "the site's public URL, scheme://<domain>[:port]; boxes get the same scheme and port\n"+
 		"(default https://<domain>; for a local run: --domain communitytokens.localhost --origin http://communitytokens.localhost:8080)")
+	fs.StringVar(&c.alias, "alias", "", "a second `host` the site answers: a page there goes to the same path on --origin, and the\n"+
+		"API, /install.sh, /dl/ and the agents' connections answer directly")
+	fs.StringVar(&c.gatewayName, "gateway-name", "", "the name the site shows until admin gateway-name sets one\n"+
+		"(default "+gateway.DefaultGatewayName+")")
 	fs.StringVar(&c.donate, "donate-url", "", "Stripe payment link for the page's Donate, https://buy.stripe.com/... or\n"+
 		"https://donate.stripe.com/...; unset, the page shows none")
 	fs.StringVar(&c.receiptKey, "receipt-key", "", "the gateway's Ed25519 receipt key, made with mode 0600 when absent\n"+
@@ -135,6 +141,14 @@ func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.Pr
 	proxy.Domain = c.domain
 	gw := gateway.NewGateway(hub, proxy)
 	if err := gw.SetOrigin(c.origin); err != nil {
+		hub.Close()
+		return nil, nil, nil, err
+	}
+	if err := gw.SetAlias(c.alias); err != nil {
+		hub.Close()
+		return nil, nil, nil, err
+	}
+	if err := gw.SetDefaultName(c.gatewayName); err != nil {
 		hub.Close()
 		return nil, nil, nil, err
 	}

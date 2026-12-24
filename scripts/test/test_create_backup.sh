@@ -4,8 +4,10 @@
 # case reaches AWS. The stub knows the calls the script may make and fails on any other, and it
 # writes each call that changes something to a log. The cases: a dry run changes nothing, a run
 # makes the bucket and the role with the policies ADR 0061 gives, a second run makes nothing new,
-# and the script stops before its first change when the bucket is someone else's, the server has
-# another role, the role holds other policies, the regions differ, or AWS cannot be read.
+# two gateways in one region get a bucket and a role each, and a run that failed halfway can be
+# finished. The script stops before its first change when the bucket is someone else's or another
+# gateway's, the server has another role, the role holds other policies, the regions differ, or AWS
+# cannot be read.
 #
 # Usage: scripts/test/test_create_backup.sh
 # bash 3.2 (macOS) or later; python3.
@@ -18,7 +20,7 @@ trap 'rm -rf "${work}"' EXIT
 mkdir -p "${work}/bin"
 config=${work}/backup.env
 infra=${work}/infra.env
-bucket=communitytokens-backup-ca-central-1
+bucket=communitytokens-backup-hub-ca-central-1
 
 cat >"${work}/bin/aws" <<'PY'
 #!/usr/bin/env python3
@@ -64,6 +66,8 @@ name = opts.get("bucket") or opts.get("role-name") or opts.get("instance-profile
 if fault == "offline":
     print("Could not connect to the endpoint URL", file=sys.stderr)
     sys.exit(255)
+if fault == call:  # AWS fails at this call
+    stop("(ServiceUnavailable) when calling " + call)
 if call == "sts get-caller-identity":
     print("111122223333")
 elif call == "s3api head-bucket":
@@ -110,8 +114,9 @@ elif call == "iam add-role-to-instance-profile":
     acct["profiles"][name].append(opts["role-name"])
     changed()
 elif call == "ec2 describe-iam-instance-profile-associations":
-    assert opts["filters"].startswith("Name=instance-id,Values=i-0123")
-    print(acct["associations"].get("i-0123", "None"))
+    asked = opts["filters"].split()[0].removeprefix("Name=instance-id,Values=")
+    assert asked in ("i-0123", "i-0456"), opts
+    print(acct["associations"].get(asked, "None"))
 elif call == "ec2 associate-iam-instance-profile":
     late = home / "late"
     if late.exists():  # a new profile takes a few seconds to reach EC2
@@ -238,6 +243,35 @@ printf 'REGION=eu-central-1\nINSTANCE_ID=i-0123\n' >"${infra}"
 run ''
 check "a bucket region other than the server's stops the run" "1 " "${rc} $(changes)"
 
+# A bucket this gateway's config does not name may hold another gateway's copies.
+fresh
+printf '{"buckets":{"%s":{}},"roles":{},"profiles":{},"associations":{}}' "${bucket}" >"${work}/account.json"
+before=$(cat "${config}")
+run ''
+check "a bucket the config does not name stops the run before a change" "1 " "${rc} $(changes)"
+check "and leaves the config as it was" "${before}" "$(cat "${config}")"
+says "the refusal names the config" "${config} does not name it"
+run '' --dry-run
+check "a dry run stops there too" "1 " "${rc} $(changes)"
+
+# A run that fails halfway has made the bucket and written no config. The next run says how to go on.
+fresh
+run 'iam create-role'
+check "a run that fails at the role stops after the bucket" "1 s3api create-bucket" "${rc} $(head -n 1 "${work}/changes")"
+check "and has written no bucket into the config" "BACKUP_BUCKET=" "$(grep '^BACKUP_BUCKET=' "${config}")"
+: >"${work}/changes"
+run ''
+check "the run after it stops before a change" "1 " "${rc} $(changes)"
+says "and gives the flag that finishes the work" "run this again with --bucket ${bucket}"
+run '' --bucket "${bucket}"
+check "with that flag the run succeeds" 0 "${rc}"
+check "it makes the missing parts and no second bucket" \
+	"ec2 associate-iam-instance-profile;iam add-role-to-instance-profile;iam create-instance-profile;iam create-role;" \
+	"$(grep -E 'create-|add-role|associate' "${work}/changes" | sort | tr '\n' ';')"
+check "it writes the bucket into the config" "BACKUP_BUCKET=${bucket}" "$(grep '^BACKUP_BUCKET=' "${config}")"
+run ''
+check "and later runs need no flag" 0 "${rc}"
+
 fresh
 run offline
 check "an AWS that cannot be read stops the run before a change" "1 " "${rc} $(changes)"
@@ -248,6 +282,73 @@ check "--bucket names another bucket" 0 "${rc}"
 says "the dry run uses that name" "BACKUP_BUCKET=ct-backup-other"
 run '' --bucket 'Bad/Name'
 check "a bucket name S3 does not allow is refused" "1 " "${rc} $(changes)"
+
+# --target names another gateway's two files, from a copy of deploy/ whose server is the stub's.
+fresh
+cp -R "${root}/deploy" "${work}/deploy"
+sed 's/^INSTANCE_ID=.*/INSTANCE_ID=i-0123/' "${root}/deploy/aws/frankfurt.env" >"${work}/deploy/aws/frankfurt.env"
+sed 's/^BACKUP_BUCKET=.*/BACKUP_BUCKET=/' "${root}/deploy/aws/frankfurt.backup.env" >"${work}/deploy/aws/frankfurt.backup.env"
+sed 's/^INSTANCE_ID=.*/INSTANCE_ID=/' "${root}/deploy/aws/singapore.env" >"${work}/deploy/aws/singapore.env"
+hub_config=$(cat "${work}/deploy/aws/backup.env")
+target_run() { # target_run [ARG...]
+	rc=0
+	env PATH="${work}/bin:${PATH}" STUB_DIR="${work}" STUB_FAULT='' CT_RETRY_WAIT=0 \
+		"${work}/deploy/aws/create-backup.sh" "$@" >"${work}/out" 2>&1 || rc=$?
+}
+target_run --target frankfurt --dry-run
+check "a dry run for frankfurt changes nothing" "0 " "${rc} $(changes)"
+says "it names frankfurt's bucket" "BACKUP_BUCKET=communitytokens-backup-frankfurt-eu-central-1"
+target_run --target frankfurt
+check "a run for frankfurt succeeds" 0 "${rc}"
+bucket=communitytokens-backup-frankfurt-eu-central-1
+check "frankfurt's bucket is in frankfurt's region" "eu-central-1 LocationConstraint=eu-central-1" \
+	"$(account 'b["create"]["region"] + " " + b["create"]["create-bucket-configuration"]')"
+check "frankfurt's config has the bucket" "BACKUP_BUCKET=${bucket}" "$(grep '^BACKUP_BUCKET=' "${work}/deploy/aws/frankfurt.backup.env")"
+check "the hub's config is as it was" "${hub_config}" "$(cat "${work}/deploy/aws/backup.env")"
+: >"${work}/changes"
+target_run --target singapore
+check "a target without a server stops the run" "1 " "${rc} $(changes)"
+target_run --target frankfurt --infra "${infra}"
+check "--target and --infra together are refused" "1 " "${rc} $(changes)"
+target_run --target atlantis
+check "a target without a file is refused" "1 " "${rc} $(changes)"
+
+# Two gateways in one region: each has its own bucket and role.
+fresh
+sed 's/^INSTANCE_ID=.*/INSTANCE_ID=i-0123/' "${root}/deploy/aws/infra.env" >"${work}/deploy/aws/infra.env"
+sed 's/^BACKUP_BUCKET=.*/BACKUP_BUCKET=/' "${root}/deploy/aws/backup.env" >"${work}/deploy/aws/backup.env"
+city() { # city NAME REGION: a gateway's two files, as "Another city" in docs/operations.md asks
+	printf 'DOMAIN=%s.communitytokens.org\nGATEWAY_NAME=Test Town\nREGION=%s\nINSTANCE_ID=i-0456\n' "$1" "$2" >"${work}/deploy/aws/$1.env"
+	printf 'BACKUP_BUCKET=\nBACKUP_REGION=%s\nBACKUP_PREFIX=db\n' "$2" >"${work}/deploy/aws/$1.backup.env"
+}
+city toronto ca-central-1
+bucket=communitytokens-backup-hub-ca-central-1
+target_run
+check "the hub's run succeeds" 0 "${rc}"
+hub_made=$(account '(b, r, a["profiles"][sys.argv[2]])')
+target_run --target toronto
+check "a run for a second gateway in the hub's region succeeds" 0 "${rc}"
+check "each has its own bucket" "['communitytokens-backup-hub-ca-central-1', 'communitytokens-backup-toronto-ca-central-1']" "$(account 'sorted(a["buckets"])')"
+check "each has its own role" "['communitytokens-backup-hub-ca-central-1', 'communitytokens-backup-toronto-ca-central-1']" "$(account 'sorted(a["roles"])')"
+check "each server has its own profile" "[('i-0123', 'communitytokens-backup-hub-ca-central-1'), ('i-0456', 'communitytokens-backup-toronto-ca-central-1')]" \
+	"$(account 'sorted((k, v.split("/")[1]) for k, v in a["associations"].items())')"
+check "each config names its own bucket" "BACKUP_BUCKET=communitytokens-backup-hub-ca-central-1 BACKUP_BUCKET=communitytokens-backup-toronto-ca-central-1" \
+	"$(grep '^BACKUP_BUCKET=' "${work}/deploy/aws/backup.env") $(grep '^BACKUP_BUCKET=' "${work}/deploy/aws/toronto.backup.env")"
+check "the hub's parts are as its own run left them" "${hub_made}" "$(account '(b, r, a["profiles"][sys.argv[2]])')"
+
+# S3 takes 63 characters and IAM 64. A default past that is refused before AWS is read.
+fresh
+long=st-johns-newfoundland-labr # 26 characters, one too many beside a region of 14
+city "${long}" ap-southeast-1
+target_run --target "${long}"
+check "a default name past S3's limit is refused before a change" "1 " "${rc} $(changes)"
+says "the refusal says how to take a shorter one" "choose a shorter name with --bucket"
+target_run --target "${long}" --bucket ct-backup-st-johns --dry-run
+check "a shorter name is accepted" 0 "${rc}"
+city "${long%?}" ap-southeast-1
+target_run --target "${long%?}" --dry-run
+check "a default of 63 characters is accepted" 0 "${rc}"
+says "it is the bucket's name in full" "BACKUP_BUCKET=communitytokens-backup-${long%?}-ap-southeast-1"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

@@ -8,11 +8,13 @@ After=network.target
 # Keep restarting a gateway that fails; deploy/remote.sh rolls back a release that never comes up.
 StartLimitIntervalSec=0
 
+# The hub answers vancouver.communitytokens.org too. For another gateway, deploy.sh --target puts
+# --domain and --gateway-name in the place of --alias, so --alias stays last (ADR 0062).
 [Service]
 Type=exec
 User=ct
 Group=ct
-ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl
+ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --alias vancouver.communitytokens.org
 Restart=always
 RestartSec=2
 # The gateway closes agent connections and waits up to 15 s for requests in flight.

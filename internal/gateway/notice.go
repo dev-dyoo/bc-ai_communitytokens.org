@@ -74,9 +74,23 @@ func (h *Hub) updateCommandForVersion(agentVersion string) string {
 	}
 	origin := strings.TrimRight(strings.TrimSpace(h.UpdateURL), "/")
 	if origin == "" {
-		origin = "https://communitytokens.org"
+		origin = installDefaultServer
 	}
-	return fmt.Sprintf("curl -fsSL %s/install.sh | sh -s -- --update", origin)
+	return installCommand(origin, "--update")
+}
+
+// installDefaultServer is the gateway install.sh uses when CT_SERVER names no other.
+const installDefaultServer = "https://communitytokens.org"
+
+// installCommand is the command that fetches install.sh from the gateway at origin and runs it with
+// arg, an enrollment code or --update. A gateway other than install.sh's own default names itself in
+// CT_SERVER, so its code is redeemed where it was issued.
+func installCommand(origin, arg string) string {
+	server := ""
+	if origin != installDefaultServer {
+		server = "CT_SERVER=" + origin + " "
+	}
+	return fmt.Sprintf("curl -fsSL %s/install.sh | %ssh -s -- %s", origin, server, arg)
 }
 
 // evaluateAgentVersion checks a connecting agent's version against Hub.MinAgentVersion and

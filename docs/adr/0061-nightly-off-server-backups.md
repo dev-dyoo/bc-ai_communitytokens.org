@@ -33,6 +33,12 @@ a file of its own and stays on the server.
   requires TLS, encrypts with SSE-S3 and keeps versions.
   `deploy/aws/create-backup.sh` makes it, prints its changes under
   `--dry-run`, and is safe to run again.
+- **The bucket and the role carry the gateway's name:**
+  `communitytokens-backup-GATEWAY-REGION`, with `hub` for the hub, so two
+  gateways in one region stay apart. When the bucket exists and the gateway's
+  own config does not name it, the script stops before its first change. A run
+  that failed halfway leaves it so, and `--bucket NAME` lets the next run take
+  that bucket.
 - **Copies stay 35 days, and each month's first copy 400 days.** Lifecycle
   rules pick by prefix, and S3 takes the shorter time when two rules match. So
   daily copies go to `db/YYYY/MM/ct-UTC.db.gz` and the first copy of a month

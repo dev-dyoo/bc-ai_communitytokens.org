@@ -48,10 +48,14 @@
   });
 
   const siteHost = location.host.replace(/^www\./, "");
-  $("site-host").textContent = siteHost;
+  for (const el of document.querySelectorAll("[data-site-host]")) {
+    el.textContent = siteHost;
+  }
   const updateCmd = $("update-command");
   if (updateCmd) {
-    updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | sh -s -- --update";
+    // install.sh works with communitytokens.org unless CT_SERVER names another gateway.
+    const server = location.host === "communitytokens.org" ? "" : "CT_SERVER=" + location.origin + " ";
+    updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | " + server + "sh -s -- --update";
   }
 
   // ---- Share your computer ----
