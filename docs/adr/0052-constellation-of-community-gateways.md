@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted
+Accepted. Amended by ADR 0060: the dashboard reads a peer's public box list from the
+peer, and a heartbeat may carry the peer's declared place.
 
 ## Context
 
