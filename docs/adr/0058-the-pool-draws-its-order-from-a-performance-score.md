@@ -25,8 +25,9 @@ lets the pool choose. Quorum and peer review take their boxes the same way.
 
 ## Decision
 
-- **One score for each box and model**, 0 to 100
-  (`internal/gateway/box_score.go`):
+- **One score for each box, model and kind of work**, 0 to 100
+  (`internal/gateway/box_score.go`). A chat model that answers a speech call has
+  a record for each, and one leaves the other alone:
 
   - Work of an answer = (150 + its tokens) / 450. 1 is an answer of 300 tokens.
   - T, the seconds for a standard answer = (50 + seconds spent) / (5 + work).
@@ -56,6 +57,11 @@ lets the pool choose. Quorum and peer review take their boxes the same way.
   | A 400 from a box and model that has never served, when the next box answers | one failure |
   | Any other cancel, 4xx, 429, 415 or planned rest | nothing |
 
+  Each ledger row and covered failure keeps the kind of work the call asked for,
+  by its endpoint (`usage.work`, `relay_failures.work`), since a failed call has
+  no other sign of it. An older row goes by its media kind, then by its model's
+  name. A transcription of unknown length is a served call with no size.
+
   Test calls and calls with an owner key of the box count for nothing. A 5xx
   from before `usage.box_fault` counts as a failure, as in ADR 0054.
 - **Evidence fades.** It halves every 2 days, and each counted call leaves 49
@@ -64,10 +70,11 @@ lets the pool choose. Quorum and peer review take their boxes the same way.
 - **The order.** The filters stay: vouched keys, tools, fit for a media
   `auto`, cooldown and `Retry-After`. Among the boxes with a free slot, T is
   multiplied by 1 + calls running or waiting for each slot, a box's weight is
-  its score cubed, and a random draw by weight gives the order. The lowest
-  weight is 1% of the best one's. Failover follows the same order. Full boxes
-  come next, and when every box is full the call queues where the loaded score
-  is best. A box alone in serving a model gets every call.
+  its score cubed, and a random draw by weight gives the order. A free box whose
+  weight is under 1% of the best free one's stays out of the draw and follows the
+  others, ahead of the full ones: it gets the calls they have no room for.
+  Failover follows the same order. When every box is full the call queues where
+  the loaded score is best. A box alone in serving a model gets every call.
 - **Model size counts for `auto` chat.** The score is multiplied by part / 90,
   where part = 39 + 10.4 x log2(billions of parameters), from 10 to 90. The
   size comes from the card, then from the name, and is 70 when neither gives
@@ -81,8 +88,9 @@ lets the pool choose. Quorum and peer review take their boxes the same way.
   why.
 - **A 400 from a box and model that has never served goes to the next box.**
   When one answers, the 400 was a failure. When none does, the caller gets a
-  400 of their own request and no box is blamed. A box that has served gives
-  its 400 to the caller, as before.
+  400 of their own request and no box is blamed. Such a call goes only to boxes
+  with a free slot and waits in no queue, so the caller's own error is not held
+  up. A box that has served gives its 400 to the caller, as before.
 - **A queue that runs out of time sets no rest.** The box was busy.
 - **Where it lives.** The gateway reads what is new in the ledger every 15
   seconds in the background, in batches, and swaps in a finished book of
@@ -101,7 +109,9 @@ lets the pool choose. Quorum and peer review take their boxes the same way.
 - **`admin health-order off`** orders the pool by load alone, as ADR 0016 set
   out, within 15 seconds.
 - **`GET /api/pool/order?kind=chat`** gives any key the pool takes the boxes
-  and models in a freshly drawn order, with the pool's filters and no score.
+  and models in a freshly drawn order, with the pool's filters and no score. The
+  model named is the one `auto` takes with none loaded, since the loaded report
+  stays private (ADR 0034).
   The messenger's quorum and peer review take their boxes from it and keep the
   deadlines of ADR 0055. Without an answer in 2 seconds they choose as before.
 
@@ -126,26 +136,39 @@ measured speeds, with this code making the choices. Speeds for `warden` and
 | Traffic | Rule | Median | p90 | No answer |
 |---|---|---|---|---|
 | Since 20 December, 60 runs | ADR 0054 | 8.3 s | 39.4 s | 4.25% |
-| | this one | 7.0 s | 29.3 s | 1.29% |
+| | this one | 7.0 s | 29.3 s | 1.08% |
 | Ten times that, 20 runs | ADR 0054 | 8.0 s | 31.7 s | 0.79% |
-| | this one | 6.9 s | 27.6 s | 0.66% |
-| The busy week times ten, 10 runs | ADR 0054 | 3.0 s | 20.3 s | 0.87% |
-| | this one | 2.2 s | 20.7 s | 0.97% |
+| | this one | 6.8 s | 27.2 s | 0.32% |
+| The busy week times ten, 20 runs | ADR 0054 | 3.0 s | 20.0 s | 0.81% |
+| | this one | 2.2 s | 20.2 s | 0.71% |
 
-On the busiest traffic this rule loses slightly more calls: 0.11 points more,
-with a standard error of 0.04, and more in 8 of 10 runs. The cause is the 1%
-floor. A box that hangs keeps getting calls while others are free, and ADR 0054
-gave it almost none. With the floor at 0 the same runs lose 0.09 points fewer
-than ADR 0054's rule. The floor is what lets a repaired box show itself.
+On the busiest traffic this rule loses 0.10 points fewer calls, with a standard
+error of 0.02, and fewer in 19 of 20 runs.
+
+The first version kept every box at 1% of the best weight in the draw. On the
+busiest traffic it lost 0.93%, more than ADR 0054's rule: a box that hangs kept
+getting calls while better ones were free.
+
+The same simulation repairs the hanging box a third of the way in and times its
+score passing 30. It climbed back in every one of 20 runs, with no operator:
+
+| Traffic | Median | Longest | With the 1% share |
+|---|---|---|---|
+| Today's light traffic, repeated for 31 days | 2.1 days | 4.0 days | 2.1 and 4.0 days |
+| Ten times that | 1.6 days | 3.0 days | 2.1 and 2.8 days |
+| The busy week times ten | 0.5 days | 1.7 days | 0.5 and 1.6 days |
 
 ## Consequences
 
-- Better boxes carry more, and every box keeps some work.
+- Better boxes carry more. A box far below the best gets what the others have no
+  room for, stays online and climbs back.
+- With few calls every score drifts toward 45, a good one down and a poor one up.
 - A call that names a model only one box serves goes to that box, whatever its
   score. Each live chat box serves a different model name, so the score acts on
   `auto`, quorum and peer review.
-- Trial calls to a poor box are callers' own calls: about 1 in 100 at today's
-  traffic.
+- A poor box shows that it works again on callers' own calls: the ones that find
+  the better boxes full, and its normal share once the fade has brought it back
+  over the 1% line.
 - One caller can lower a box's score by leaving chats after the wait. The fade
   and the reset bound it.
 - The score trusts the engine's token count. A box that overstates it gets more
@@ -157,15 +180,18 @@ than ADR 0054's rule. The floor is what lets a repaired box show itself.
   calls already shows as much.
 - A 400 that goes on costs the caller the time of the next try, and adds a
   ledger row for each box that refused.
-- `relay_failures` grows by one integer a row.
+- `usage` grows by one short text a row, and `relay_failures` by that and an
+  integer.
 
 ## Options turned down
 
 - **Always the best box first.** It gave the shortest waits in the simulation,
   nearly idled the slowest boxes and was slower to notice a repair.
 - **Taking a bad box out of the pool.** The maintainer ruled it out.
-- **A floor of 0.** See "Measured": a box at the bottom would have no way to show
-  that it works again.
+- **A share of 1% for every box, whatever its score.** See "Measured": it lost
+  more calls and brought a repaired box back no sooner on the whole.
+- **One record for all of a model's work.** A single speech answer from a chat
+  model rescaled its whole chat score.
 - **A table of model tiers.** The size formula needs no upkeep.
 - **Queueing on a good full box while another is free.** An image call could
   then wait behind a long job where today it moves on.

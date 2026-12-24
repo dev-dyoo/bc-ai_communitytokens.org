@@ -53,11 +53,14 @@ This extends ADR 0035 and ADR 0054: a box's own figures also reach its owner.
   failure, and its first timed chat. A figure with no record is null in the
   answer and a dash on the page. 0 is a count of none.
 - **What an owner sees of the score.** For each model on the box's card: the
-  score, the calls it rests on, how many were answered, the seconds for a
-  standard answer, the time callers lost to waits they gave up on, and for chat
+  score, the calls it rests on, how many were answered, the seconds the box took
+  for a standard answer, the time callers lost to waits they gave up on, and for chat
   the size part and the score with it. Below that is the history: reliability,
   calls answered, failed and abandoned, and the times to the first word, all
-  time and over the last 7 days. A share needs 6 calls.
+  time and over the last 7 days. A share needs 6 calls, and so does the time for a
+  standard answer. That time comes from the box's own calls alone. The score's own
+  time also holds 5 assumed calls (ADR 0058), and the page never shows it.
+- **A model at two kinds of work** has a score, a position and a history for each.
 - **The rank** is by box and model, in a list for each kind of work, by the
   score the pool weighs: with the size part for chat. Equal scores share a rank
   and the next one skips. A model on the card ranks from 20 counted calls,

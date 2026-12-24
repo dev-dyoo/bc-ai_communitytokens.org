@@ -286,19 +286,21 @@ box was created. The figures are the operator's, as the timings are (ADR
   the box's slot to the first answer word, by nearest rank.
 - A dash stands for fewer than 6 calls.
 - `SCORE` is 0 to 100, from the share of calls answered and the time for a
-  standard answer (ADR 0058). It rests on `COUNTED` calls since the box was
+  standard answer (ADR 0058), for the kind of `WORK` beside it. A model that does
+  two kinds has a second line, with dashes where the calls stand above. It rests on `COUNTED` calls since the box was
   created or reset, whatever HOURS is. A new box starts at 45, and a call counts
   half as much after 2 days.
 - `TOK/S` is the engine's own token count over the time its answers took. The
   score trusts that count, so a figure far above the hardware's reach is worth
   a look.
 - `AUTO` is the share of first tries for `auto` a connected box gets while every
-  box is idle.
+  box is idle. A box far below the best shows 0.0%: it gets the calls the others
+  have no room for.
 - `NOTE` says how many of the 20 calls a rank needs a model has, or why the pool
   sends it none.
 
-A box with a low score stays online and keeps a small share of the calls. It
-climbs back by itself as it does better. After a repair, put it back on the
+A box with a low score stays online and climbs back by itself: a call counts
+less each day, and it still gets calls when the better boxes are full. After a repair, put it back on the
 starting score, for all its models:
 
 ```
@@ -330,7 +332,7 @@ operator alone (ADR 0056).
 - `SERVED`, `FAILED`, `LEFT` (chats callers gave up on) and `WAITED` (the time
   they spent on them) run since the box was created or last reset. `FAILED`
   includes the failures the pool covered on another box.
-- `STANDARD` is the seconds for a standard job: 300 answer tokens, one image,
+- `STANDARD` is the seconds the box took for a standard job, from 6 timed calls: 300 answer tokens, one image,
   300 characters of speech or 10 s of audio.
 - `RELIABLE`, `7 DAYS`, `IN 3 S`, `P50 MS` and `P90 MS` are the history: the
   share of calls answered, all time and over 7 days, and the times to the first
