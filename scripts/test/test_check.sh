@@ -539,6 +539,17 @@ case_test_coverage_floor() {
   ok
 }
 
+case_test_package_time_limit() {
+  case_name=test_package_time_limit
+  reset_copy
+  : >"${out}"
+  # internal/gateway passed 120 s on a slow CI runner with its tests still passing. Both modules' runs
+  # carry the limit.
+  [[ "$(grep -c -E 'go (-C tools )?test -race -shuffle=on -count=1 -timeout=180s ' "${repo}/check.sh")" -eq 2 ]] ||
+    fail_case "check.sh test does not give each package 180 s in both modules"
+  ok
+}
+
 case_test_keeps_live_variables_out() {
   case_name=test_keeps_live_variables_out
   reset_copy
@@ -1073,6 +1084,7 @@ main() {
   case_test_clean_and_sandboxed
   case_test_failing_test
   case_test_coverage_floor
+  case_test_package_time_limit
   case_test_keeps_live_variables_out
   case_engine_needs_an_engine_test
   case_secrets_clean
