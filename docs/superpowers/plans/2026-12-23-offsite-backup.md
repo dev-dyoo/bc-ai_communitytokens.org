@@ -7,6 +7,7 @@
 ## Decisions
 
 - **One bucket per gateway,** in the gateway's own region, so each community's data stays where its server is. Private, all public access blocked, TLS required, SSE-S3, versioning on, copies kept 35 days and the first of each month for 400 days. The first copy of a month goes under `db/monthly/`, since a lifecycle rule picks by prefix.
+- **Names:** the bucket, the role and the instance profile are `communitytokens-backup-GATEWAY-REGION`, with `hub` for the hub. `create-backup.sh` stops before its first change when that bucket exists and the gateway's config does not name it, unless `--bucket` names it.
 - **Least access:** the instance role may only `s3:PutObject` under `db/` of its own bucket, to a key that is free. The host can neither read, list, replace nor delete copies. The operator's profile restores.
 - **Credentials:** IMDSv2 role credentials, read for each run, handed to `curl --aws-sigv4` on standard input. They never reach a command line, a file or a log.
 - **Upload:** `db/YYYY/MM/ct-UTC.db.gz` with its SHA-256 checksum header, so S3 refuses a damaged upload. The local working copy is deleted at the end, on failure too. The run refuses to start when free disk is under three times the database's size.

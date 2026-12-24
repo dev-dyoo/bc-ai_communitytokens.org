@@ -10,7 +10,9 @@
 #   --target NAME  the gateway in deploy/aws/NAME.env and NAME.backup.env (ADR 0062), where the hub is
 #                  the default
 #   --dry-run      print each change and make none; it still reads AWS
-#   --bucket NAME  the bucket, when the config names none (communitytokens-backup-REGION unless given)
+#   --bucket NAME  the bucket, when the config names none. Without it the name is
+#                  communitytokens-backup-GATEWAY-REGION, where GATEWAY is hub or the target's name.
+#                  It is also how a run takes a bucket that exists already and the config does not name
 #   --config FILE  the gateway's backup.env (deploy/aws/backup.env unless given)
 #   --infra FILE   the gateway's infra.env, for REGION and INSTANCE_ID (deploy/aws/infra.env)
 #
@@ -22,9 +24,11 @@
 #
 # Safe to run again: it makes what is missing and sets the bucket's settings and the policies to
 # those in this file. Before its first change it reads everything it depends on, and stops when the
-# bucket name is taken by another account, when the server has another instance profile, or when the
-# role holds a policy of someone else's. Last, it writes BACKUP_BUCKET into the config: commit that
-# and deploy, and the server's next nightly run uses it.
+# bucket name is taken by another account, when the bucket exists and the config does not name it (it
+# may hold another gateway's copies), when the server has another instance profile, or when the role
+# holds a policy of someone else's. Last, it writes BACKUP_BUCKET into the config: commit that and
+# deploy, and the server's next nightly run uses it. A run that failed before that line left a bucket
+# the config does not name: run it again with --bucket and that bucket's name.
 # bash 3.2 (macOS) or later; AWS CLI v2.
 set -euo pipefail
 export AWS_PAGER='' LC_ALL=C
@@ -94,7 +98,10 @@ load "${infra}"
 if [[ -n "${bucket}" && -n "${BACKUP_BUCKET}" && "${bucket}" != "${BACKUP_BUCKET}" ]]; then
 	die "${config} already names the bucket ${BACKUP_BUCKET}"
 fi
-bucket=${BACKUP_BUCKET:-${bucket:-communitytokens-backup-${REGION}}}
+chosen=${BACKUP_BUCKET:-${bucket}} # the bucket this gateway's config or the operator names
+bucket=${chosen:-communitytokens-backup-${target_name:-hub}-${REGION}}
+# S3 takes 63 characters. The role has the same name, and IAM takes 64.
+[[ -n "${chosen}" || "${#bucket}" -le 63 ]] || die "${bucket} is longer than the 63 characters S3 takes: choose a shorter name with --bucket NAME"
 [[ "${bucket}" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || die "${bucket} is not a usable bucket name"
 readonly role=${bucket} # the role and its instance profile: IAM names are per account, bucket names global
 
@@ -144,6 +151,9 @@ errors=$(aws s3api head-bucket --bucket "${bucket}" --expected-bucket-owner "${a
 if [[ "${have_bucket}" = 0 && "${errors}" != *"(404)"* ]]; then
 	printf '%s\n' "${errors}" >&2
 	die "cannot use the bucket ${bucket}: another account may hold the name (choose one with --bucket NAME), or AWS could not be read"
+fi
+if [[ "${have_bucket}" = 1 && -z "${chosen}" ]]; then
+	die "the bucket ${bucket} exists already and ${config} does not name it, so it may hold another gateway's copies; nothing changed. If an earlier run for this gateway failed halfway and left it, run this again with --bucket ${bucket}. Otherwise choose another name with --bucket NAME"
 fi
 lookup none ec2 describe-iam-instance-profile-associations \
 	--filters "Name=instance-id,Values=${INSTANCE_ID}" "Name=state,Values=associating,associated" \

@@ -363,8 +363,12 @@ Until a bucket is named, the nightly run says there is nothing to do.
 1. Print what will be made, and read it:
    `AWS_PROFILE=communitytokens deploy/aws/create-backup.sh --dry-run`.
 2. Run it again without `--dry-run`. It makes the bucket and the server's
-   role, and writes `BACKUP_BUCKET` into `deploy/aws/backup.env`. It is safe
-   to run again.
+   role, both named `communitytokens-backup-hub-ca-central-1`, and writes
+   `BACKUP_BUCKET` into `deploy/aws/backup.env`. It is safe to run again. When
+   a run fails halfway, the bucket exists and the config does not name it yet.
+   The next run then stops and prints the `--bucket` flag that finishes the
+   work. Use that flag for a bucket this gateway's own run left, since another
+   gateway's bucket holds another community's data.
 3. Commit `deploy/aws/backup.env` through a pull request, then deploy.
 4. On the server, make the first copy now:
    `sudo systemctl start ct-backup.service`. The command returns when the copy
@@ -372,7 +376,8 @@ Until a bucket is named, the nightly run says there is nothing to do.
 5. Run the restore check below.
 
 For another gateway, add `--target NAME` to `create-backup.sh`,
-`restore-check.sh` and `deploy.sh`. The bucket is then written into
+`restore-check.sh` and `deploy.sh`. The bucket is then named
+`communitytokens-backup-NAME-REGION` and written into
 `deploy/aws/NAME.backup.env`.
 
 ### Checking that a copy restores
@@ -531,6 +536,7 @@ deploy/deploy.sh --target singapore
 ```
 
 The dry run prints the files and what it filled in, and connects to no server.
+It is of a deploy: with `--rollback`, `--status` or `--follow` it is refused.
 The first health check waits for a certificate, up to some minutes.
 
 A first deploy that fails its check has no earlier release to go back to. The
@@ -587,7 +593,10 @@ the nightly copy: on a new server, remove the gateway at the hub with
 Reserve its name in `internal/gateway/enroll.go`, and add
 `deploy/aws/NAME.env` and `deploy/aws/NAME.backup.env` in the shape of
 Frankfurt's, with the ids and the bucket empty. `TestRegionNamesReserved` fails
-until the name is reserved. Then follow the steps above.
+until the name is reserved. Then follow the steps above. A city may share a
+region with another gateway: its bucket and role carry its own name. S3 takes
+63 characters, so a name of more than 25 can need `--bucket` with a shorter
+one.
 
 ## The receipt key
 
