@@ -332,7 +332,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if recordLedger {
-			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil, blameNone)
+			p.ledger(sctx, box, key.ID, "", r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone)
 		}
 		return
 	}
@@ -368,7 +368,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	status, m, abort, why := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
 	if recordLedger {
-		p.ledger(sctx, box, key.ID, model, start, status, m, why)
+		p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why)
 	}
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
@@ -485,13 +485,13 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
 // come from the engine's usage report and stay NULL without one. A call that got an answer head
 // also gets its per-hop marks (meter.hops), which admin timings and the box's health record read.
-// why is what the call's end says about the box, for that record alone. A served call outside the
+// path is the call's endpoint, which names the kind of work. why is what the call's end says about the box, for that record alone. A served call outside the
 // tests then has the gateway check the box's rule badges.
-func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter, why blame) {
+func (p *Proxy) ledger(ctx context.Context, box, keyID, model, path string, start time.Time, status int, m *meter, why blame) {
 	fault := why == blameFault
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
 		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-"),
-		BoxFault: &fault, Abandoned: why == blameAbandoned}
+		BoxFault: &fault, Abandoned: why == blameAbandoned, Work: workOfPath(path)}
 	if m != nil {
 		u.PromptTokens, u.CompletionTokens = m.tokens()
 		u.TTFTMS = msSince(start, m.first) // the first delta of any kind, as before the per-hop marks (ADR 0035)
@@ -538,7 +538,7 @@ func streamed(shaped []byte) bool {
 
 // relay sends req through the hub and copies the response to w. stream says the call asked for a
 // streamed answer (Hub.Do). It returns the status for the ledger, the meter that watched the body
-// (nil when no head arrived), whether the handler must abort the connection, and what the call's
+// (nil when no head arrived, but for a caller who left: leftMeter), whether the handler must abort the connection, and what the call's
 // end says about the box.
 func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool, blame) {
 	ctx := r.Context()
@@ -548,7 +548,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string,
 		if ctx.Err() == nil {
 			writeError(w, status, err.Error())
 		}
-		return status, nil, false, p.relayBlame(ctx, box, model, req, err)
+		return status, leftMeter(err), false, p.relayBlame(ctx, box, model, req, err)
 	}
 	return p.relayStream(w, r, box, model, s, req, rm, start)
 }
@@ -736,6 +736,17 @@ type meter struct {
 	images         imageKeys
 	respBytes      int64
 	usage          *usageReport
+	left           bool // the caller left before a head arrived: marks.slot is all the call has
+}
+
+// leftMeter is the meter of a call whose caller left after its slot came and before an answer: it
+// holds the slot's time, from which the box's record counts the wait. It is nil for any other error.
+func leftMeter(err error) *meter {
+	var left *leftError
+	if !errors.As(err, &left) {
+		return nil
+	}
+	return &meter{marks: hopMarks{slot: left.slotAt}, left: true}
 }
 
 type usageReport struct {
@@ -849,6 +860,9 @@ func msSince(start, t time.Time) *int {
 // first reasoning and the first content. An agent mark counts from 0 to the call's duration on the
 // gateway's clock; a value outside that is no measure of this call, and the row leaves it empty.
 func (m *meter) hops(start time.Time, status, durationMS int) store.Hops {
+	if m.left {
+		return store.Hops{QueueMS: msSince(start, m.marks.slot)}
+	}
 	h := store.Hops{QueueMS: msSince(start, m.marks.slot), SentMS: msSince(start, m.marks.sent),
 		FirstByteMS: msSince(start, m.marks.firstByte), FirstReasoningMS: msSince(start, m.firstReasoning),
 		FirstContentMS: msSince(start, m.firstContent), LastByteMS: msSince(start, m.marks.lastByte)}

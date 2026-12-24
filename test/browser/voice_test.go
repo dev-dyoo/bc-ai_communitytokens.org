@@ -719,8 +719,34 @@ func TestQuorumSynthesizesAfterDeadline(t *testing.T) {
 			hung = "box-b"
 		}
 		m.never(hung + " review")
+		m.poolOrder(author, hung, "box-c", "box-d")
 		p.send("/verify", true)
 		p.wait("the review from the other box", jsConvo+`.querySelector(".peer-review-card") !== null && `+jsText+`.includes("Too slow, left out: `+hung+`")`+done, 15*time.Second)
+	})
+	t.Run("the pool's order picks the boxes", func(t *testing.T) {
+		m.t, p.t = t, t
+		m.fresh()
+		m.poolOrder("gone", "box-d", "box-b", "box-a")
+		ask(t, "/quorum Who built the lighthouse?")
+		p.wait("the consensus", jsText+`.includes("asking 3 boxes in parallel (box-d, box-b, box-a)") && `+jsText+`.includes("Consensus put together by box-")`+done, 15*time.Second)
+		if !p.check("the request for the order", `window.__order === "/api/pool/order?kind=chat Bearer ctk_"`) {
+			t.Error("the page did not ask for the order of a chat with its key")
+		}
+		if asked := m.boxesCalled("panel"); len(asked) != 3 || slices.Contains(asked, "box-c") {
+			t.Errorf("the panel was %v, want the 3 boxes the pool named", asked)
+		}
+		p.send("/verify", true)
+		p.wait("the review", jsConvo+`.querySelector(".peer-review-card") !== null`+done, 15*time.Second)
+		if by := m.boxesCalled("review"); len(by) != 2 || slices.Contains(by, "box-c") {
+			t.Errorf("the reviewers were %v, want two boxes the pool named", by)
+		}
+	})
+	t.Run("the pool gives no order in time", func(t *testing.T) {
+		m.t, p.t = t, t
+		m.fresh()
+		m.poolOrder()
+		ask(t, "/quorum Who built the jetty?")
+		p.wait("the consensus of every box", jsText+`.includes("asking 4 boxes in parallel (box-a, box-b, box-c, box-d)") && `+jsText+`.includes("Consensus put together by box-")`+done, 15*time.Second)
 	})
 	t.Run("a full box is left out", func(t *testing.T) {
 		m.t, p.t = t, t
@@ -750,6 +776,25 @@ func TestQuorumSynthesizesAfterDeadline(t *testing.T) {
 			t.Errorf("the panel was %v, want the 3 boxes with a free slot", asked)
 		}
 	})
+}
+
+// poolOrder has the page's request for the pool's order answered with these boxes, or with none never
+// answered, until the page is opened again. Without it the gateway draws one.
+func (m *modeSite) poolOrder(boxes ...string) {
+	m.t.Helper()
+	answer := "new Promise(() => {})"
+	if len(boxes) > 0 {
+		answer = `Promise.resolve(new Response(JSON.stringify({ kind: "chat", boxes: "` + strings.Join(boxes, " ") +
+			`".split(" ").map((b) => ({ box: b, model: "qwen-peer" })) }), { status: 200, headers: { "Content-Type": "application/json" } }))`
+	}
+	m.p.check("the pool's order", `((call) => {
+		window.fetch = (url, init) => {
+			if (!String(url).startsWith("/api/pool/order")) { return call(url, init); }
+			window.__order = url + " " + String(init.headers.Authorization).slice(0, 11);
+			return `+answer+`;
+		};
+		return true;
+	})(window.fetch.bind(window))`)
 }
 
 // hold keeps one of a box's slots with a chat call that hangs until ctx ends.

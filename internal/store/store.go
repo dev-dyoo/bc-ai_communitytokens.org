@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS usage (
   media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER,
   queue_ms INTEGER, sent_ms INTEGER, first_byte_ms INTEGER, first_reasoning_ms INTEGER, first_content_ms INTEGER,
   last_byte_ms INTEGER, streamed INTEGER, agent_engine_sent_ms INTEGER, agent_engine_first_byte_ms INTEGER,
-  box_fault INTEGER, abandoned INTEGER NOT NULL DEFAULT 0);
+  box_fault INTEGER, abandoned INTEGER NOT NULL DEFAULT 0, work TEXT);
 CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
 CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
@@ -61,7 +61,7 @@ CREATE INDEX IF NOT EXISTS keys_ip ON keys(ip, created_at);
 CREATE INDEX IF NOT EXISTS keys_label ON keys(label);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 CREATE TABLE IF NOT EXISTS relay_failures (
-  ts INTEGER NOT NULL, box TEXT NOT NULL, model TEXT NOT NULL);
+  ts INTEGER NOT NULL, box TEXT NOT NULL, model TEXT NOT NULL, after_event INTEGER, work TEXT);
 CREATE INDEX IF NOT EXISTS relay_failures_ts ON relay_failures(ts);
 CREATE TABLE IF NOT EXISTS badge_awards (
   box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
@@ -182,6 +182,9 @@ var addedColumns = [][3]string{
 	// The rest of a box's health record (health.go), beside box_fault.
 	{"usage", "abandoned", "INTEGER NOT NULL DEFAULT 0"},    // 1 when the caller left a chat after a long wait with no answer
 	{"boxes", "health_since", "INTEGER NOT NULL DEFAULT 0"}, // Unix seconds of the last box-health-reset; later calls alone count
+	{"usage", "work", "TEXT"},                               // the kind of work the call asked for, by its endpoint: chat, images, speech, transcriptions or videos; NULL on older rows
+	{"relay_failures", "work", "TEXT"},                      // the same for a covered failure
+	{"relay_failures", "after_event", "INTEGER"},            // the journal's newest id when the failure was noted: its place among the calls (performance.go)
 	{"keys", "expires_at", "INTEGER"},                       // Unix seconds when a session key expires; NULL for permanent keys
 }
 
@@ -229,7 +232,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -299,6 +302,7 @@ type Box struct {
 	Disabled                                                                   bool
 	Location, Title, ReferredBy                                                string
 	SwitchedOff                                                                bool
+	HealthSince                                                                int64 // Unix seconds of the last box-health-reset; 0 for never
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -338,8 +342,9 @@ type Usage struct {
 	MediaQty         *float64
 	EquivalentTokens *int
 	Hops             Hops
-	BoxFault         *bool // the call failed through the box, as the gateway judged it; for the operator alone (BoxHealth)
-	Abandoned        bool  // the caller left a chat after a long wait with no answer; for the operator alone (BoxHealth)
+	BoxFault         *bool  // the call failed through the box, as the gateway judged it; for the operator alone (BoxHealth)
+	Work             string // the kind of work the call asked for, a proto capability; "" when unknown; for the boxes' scores alone
+	Abandoned        bool   // the caller left a chat after a long wait with no answer; for the operator alone (BoxHealth)
 }
 
 // Hops are one relayed call's per-hop timings, counts of milliseconds each nil when unknown. No
@@ -374,13 +379,13 @@ location,referred_by,switched_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.D
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff)
+		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -575,12 +580,12 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 	defer func() { _ = tx.Rollback() }()
 	h := u.Hops
 	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens,
-queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms,box_fault,abandoned)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
+queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms,box_fault,abandoned,work)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test,
 		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens),
 		nullInt(h.QueueMS), nullInt(h.SentMS), nullInt(h.FirstByteMS), nullInt(h.FirstReasoningMS), nullInt(h.FirstContentMS),
-		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS), nullBool(u.BoxFault), u.Abandoned); err != nil {
+		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS), nullBool(u.BoxFault), u.Abandoned, u.Work); err != nil {
 		return err
 	}
 	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)
@@ -1387,6 +1392,19 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200
 FROM connections WHERE box=?`
 )
 
+// ConnectedBoxes names the boxes with an open connection.
+func (s *Store) ConnectedBoxes(ctx context.Context) (map[string]bool, error) {
+	var names []string
+	if err := scanRows(ctx, s.db, scanString(&names), `SELECT DISTINCT box FROM connections WHERE disconnected_at IS NULL`); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n] = true
+	}
+	return out, nil
+}
+
 // ConnStats sums a box's connection history.
 type ConnStats struct {
 	Online       time.Duration // connected time, an open connection counted to now
@@ -1847,6 +1865,10 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 	return out, nil
 }
 
+// sqlOthersKey holds for a row u of box b made with a key other than the box's own: its owner key and
+// the ones that key replaced.
+const sqlOthersKey = `u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)`
+
 // The calls that count toward a box's rule badges: served (2xx), not test rows, made with a key
 // other than the box's own owner key, and made since the box was created, so a released name's
 // calls count for nothing on the box that takes the name next. Each goes by the journal's time for
@@ -1857,7 +1879,7 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 const (
 	// sqlCountedRow says a usage row u counts for its box b.
 	sqlCountedRow = `u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
+AND ` + sqlOthersKey + `
 AND u.ts>=b.created_at`
 	// sqlCountedEveryBox is every box's counted calls.
 	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box

@@ -12,6 +12,7 @@ import (
 	"log"
 	"maps"
 	"math"
+	mathrand "math/rand/v2"
 	"mime"
 	"net"
 	"net/http"
@@ -53,7 +54,7 @@ const (
 	settingThinkingTokens = "thinking_tokens"       // the limit for a call that thinks, or "off", set by admin thinking-tokens (Proxy.chatLimits)
 	settingPerMinute      = "rate_limit_per_minute" // calls per key per rolling minute, set by admin rate-limit
 	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
-	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.goLast)
+	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.orderPool)
 	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
@@ -104,7 +105,8 @@ type Gateway struct {
 	rooms             roomState          // ephemeral co-creative group chat rooms, in memory only
 	browserNodes      browserNodeState   // ephemeral vouched WebAssembly browser workers, in memory only
 	replicaHealth     replicaHealthState // ephemeral per-(box, model) failover cooldowns, in memory only
-	health            healthState        // the boxes the pool tries last, read from the ledger now and then (box_health.go)
+	performance       perfState          // the boxes' scores and figures, read from the ledger in the background (box_score.go)
+	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts per client address
 }
@@ -124,6 +126,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	g := &Gateway{
 		hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks(),
 		ownerReenroll:     newRateWindow(24 * time.Hour),
+		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
@@ -137,8 +140,10 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/boxes", g.listCards)
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
 	m.HandleFunc("GET /api/boxes/{name}/recommendations", g.boxRecommendations)
+	m.HandleFunc("GET /api/boxes/{name}/performance", g.boxPerformance)
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
+	m.HandleFunc("GET /api/pool/order", g.poolOrder)
 	m.HandleFunc("GET /api/ledger", g.ledger)
 	m.HandleFunc("GET /api/stats", g.serveStats)
 	m.HandleFunc("GET /api/banter", g.getBanter)

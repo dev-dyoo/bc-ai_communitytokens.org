@@ -34,6 +34,7 @@ func TestHandler(t *testing.T) {
 		"/showcase.js":                         "text/javascript; charset=utf-8",
 		"/hero":                                "text/html; charset=utf-8",
 		"/hero.js":                             "text/javascript; charset=utf-8",
+		"/own-box.js":                          "text/javascript; charset=utf-8",
 		"/security":                            "text/html; charset=utf-8",
 		"/security.js":                         "text/javascript; charset=utf-8",
 		"/window-buttons.js":                   "text/javascript; charset=utf-8",
@@ -131,7 +132,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/own-box.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"security.html":    {`<script src="/common.js" defer>`, `<script src="/security.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {

@@ -29,7 +29,7 @@ var htmlSinks = regexp.MustCompile(`\binnerHTML\b|\bouterHTML\b|\binsertAdjacent
 	`\beval\s*\(|\bnew\s+Function\b|\bimportScripts\b|\bimport\s*\(`)
 
 // ourScripts are web/'s first-party scripts.
-var ourScripts = []string{"app.js", "badges.js", "browser-node-worker.js", "browser-node.js", "chat/messenger.js", "common.js", "dashboard.js", "donate.js", "hero.js", "leaderboard.js", "security.js", "showcase.js", "window-buttons.js"}
+var ourScripts = []string{"app.js", "badges.js", "browser-node-worker.js", "browser-node.js", "chat/messenger.js", "common.js", "dashboard.js", "donate.js", "hero.js", "leaderboard.js", "own-box.js", "security.js", "showcase.js", "window-buttons.js"}
 
 // pinnedVendorScripts are self-hosted third-party browser runtimes allowed only on /browser-node,
 // pinned by exact SHA-256 so nothing unauthorized can be added or altered.

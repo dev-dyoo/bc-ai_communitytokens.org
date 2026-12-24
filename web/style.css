@@ -4119,3 +4119,84 @@ td.none {
   display: grid;
   gap: 0.5rem;
 }
+
+/* YourBox.exe and the two windows its key opens, on the hero profile */
+
+.own-windows {
+  display: grid;
+  gap: clamp(1rem, 2.5vw, 2rem);
+}
+
+.own-windows:not(:has(> .window:not([hidden]))) {
+  display: none;
+}
+
+.own-body form,
+.own-content {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.own-content p,
+.own-content h3 {
+  margin: 0;
+}
+
+.own-content > p {
+  max-width: 80ch;
+}
+
+.own-content a {
+  overflow-wrap: anywhere;
+}
+
+.own-two {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.own-week {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--muted);
+  /* on: --white */
+}
+
+.own-notes {
+  margin: 0;
+  padding-left: 1.3rem;
+  display: grid;
+  gap: 0.35rem;
+  max-width: 80ch;
+}
+
+.own-credit {
+  font-size: 0.85rem;
+}
+
+.own-content .copyable {
+  text-align: left;
+}
+
+.own-top {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  list-style: none;
+  display: grid;
+  gap: 0.35rem;
+  background: var(--white);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  overflow-wrap: anywhere;
+}
+
+.own-top .yours {
+  font-weight: 700;
+}
+
+.own-place {
+  display: inline-block;
+  min-width: 2.6rem;
+}

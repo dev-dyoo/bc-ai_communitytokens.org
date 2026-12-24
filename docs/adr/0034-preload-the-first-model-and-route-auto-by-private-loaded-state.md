@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 0058: the menu label, and how the router chooses among boxes.
 
 ## Context
 
@@ -19,7 +19,7 @@ The ruling, from the plan run's ledger (`.superpowers/sdd/2026-12-18-chat-latenc
 - **The loaded report.** While connected to Ollama, the agent reads `GET /api/ps` every 10 s and after each request, and sends a new frame type, `loaded`, whose field `loaded` names the shared models Ollama lists, in card order, at each connection's start and whenever that list changes. It carries model names alone.
 - **Private on the gateway.** The hub keeps the latest `loaded` frame of a box's open connection in memory, cut to the names on the box's card, and drops it when that connection ends or another replaces it. It goes into no table, so `boxes.card_json` stays as it was, and no public view reads it: the cards, `/_/status`, the stats, the leaderboard, the activity journal, the ledger, the model lists and the MCP directory tools. `TestLoadedReportStaysPrivate` checks that each of these answers byte for byte the same with and without a report, read again past the 2 s caches of the stats and the leaderboard. A frame holds the hub's lock for a read and a store; the names are matched outside it, against a set of the card's names that the connection keeps until a later `hello` replaces the card.
 - **"auto" for chat.** On each box, `auto` takes a chat model the box reports loaded; then the chat model with the smallest parameter count on the card, a known count ahead of an unknown one; then card order, which decides alone when no count is known. A model whose name marks it as an embedding or reranking model (`embed`, `minilm`, `bge`, `rerank`) is no chat model, since it would win as the smallest and fail the chat. Image, speech, transcription and video calls pick as before. This settles the point ADR 0016 left open, which chat model is "best"; the choice of box and the rest of 0016 stand, and 0016 keeps its status.
-- **The menu label.** The messenger names the pool's `auto` "fastest available".
+- **The menu label.** The messenger names the pool's `auto` "best available" (ADR 0058, the maintainer, 23 December 2026). It said "fastest available" until the choice among boxes counted a model's size. The rule above, for the model on one box, stands.
 
 ## Consequences
 

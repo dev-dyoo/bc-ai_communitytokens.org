@@ -489,6 +489,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     wireEmbedGenerator(card.name, card.display_name, held);
+    CT.ownBox(card.name);
     // A link to the badges finds their window hidden until now. The fonts set the heights above it.
     if (location.hash === "#hero-badges-window") {
       document.fonts.ready.then(() => $("hero-badges-window").scrollIntoView({ block: "start" }));

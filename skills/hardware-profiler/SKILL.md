@@ -12,7 +12,7 @@ Use this skill when onboarding or tuning a compute provider's computer so it ser
 This workflow is scoped exclusively to Community Tokens compute providers:
 
 - Local CLI inside an enrolled box: `ct-agent recommend` verifies `~/.communitytokens/config.json` before running.
-- Gateway fleet-aware API: `GET /api/boxes/{name}/recommendations` and `POST /api/recommend` require an active box owner key (`Authorization: Bearer <owner-key>`); consumer keys receive HTTP `403`.
+- Gateway fleet-aware API: `GET /api/boxes/{name}/recommendations` takes that box's own owner key, and `POST /api/recommend` any active box owner key (`Authorization: Bearer <owner-key>`); consumer keys receive HTTP `403`.
 - Standalone offline profiler: `cmd/ct-profile` runs locally with zero network calls when evaluating a provider's own machine or planning new hardware.
 
 ## Step 1: Profile this computer (standalone, offline)
@@ -84,4 +84,4 @@ The catalog maintainer sets each entry's licence, footprint, runner commands and
 4. **Fail closed:** a board that answers with an HTTP error (a 429 names its rate-limit headers), times out, sends JSON the refresh cannot read or sends no `data` array fails the whole run: the command exits 1, leaves the catalog untouched, and the report names each failure. A run that changes no score, `aa_name` or metric leaves the file byte for byte as it was, `fetched_at` included.
 5. **Review the report:** it opens with the attribution line and the non-endorsement notice, and shows every string Artificial Analysis supplies inside a code span. It lists each pinned entry's row, score and ranked tier, and up to eight unmapped leaders per board: the best-scored rows no entry pins, whose open-weights status is unknown on the free tier.
 6. **Add a model:** for a leader worth serving, read its licence, total and active parameters, quantized download size and runner commands from Hugging Face and the Ollama library, record them in `catalog_facts_test.go`, set a curated `quality_tier`, and pin its `aa_id`. Test the catalog with `go run ./cmd/ct-profile --catalog /path/to/catalog.json` and `go test -race ./internal/recommend/...`.
-7. **Roll out to compute providers:** match each newly added or upgraded box to the optimal backend and model for its tier and live fleet gaps (`GET /api/boxes/{name}/recommendations`), verify TTFT and decode speed on live hardware, and announce the new capability on the network.
+7. **Roll out to compute providers:** match each newly added or upgraded box to the optimal backend and model for its tier and live fleet gaps (its owner reads `GET /api/boxes/{name}/recommendations` or HardwareProfiler.exe on the box's hero profile; with your own owner key, post the box's profile to `POST /api/recommend`), verify TTFT and decode speed on live hardware, and announce the new capability on the network.

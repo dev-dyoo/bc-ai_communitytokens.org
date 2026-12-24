@@ -190,6 +190,8 @@ func serve(ctx context.Context, args []string) error {
 	// Badges the records show were earned are awarded now, at the times they show, then every 10
 	// minutes the sweep looks again. hub.Close stops it.
 	hub.StartBadgeSweep(ctx)
+	// The boxes' scores, which order the pool: read from the ledger now and every 15 seconds.
+	gw.StartScores(ctx)
 	errc := make(chan error, 2)
 	go func() { errc <- pub.Serve(pubLn) }()
 	go func() { errc <- internal.Serve(intLn) }()

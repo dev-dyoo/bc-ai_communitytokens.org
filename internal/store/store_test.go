@@ -728,8 +728,8 @@ func TestOpenUpgradesOlderDatabase(t *testing.T) {
 	defer func() { _ = probe.Close() }()
 	probe.SetMaxOpenConns(1)
 	for _, c := range addedColumns {
-		if c[0] == "showcases" {
-			continue // the old schema holds showcases.nodes_json already, and no showcase row exists
+		if c[0] == "showcases" || c[0] == "relay_failures" {
+			continue // showcases: no row exists; relay_failures: the table is newer, and TestPerformanceOrder has its older rows
 		}
 		want := probeDefault(t, probe, c[2])
 		var got any
