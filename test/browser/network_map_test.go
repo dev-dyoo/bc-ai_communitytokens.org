@@ -907,7 +907,8 @@ func TestNetworkMapSteady(t *testing.T) {
 		}
 	}
 	p.goTo("self")
-	p.wait("home", mapView+` === "gateway" && document.querySelector("#net-go").value === "self"`, 5*time.Second)
+	// The end of the move: on its way the peer is in view for a while, and may be read.
+	p.wait("home", fmt.Sprintf(clusterOf, "self")+`.getAttribute("transform") === "translate(0.00 0.00) scale(1.0000)"`, 5*time.Second)
 	pause(t.Context(), 300*time.Millisecond)
 	reads := frankfurt.hit()
 	pause(t.Context(), 2500*time.Millisecond)
