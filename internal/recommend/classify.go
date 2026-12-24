@@ -187,10 +187,30 @@ func classifyMemoryArchitecture(explicit, vendor string, vramGB int, chip, gpu s
 	return "cpu-only"
 }
 
+// macOSMajorRE reads the major version from what the agent sends ("macOS 26.2") and from what a
+// person types ("macOS Version 26.4.1").
+var macOSMajorRE = regexp.MustCompile(`(?i)^\s*mac\D*(\d+)`)
+
+// macOS26Shares are the shares of memory, in percent, that public logs from macOS 26 and 27 show
+// for Metal's default limit, by the smallest memory each was logged at, largest first (ADR 0043).
+var macOS26Shares = []struct{ fromGB, percent int }{{128, 84}, {64, 81}, {32, 78}, {16, 74}}
+
 // metalDefaultMiB estimates the GPU memory limit of a Mac whose iogpu.wired_limit_mb is 0: Metal's
-// recommendedMaxWorkingSetSize, two thirds of memory up to 32 GB and three quarters above. Apple
-// publishes no formula; llama.cpp's logs show both shares (ADR 0043).
-func metalDefaultMiB(memoryGB int) int {
+// recommendedMaxWorkingSetSize. Apple publishes no formula, so the shares come from logs. Up to
+// macOS 15, or with no readable version, it is two thirds of memory up to 32 GB and three quarters
+// above. From macOS 26 it is macOS26Shares, and two thirds under 16 GB.
+func metalDefaultMiB(os string, memoryGB int) int {
+	major := 0
+	if m := macOSMajorRE.FindStringSubmatch(os); m != nil {
+		major, _ = strconv.Atoi(m[1])
+	}
+	if major >= 26 {
+		for _, s := range macOS26Shares {
+			if memoryGB >= s.fromGB {
+				return memoryGB * 1024 * s.percent / 100
+			}
+		}
+	}
 	if memoryGB <= 32 {
 		return memoryGB * 1024 * 2 / 3
 	}
@@ -213,12 +233,15 @@ func DropOldMetalGuess(h proto.Hardware) proto.Hardware {
 func computeUsableGPUMemoryGB(h proto.Hardware, memArch, vendor string, vramGB, gpuCount int) (usable int, basis string) {
 	switch memArch {
 	case "unified":
-		if h.GPUAllocatableGB > 0 {
-			return h.GPUAllocatableGB - marginGB, BasisDetected
+		if limit := h.GPUAllocatableGB; limit > 0 {
+			if h.MemoryGB > 0 {
+				limit = min(limit, h.MemoryGB) // an owner can mistype a limit above the memory
+			}
+			return limit - marginGB, BasisDetected
 		}
 		limitMiB := h.MemoryGB * 1024 * 3 / 4
 		if vendor == "apple" {
-			limitMiB = metalDefaultMiB(h.MemoryGB)
+			limitMiB = metalDefaultMiB(h.OS, h.MemoryGB)
 		}
 		return max(0, limitMiB/1024-marginGB), BasisEstimated
 	case "discrete":

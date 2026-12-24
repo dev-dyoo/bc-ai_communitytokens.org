@@ -1,6 +1,7 @@
 package recommend
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,35 +21,123 @@ func nvidia(count, vramGB int) proto.Hardware {
 }
 
 // TestMacBudgetFollowsMetalsDefault fails when a Mac whose owner set no limit gets a budget other
-// than Metal's default (two thirds of memory up to 32 GB, three quarters above) less 1 GiB, or
-// when the report does not call that budget an estimate.
+// than Metal's default for its macOS less 1 GiB, or when the report does not call that budget an
+// estimate. ADR 0043 names the logs behind the shares.
 func TestMacBudgetFollowsMetalsDefault(t *testing.T) {
-	for _, tc := range []struct{ memoryGB, limitMiB, usableGB int }{
-		{8, 5461, 4},     // 5.33 GiB
-		{16, 10922, 9},   // 10.67 GiB
-		{24, 16384, 15},  // 16 GiB
-		{32, 21845, 20},  // 21.33 GiB
-		{36, 27648, 26},  // 27 GiB
-		{48, 36864, 35},  // 36 GiB, measured on an M4 Pro
-		{64, 49152, 47},  // 48 GiB
-		{96, 73728, 71},  // 72 GiB
-		{128, 98304, 95}, // 96 GiB
-		{192, 147456, 143},
+	for _, tc := range []struct {
+		os                           string
+		memoryGB, limitMiB, usableGB int
+	}{
+		// macOS 15 and earlier: two thirds up to 32 GB, three quarters above.
+		{"macOS 15.7", 8, 5461, 4},     // 5.33 GiB
+		{"macOS 15.7", 16, 10922, 9},   // 10.67 GiB
+		{"macOS 15.7", 24, 16384, 15},  // 16 GiB
+		{"macOS 15.7", 32, 21845, 20},  // 21.33 GiB
+		{"macOS 15.7", 36, 27648, 26},  // 27 GiB
+		{"macOS 15.7", 48, 36864, 35},  // 36 GiB, measured on an M4 Pro
+		{"macOS 15.7", 64, 49152, 47},  // 48 GiB
+		{"macOS 15.7", 96, 73728, 71},  // 72 GiB
+		{"macOS 15.7", 128, 98304, 95}, // 96 GiB
+		{"macOS 15.7", 192, 147456, 143},
+		// macOS 26 and later: the logged shares, and the next smaller logged size where none is.
+		{"macOS 26.2", 8, 5461, 4},       // logged 5726.63 MB
+		{"macOS 26.2", 16, 12124, 10},    // logged 12713.12 MB
+		{"macOS 26.2", 18, 13639, 12},    // share of 16 GB
+		{"macOS 26.2", 24, 18186, 16},    // logged 19069.67 MB
+		{"macOS 26.2", 32, 25559, 23},    // logged 26800.60 MB
+		{"macOS 26.2", 36, 28753, 27},    // logged 30150.67 MB
+		{"macOS 26.2", 48, 38338, 36},    // logged 40200.90 MB
+		{"macOS 26.2", 64, 53084, 50},    // logged 55662.79 MB
+		{"macOS 26.2", 96, 79626, 76},    // share of 64 GB
+		{"macOS 26.2", 128, 110100, 106}, // logged 115448.73 MB
+		{"macOS 26.2", 192, 165150, 160}, // share of 128 GB
+		// The version is read from what sw_vers gives and from what a person types.
+		{"macOS 27.2.1", 16, 12124, 10},
+		{"macos 26", 16, 12124, 10},
+		{"macOS Version 26.4.1 (Build 25E253)", 16, 12124, 10},
+		{"macOS", 16, 10922, 9}, // sw_vers failed
+		{"darwin", 16, 10922, 9},
+		{"Darwin 25.6.0", 16, 10922, 9}, // a kernel version, which the rule does not read
+		{"Mac OS X 10.15", 16, 10922, 9},
 	} {
-		if got := metalDefaultMiB(tc.memoryGB); got != tc.limitMiB {
-			t.Errorf("%d GB Mac: Metal default %d MiB, want %d", tc.memoryGB, got, tc.limitMiB)
+		if got := metalDefaultMiB(tc.os, tc.memoryGB); got != tc.limitMiB {
+			t.Errorf("%s, %d GB: Metal default %d MiB, want %d", tc.os, tc.memoryGB, got, tc.limitMiB)
 		}
-		rep, err := Recommend(mac(tc.memoryGB, 0), Options{})
+		h := mac(tc.memoryGB, 0)
+		h.OS = tc.os
+		rep, err := Recommend(h, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		c := rep.Classification
 		if c.UsableGPUMemoryGB != tc.usableGB || c.UsableGPUMemoryBasis != BasisEstimated {
-			t.Errorf("%d GB Mac: usable %d GB (%q), want %d (estimated)", tc.memoryGB, c.UsableGPUMemoryGB, c.UsableGPUMemoryBasis, tc.usableGB)
+			t.Errorf("%s, %d GB: usable %d GB (%q), want %d (estimated)", tc.os, tc.memoryGB, c.UsableGPUMemoryGB, c.UsableGPUMemoryBasis, tc.usableGB)
 		}
 		if want := fmt.Sprintf("~%d GB usable for models, estimated)", tc.usableGB); !strings.Contains(FormatText(rep), want) {
-			t.Errorf("%d GB Mac: text lacks %q:\n%s", tc.memoryGB, want, FormatText(rep))
+			t.Errorf("%s, %d GB: text lacks %q:\n%s", tc.os, tc.memoryGB, want, FormatText(rep))
 		}
+	}
+}
+
+// TestOtherUnifiedMemoryKeepsThreeQuarters fails when a Strix Halo or DGX Spark computer gets
+// Metal's shares: two thirds would give the 32 GB row 20, and macOS 26's 84% the 128 GB row 106.
+func TestOtherUnifiedMemoryKeepsThreeQuarters(t *testing.T) {
+	for _, tc := range []struct {
+		hw       proto.Hardware
+		usableGB int
+	}{
+		{proto.Hardware{OS: "Ubuntu 24.04", Arch: "amd64", Chip: "AMD Ryzen AI Max+ 395 (Strix Halo)", GPU: "AMD Radeon 8060S", MemoryGB: 32}, 23},
+		{proto.Hardware{OS: "Ubuntu 24.04", Arch: "arm64", GPU: "NVIDIA GB10 (DGX Spark)", GPUVendor: "nvidia", GPUCount: 1, MemoryGB: 128}, 95},
+	} {
+		c := Classify(tc.hw)
+		if c.MemoryArchitecture != "unified" || c.UsableGPUMemoryGB != tc.usableGB || c.UsableGPUMemoryBasis != BasisEstimated {
+			t.Errorf("%s, %d GB: %s, usable %d GB (%q), want unified, %d (estimated)", tc.hw.GPU, tc.hw.MemoryGB,
+				c.MemoryArchitecture, c.UsableGPUMemoryGB, c.UsableGPUMemoryBasis, tc.usableGB)
+		}
+	}
+}
+
+// TestLimitAboveMemoryIsCapped fails when a mistyped limit gives a budget larger than the computer.
+// A profile without a memory figure keeps its limit.
+func TestLimitAboveMemoryIsCapped(t *testing.T) {
+	for _, tc := range []struct{ memoryGB, limitGB, usableGB int }{{16, 100, 15}, {16, 16, 15}, {0, 100, 99}} {
+		if got := Classify(mac(tc.memoryGB, tc.limitGB)).UsableGPUMemoryGB; got != tc.usableGB {
+			t.Errorf("%d GB Mac with a %d GiB limit: usable %d GB, want %d", tc.memoryGB, tc.limitGB, got, tc.usableGB)
+		}
+	}
+}
+
+// TestModalityWithoutAFitSaysSo fails when a modality that no model fits leaves a blank section in
+// the text, or null in the JSON.
+func TestModalityWithoutAFitSaysSo(t *testing.T) {
+	rep, err := Recommend(mac(8, 0), Options{Modality: "coding"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\n  No catalog model fits this computer (4 GB usable) for: coding\n"; !strings.Contains(FormatText(rep), want) {
+		t.Errorf("text lacks %q:\n%s", want, FormatText(rep))
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"modalities":[]`) {
+		t.Errorf("JSON has no empty modalities array: %s", b)
+	}
+
+	all, err := Recommend(mac(8, 0), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := " for: coding, images, videos\n"; !strings.Contains(FormatText(all), want) {
+		t.Errorf("text for every modality lacks %q:\n%s", want, FormatText(all))
+	}
+	big, err := Recommend(mac(64, 0), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if txt := FormatText(big); strings.Contains(txt, "No catalog model fits") {
+		t.Errorf("a 64 GB Mac fits every modality, but the text says otherwise:\n%s", txt)
 	}
 }
 
@@ -120,7 +209,7 @@ func TestDropOldMetalGuess(t *testing.T) {
 // and 9.67 GiB.
 func TestSmallMacPicksLeaveRoom(t *testing.T) {
 	for _, gb := range []int{8, 16} {
-		budget := float64(metalDefaultMiB(gb))/1024 - marginGB
+		budget := float64(metalDefaultMiB("macOS 15.7", gb))/1024 - marginGB
 		rep, err := Recommend(mac(gb, 0), Options{})
 		if err != nil {
 			t.Fatal(err)
