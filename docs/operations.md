@@ -307,6 +307,33 @@ deploy/admin.sh health-order off
 deploy/admin.sh health-order on
 ```
 
+## Reading the performance ranking
+
+`deploy/admin.sh performance` lists every enabled box in rank order, over all
+time and then over the last 7 days. Boxes that serve chat come first, and
+boxes that serve images, audio or video alone rank apart. An owner sees their
+own box's line, with a figure for each model, in `PerformanceRanking.exe` on
+the hero profile. Nobody but you sees the others (ADR 0056).
+
+- `RANK` goes by `RELIABLE`, then by `WITHIN 3 S`, each to a tenth of a
+  percent. Equal boxes share a rank. An owner sees a position once 3 boxes on
+  their list rank.
+- `RELIABLE` is `ANSWERED` out of `ANSWERED`, `FAILED` and `ABANDONED`, by box
+  health's own rules. `FAILED` includes the failures the pool covered on
+  another box.
+- `CHATS` is the streamed chats behind `WITHIN 3 S`, `P50 MS` and `P90 MS`, the
+  time from the box's slot to the first answer word.
+- `BEFORE` is the calls a box answered before faults were on record, and
+  `RECORD FROM` the day its record begins. Those calls count toward no
+  reliability and no rank.
+- `NEEDS` is what a box lacks to rank: 100 counted calls, made with 3 keys.
+  Test calls and calls with the box's own key do not count.
+- A dash stands for no record, or for fewer than 6 calls.
+
+A `box-health-reset` changes the pool's turns and none of these figures. The
+command reads the whole ledger in its own process, about a second for 300,000
+calls, and the gateway goes on serving.
+
 ## The receipt key
 
 The gateway signs a receipt for each tool call it sends an Execution Node

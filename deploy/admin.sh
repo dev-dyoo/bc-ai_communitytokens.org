@@ -20,6 +20,7 @@
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
 #   deploy/admin.sh box-off BOX                   (drops the box's agent within 15 s and refuses it with 503; the card shows offline and the ledger keeps its rows)
 #   deploy/admin.sh box-on BOX                    (a running agent connects again at its next try, within 30 s)
+#   deploy/admin.sh performance                   (every box in rank order, all time and over the last 7 days: reliability, then the share of first answer words within 3 s)
 #   deploy/admin.sh box-health [HOURS]            (per box and model: calls, faults, abandoned chats, other cancels, time to the first answer word, and why the pool tries it last; 24 hours by default)
 #   deploy/admin.sh box-health-reset BOX          (starts the box's health record afresh, for all its models, as after a repair; its ledger rows stay)
 #   deploy/admin.sh health-order on|off           (whether the pool tries unhealthy boxes last; on until set)

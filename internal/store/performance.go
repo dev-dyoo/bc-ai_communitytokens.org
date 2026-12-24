@@ -25,7 +25,7 @@ type PerfCall struct {
 type PerfCursor struct{ calls, failures int64 }
 
 // perfBatch is how many rows of each table one batch looks at. The store has one connection, and a
-// batch holds it for about 10 ms (ADR 0056).
+// batch holds it for a few ms, 7 at most when measured (ADR 0056).
 const perfBatch = 2000
 
 // sqlPerfCalls reads the ledger's rows in the order the journal took them, by the journal's id,
