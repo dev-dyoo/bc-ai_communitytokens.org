@@ -547,19 +547,30 @@ again. `deploy/deploy.sh --target NAME --status` shows the state of the server.
 ### 6. Enroll at the hub
 
 This lists the gateway on the hub's dashboard. The first command makes a
-one-time invite at the hub, and the pipe hands it over without showing it:
+one-time invite at the hub, tied to that id and that address together, and the
+pipe hands it over without showing it. The hub holds the cities' ids, so an
+invite without `--id` cannot enroll one:
 
 ```sh
-deploy/admin.sh gateway-invite "Frankfurt Community Gateway" |
+deploy/admin.sh gateway-invite "Frankfurt Community Gateway" \
+  --id frankfurt --url https://frankfurt.communitytokens.org |
   deploy/admin.sh --target frankfurt beacon enroll --invite-stdin --opt-in-dashboard \
     --id frankfurt --name "Frankfurt Community Gateway" \
     --url https://frankfurt.communitytokens.org --location "Frankfurt, Germany"
-deploy/admin.sh gateway-invite "Singapore Community Gateway" |
+deploy/admin.sh gateway-invite "Singapore Community Gateway" \
+  --id singapore --url https://singapore.communitytokens.org |
   deploy/admin.sh --target singapore beacon enroll --invite-stdin --opt-in-dashboard \
     --id singapore --name "Singapore Community Gateway" \
     --url https://singapore.communitytokens.org --location "Singapore"
 deploy/admin.sh gateways
+deploy/admin.sh gateway-invites
 ```
+
+Each invite command says on the terminal what the invite is tied to. The last
+command lists the invites still unused, with a REF for each and never the invite.
+After both gateways enrolled it lists neither. When an enrollment failed, take
+its invite back with `deploy/admin.sh withdraw-gateway-invite REF` and run the
+pair of commands again.
 
 Enrolling starts `ct-beacon.service`, which sends a heartbeat each minute. A
 deploy restarts it. `deploy/admin.sh --target NAME beacon leave` takes the
@@ -590,7 +601,8 @@ the nightly copy: on a new server, remove the gateway at the hub with
 
 ### Another city
 
-Reserve its name in `internal/gateway/enroll.go`, and add
+Reserve its name in `cityNames` in `internal/gateway/constellation.go`, which
+keeps boxes off it and holds the id at the hub, and add
 `deploy/aws/NAME.env` and `deploy/aws/NAME.backup.env` in the shape of
 Frankfurt's, with the ids and the bucket empty. `TestRegionNamesReserved` fails
 until the name is reserved. Then follow the steps above. A city may share a

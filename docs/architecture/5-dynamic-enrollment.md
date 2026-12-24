@@ -38,9 +38,9 @@ flowchart LR
 
 | Way | What happens | Code |
 |---|---|---|
-| The page | The enrollment form starts with "Choose your gateway": each gateway's name, place, state, boxes online and address. The gateway that serves the page is chosen, and the form names it. Another online gateway is a link to its own page. When the list does not load, the form says where it enrolls and works as before | `web/app.js` (`loadGateways`, `gatewayItem`), `web/index.html` (`#gateway-list`) |
-| The terminal | `ct-agent gateways` lists the same gateways, times one HTTPS request to each online one and marks the quickest as a hint. `ct-agent enroll CODE --gateway ID` prints the chosen gateway's name and full address, then enrolls there with a code from that gateway's own page | `internal/agent/gateways.go`, `internal/agent/agent.go` (`Enroll`) |
-| The hub | Its steward approves each address: `admin gateway-invite NOTE --url https://HOST` ties the invite to it, a heartbeat that names another is refused, and `admin gateway-url ID URL` moves the gateway | `internal/gateway/constellation.go`, `internal/gateway/admin.go` |
+| The page | The enrollment form starts with "Choose your gateway": each gateway's name, state, boxes online and address, and an enrolled gateway's id and place. The serving gateway's own entry has no place until `feat/zoomable-gateway-map` lands. The gateway that serves the page is chosen, and the form names it. Another online gateway is a link to its own page. When the list does not load, the form says where it enrolls and works as before | `web/app.js` (`loadGateways`, `gatewayItem`), `web/index.html` (`#gateway-list`) |
+| The terminal | `ct-agent gateways` lists the same gateways, times one HTTPS request to each online one and marks the quickest as a hint. `ct-agent enroll CODE --gateway ID` prints the chosen gateway's id and name, and its full address on a line of its own, then enrolls there with a code from that gateway's own page | `internal/agent/gateways.go`, `internal/agent/agent.go` (`Enroll`) |
+| The hub | Its steward approves each id and its address: `admin gateway-invite NOTE --id ID --url https://HOST` ties the invite to that pair, the cities' ids are held for such invites, a heartbeat that names another address is refused, and `admin gateway-url ID URL` moves the gateway | `internal/gateway/constellation.go`, `internal/gateway/admin.go` |
 
 The rest of this page follows one enrollment on one gateway, and is the same on each.
 
@@ -308,7 +308,7 @@ What happens to the agent that served the box before, case by case:
 | Same computer, no `run` open | The install command's own `ct-agent run` takes the lock and connects with T2 | `deploy/install.sh:121`, `internal/agent/agent.go:1106-1152` |
 | Same computer, `run` open, same model | As in the diagram: dropped, refused once, then online again with T2 | `internal/agent/agent.go:1342-1409` |
 | Same computer, `run` open, another model chosen | It reads T2 with the other model, prints `... holds a new enrollment for <box>, sharing <models>; reading the engine again`, reads the engine at the new settings and serves the new model, with the request numbers carrying on. The install command's `run` has stopped at the lock with exit 0. When the engine no longer lists the model, or the file now names another box or server, the open run ends: `... now names another box or server; start ct-agent run again`; and a second `run` for a box the lock does not name fails with `is serving <old box> from <path>, which now names <box>: stop it, then run ct-agent run again` | `internal/agent/agent.go:1388-1409`, `internal/agent/agent.go:1134-1153` |
-| Another computer, owner key path | Dropped, refused, and its file still holds T1 after two more reads, so it ends: `the gateway no longer accepts this computer's box token for <box>: the box was enrolled again or its name released; enroll again from communitytokens.org` | `internal/agent/agent.go:1374-1389` |
+| Another computer, owner key path | Dropped, refused, and its file still holds T1 after two more reads, so it ends: `the gateway no longer accepts this computer's box token for <box>: the box was enrolled again or its name released; enroll again from <the gateway in use>` | `internal/agent/agent.go:1374-1389` |
 
 ## Refusals a producer can meet
 
@@ -326,7 +326,7 @@ What happens to the agent that served the box before, case by case:
 | Confirm before the computer ran the command | 409 `waiting for the computer to run the command` | `internal/gateway/enroll.go:539-540` |
 | Confirm with a wrong code | 403 `confirmation code does not match`; the fifth adds that the enrollment has expired | `internal/gateway/enroll.go:553-565` |
 | A second token pickup | 410 `box token already collected` | `internal/gateway/enroll.go:633-635` |
-| The agent waits 10 minutes without a Confirm | The agent stops with `no Confirm within 10 minutes: start again on communitytokens.org` | `internal/agent/agent.go:968-970` |
+| The agent waits 10 minutes without a Confirm | The agent stops with `no Confirm within 10 minutes: start again on <the gateway in use>` | `internal/agent/agent.go:968-970` |
 
 ## Measured times
 
