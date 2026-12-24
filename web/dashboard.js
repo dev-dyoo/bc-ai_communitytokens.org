@@ -1307,6 +1307,7 @@ function main(handed, takeKey) {
     entry.card = c;
     entry.el.dataset.status = c.status === "online" ? "online" : "offline";
     setText(f.title, c.display_name || c.name);
+    f.profile.href = "/hero/" + encodeURIComponent(c.name);
     setText(f.box, c.name);
     setText(f.status, c.status === "online" ? "Online" : "Offline");
     setText(f.description, c.description || "");

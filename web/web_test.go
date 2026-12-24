@@ -297,7 +297,7 @@ func TestCardIDsReserved(t *testing.T) {
 	}
 	// The card's title is the producer's display name, so it carries the declared tag the other
 	// declared fields carry, its text isolated in a <bdi> (ruling (n)).
-	if want := `<h3 class="card-title"><bdi data-f="title"></bdi> <span class="src">declared</span></h3>`; !strings.Contains(read(t, "dashboard.html"), want) {
+	if want := `<h3 class="card-title"><a data-f="profile"><bdi data-f="title"></bdi></a> <span class="src">declared</span></h3>`; !strings.Contains(read(t, "dashboard.html"), want) {
 		t.Errorf("dashboard.html lacks %q", want)
 	}
 	if !regexp.MustCompile(`<input id="owner-key" type="password"`).MatchString(read(t, "index.html")) {

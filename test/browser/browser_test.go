@@ -963,6 +963,9 @@ func walk(t *testing.T, vp viewport) {
 		}
 	}
 	// The title is the producer's declared display name, tagged as the other declared fields are.
+	if got := eval[string](d, "the title's link", `document.querySelector("`+card+` .card-title a")?.getAttribute("href") || ""`); got != "/hero/sevslaptop" {
+		t.Errorf("the card's title links to %q, want the box's hero profile", got)
+	}
 	if got := d.text(card + " .card-title"); got != "Studio laptop declared" {
 		t.Errorf("card title %q, want Studio laptop with its declared tag", got)
 	}
