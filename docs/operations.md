@@ -264,8 +264,8 @@ feed, the box cards and the dashboard show none of them (ADR 0035).
 ## Reading box health
 
 `deploy/admin.sh box-health [HOURS]` prints, for each box and model, how its
-calls of the last HOURS hours ended (24 by default, 8760 at most) and why the
-pool tries it last. Test boxes are left out, and so are rows from before the
+calls of the last HOURS hours ended (24 by default, 8760 at most), and the
+score the pool orders by. Test boxes are left out, and so are rows from before the
 box was created. The figures are the operator's, as the timings are (ADR
 0035, ADR 0054).
 
@@ -285,55 +285,61 @@ box was created. The figures are the operator's, as the timings are (ADR
 - `CHATS` is the streamed chats behind `P50 MS` and `P90 MS`, the time from
   the box's slot to the first answer word, by nearest rank.
 - A dash stands for fewer than 6 calls.
-- `GOES LAST` gives the reason. It reads the last 24 hours, whatever HOURS is:
-  more than one call in three failed, more than half failed or were abandoned,
-  or the median first answer word came after 15 s.
+- `SCORE` is 0 to 100, from the share of calls answered and the time for a
+  standard answer (ADR 0058). It rests on `COUNTED` calls since the box was
+  created or reset, whatever HOURS is. A new box starts at 45, and a call counts
+  half as much after 2 days.
+- `TOK/S` is the engine's own token count over the time its answers took. The
+  score trusts that count, so a figure far above the hardware's reach is worth
+  a look.
+- `AUTO` is the share of first tries for `auto` a connected box gets while every
+  box is idle.
+- `NOTE` says how many of the 20 calls a rank needs a model has, or why the pool
+  sends it none.
 
-A box that goes last stays online and enrolled, and still serves when the
-others are busy or unable to. Its old results age out after 24 hours. After a
-repair, start its record afresh, for all its models:
+A box with a low score stays online and keeps a small share of the calls. It
+climbs back by itself as it does better. After a repair, put it back on the
+starting score, for all its models:
 
 ```
 deploy/admin.sh box-health-reset BOX
 ```
 
-The pool gives the box normal turns within 15 seconds, and new failures count
-as usual. The ledger keeps its rows. To give every box normal
-turns within 15 seconds, with no deploy, turn the order off, and later on
-again:
+The pool follows within 15 seconds, and new failures count as usual. The
+ledger keeps its rows. To order the pool by load alone within 15 seconds, with
+no deploy, turn the order off, and later on again:
 
 ```
 deploy/admin.sh health-order off
 deploy/admin.sh health-order on
 ```
 
+The gateway's log says `box scores:` with the error when it cannot read the
+ledger. The pool then keeps the scores it has.
+
 ## Reading the performance ranking
 
-`deploy/admin.sh performance` lists every enabled box in rank order, over all
-time and then over the last 7 days. Boxes that serve chat come first, and
-boxes that serve images, audio or video alone rank apart. An owner sees their
-own box's line, with a figure for each model, in `PerformanceRanking.exe` on
-the hero profile. The other boxes' lines are for the
+`deploy/admin.sh performance` lists every model the enabled boxes share, by kind
+of work and in rank order. An owner sees their own box's lines in
+`PerformanceRanking.exe` on the hero profile. The other lines are for the
 operator alone (ADR 0056).
 
-- `RANK` goes by `RELIABLE`, then by `WITHIN 3 S`, each to a tenth of a
-  percent. Equal boxes share a rank. An owner sees a position once 3 boxes on
-  their list rank.
-- `RELIABLE` is `ANSWERED` out of `ANSWERED`, `FAILED` and `ABANDONED`, by box
-  health's own rules. `FAILED` includes the failures the pool covered on
-  another box.
-- `CHATS` is the streamed chats behind `WITHIN 3 S`, `P50 MS` and `P90 MS`, the
-  time from the box's slot to the first answer word.
-- `BEFORE` is the calls a box answered before faults were on record, and
-  `RECORD FROM` the day its record begins. Those calls count toward no
-  reliability and no rank.
-- `NEEDS` is what a box lacks to rank: 100 counted calls, made with 3 keys.
-  Test calls and calls with the box's own key do not count.
+- `RANK` goes by `RANKED`: for chat the score with the model's `SIZE` part in
+  it, and for other work the score. A model ranks from 20 counted calls. An
+  owner sees a position once 5 boxes rank on that list.
+- `SERVED`, `FAILED`, `LEFT` (chats callers gave up on) and `WAITED` (the time
+  they spent on them) run since the box was created or last reset. `FAILED`
+  includes the failures the pool covered on another box.
+- `STANDARD` is the seconds for a standard job: 300 answer tokens, one image,
+  300 characters of speech or 10 s of audio.
+- `RELIABLE`, `7 DAYS`, `IN 3 S`, `P50 MS` and `P90 MS` are the history: the
+  share of calls answered, all time and over 7 days, and the times to the first
+  answer word. A reset leaves them alone.
+- Test calls and calls with the box's own key count for nothing.
 - A dash stands for no record, or for fewer than 6 calls.
 
-A `box-health-reset` changes the pool's turns and none of these figures. The
-command reads the whole ledger in its own process, about a second for 300,000
-calls, and the gateway goes on serving.
+The command reads the whole ledger in its own process, about a second for
+300,000 calls, and the gateway goes on serving.
 
 ## The receipt key
 

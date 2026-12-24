@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed
+Proposed. ADR 0058 replaces its cut-offs, its order, its way back and what a reset
+does. Its rules on whose failure a call is, its abandoned mark and its record of
+covered failures stay.
 
 ## Context
 
