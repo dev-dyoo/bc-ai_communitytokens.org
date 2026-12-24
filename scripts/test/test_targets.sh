@@ -181,6 +181,18 @@ check "a rollback runs a remote.sh for frankfurt's domain" "readonly DOMAIN=fran
 deploy_run --target frankfurt --status
 check "--status reads frankfurt's host" "0 ${far} " "${rc} $(hosts)"
 
+# A dry run says what a deploy would do and reaches nobody.
+deploy_run --target frankfurt --dry-run
+check "a dry run for frankfurt succeeds and reaches no host or site" "0 " "${rc} $(cat "${work}/ssh" "${work}/scp" "${work}/curl")"
+for text in "upload 23 files to ${far}" "ct-beacon.service" "+readonly DOMAIN=frankfurt.communitytokens.org" "+frankfurt.communitytokens.org {" \
+	"--gateway-name \"Test Town Gateway\"" "https://frankfurt.communitytokens.org"; do
+	says "the dry run prints ${text}" "${text}"
+done
+deploy_run --dry-run
+check "a dry run for the hub succeeds and reaches no host or site" "0 " "${rc} $(cat "${work}/ssh" "${work}/scp" "${work}/curl")"
+says "it names the hub's 22 files and host" "upload 22 files to ${hub}"
+if grep -q '^[+-]' "${work}/out"; then fail "it fills nothing in for the hub"; else pass "it fills nothing in for the hub"; fi
+
 # A first deploy that fails has no release to go back to.
 stub=(STUB_JOB=1)
 deploy_run --target frankfurt

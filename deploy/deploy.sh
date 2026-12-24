@@ -3,7 +3,7 @@
 # Deploys dist/, as scripts/build.sh made it from a clean pushed commit, to the gateway host named in
 # deploy/aws/infra.env, then checks https://communitytokens.org from this computer.
 #
-# Usage: deploy/deploy.sh [--target NAME] [--demo-day-override]
+# Usage: deploy/deploy.sh [--target NAME] [--dry-run] [--demo-day-override]
 #        deploy/deploy.sh [--target NAME] --rollback [--demo-day-override]
 #        deploy/deploy.sh [--target NAME] --status
 #        deploy/deploy.sh [--target NAME] --follow JOB
@@ -12,6 +12,9 @@
 # NAME.communitytokens.org. Its domain and name are filled into a temporary copy of the Caddyfile,
 # ct-gateway.service and remote.sh, and it gets deploy/ct-beacon.service too. The hub gets the files
 # as they are.
+#
+# --dry-run makes the checks on this computer, prints what a deploy would upload and what it filled in,
+# and connects to no server.
 #
 # Before it touches the host, a deploy refuses: 2026-12-16 in Vancouver (the demo) without
 # --demo-day-override; a working tree with changes; a commit on no branch the release gate accepts,
@@ -322,12 +325,9 @@ local_checks() { # sets rev
 	say "dist/ matches SHA256SUMS and was built from ${rev} (${said})"
 }
 
-deployed=
-host_deploy() { # host_deploy REV: upload the release, start the deploy job, follow it; sets deployed
-	local release=$1 f id
-	local -a files
-	step "Upload"
-	staging=$(on_host mktemp -d /tmp/ct-deploy.XXXXXX)
+files=()
+upload_files() { # the files a deploy uploads, into files
+	local f
 	files=()
 	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
 	for f in remote.sh Caddyfile ct-gateway.service caddy.service; do files+=("${config}/${f}"); done
@@ -337,6 +337,27 @@ host_deploy() { # host_deploy REV: upload the release, start the deploy job, fol
 	done
 	# The hub lists the other gateways and sends no heartbeat, so it gets no beacon.
 	if [[ -n "${target_name}" && -f "${config}/ct-beacon.service" ]]; then files+=("${config}/ct-beacon.service"); fi
+}
+
+show_deploy() { # what a deploy would do, for --dry-run
+	local f
+	step "Dry run: a deploy would"
+	upload_files
+	say "upload ${#files[@]} files to ${target}:"
+	for f in "${files[@]}"; do say "  ${f##*/}"; done
+	say "start a deploy job there for ${rev}, then check https://${DOMAIN}"
+	if [[ -n "${target_name}" ]]; then
+		step "Filled in for ${DOMAIN}"
+		for f in Caddyfile ct-gateway.service remote.sh; do diff -u "${here}/${f}" "${config}/${f}" || true; done
+	fi
+}
+
+deployed=
+host_deploy() { # host_deploy REV: upload the release, start the deploy job, follow it; sets deployed
+	local release=$1 id
+	step "Upload"
+	staging=$(on_host mktemp -d /tmp/ct-deploy.XXXXXX)
+	upload_files
 	scp -q "${ssh_opts[@]}" "${files[@]}" "${target}:${staging}/"
 	say "uploaded ${#files[@]} files to ${target}:${staging}"
 
@@ -413,6 +434,7 @@ main() {
 		case $1 in
 		--demo-day-override) demo_day_override=1 ;;
 		--rollback) mode=rollback ;;
+		--dry-run) mode=dry-run ;;
 		--status) mode=status ;;
 		--target)
 			[[ $# -ge 2 && -n "$2" ]] || die "--target needs a name, as in deploy/aws/NAME.env"
@@ -439,6 +461,12 @@ main() {
 	load_infra "${name}"
 
 	case ${mode} in
+	dry-run)
+		local_checks
+		init_ssh # for its temporary folder: this mode makes no connection
+		render_config
+		show_deploy
+		;;
 	status)
 		init_ssh
 		connect
