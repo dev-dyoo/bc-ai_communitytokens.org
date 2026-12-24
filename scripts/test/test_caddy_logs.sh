@@ -6,7 +6,8 @@
 # http.handlers.reverse_proxy, "aborting with incomplete response"). With the block, no line holds a
 # secret value or a secret header name, other headers and query parameters stay, and ordinary lines
 # such as "serving initial configuration" still appear; without it (the control), the secrets
-# appear, which shows this test can see them.
+# appear, which shows this test can see them. The copy deploy.sh makes for another gateway validates
+# too, and names that gateway's hosts alone.
 #
 # Usage: scripts/test/test_caddy_logs.sh   (CADDY=/path/to/caddy names another binary)
 # Caddy v2.11.9, the version deploy/remote.sh installs, from scripts/tools.lock through
@@ -52,19 +53,41 @@ expect() { # expect NAME COMMAND...: pass when COMMAND succeeds
 version=$("${caddy}" version)
 printf 'caddy %s\n' "${version%% *}"
 
-validates() {
-	if "${caddy}" validate --config "${root}/deploy/Caddyfile" --adapter caddyfile >"${work}/validate.log" 2>&1; then return 0; fi
+validates() { # validates FILE
+	if "${caddy}" validate --config "$1" --adapter caddyfile >"${work}/validate.log" 2>&1; then return 0; fi
 	cat "${work}/validate.log"
 	return 1
 }
-formatted() {
+formatted() { # formatted FILE
 	local out file
-	out=$("${caddy}" fmt "${root}/deploy/Caddyfile")
-	file=$(cat "${root}/deploy/Caddyfile")
+	out=$("${caddy}" fmt "$1")
+	file=$(cat "$1")
 	[[ "${out}" = "${file}" ]]
 }
-expect "deploy/Caddyfile validates" validates
-expect "deploy/Caddyfile is formatted as caddy fmt formats it" formatted
+expect "deploy/Caddyfile validates" validates "${root}/deploy/Caddyfile"
+expect "deploy/Caddyfile is formatted as caddy fmt formats it" formatted "${root}/deploy/Caddyfile"
+
+# The copy another gateway gets, as deploy.sh --target fills it in (ADR 0062).
+mkdir "${work}/region"
+bash -s "${root}" "${work}/region" <<'SH'
+source "$1/deploy/deploy.sh" # functions only: deploy.sh runs main when executed
+ctl=$2
+load_target frankfurt "$1/deploy/aws"
+render_config
+SH
+region=${work}/region/config/Caddyfile
+region_hosts() {
+	local adapted hosts
+	adapted=$("${caddy}" adapt --config "${region}" --adapter caddyfile 2>/dev/null) || return 1
+	hosts=$(python3 -I -c 'import json, sys
+servers = json.load(sys.stdin)["apps"]["http"]["servers"].values()
+matches = [m for s in servers for r in s["routes"] for m in r.get("match", [])]
+print(" ".join(sorted({h for m in matches for h in m.get("host", [])})))' <<<"${adapted}")
+	[[ "${hosts}" = "frankfurt.communitytokens.org www.frankfurt.communitytokens.org" ]]
+}
+expect "Frankfurt's copy validates" validates "${region}"
+expect "Frankfurt's copy is formatted" formatted "${region}"
+expect "Frankfurt's copy names Frankfurt's hosts alone" region_hosts
 
 # The adapted JSON: the filter is on the default log, and no include list narrows it.
 adapted=$("${caddy}" adapt --config "${root}/deploy/Caddyfile" --adapter caddyfile 2>/dev/null)

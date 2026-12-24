@@ -762,7 +762,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("invite field after Get the command %q, want password false Show", got)
 	}
 	command := p.text("#command")
-	prefix := "curl -fsSL " + s.origin + "/install.sh | sh -s -- "
+	prefix := "curl -fsSL " + s.origin + "/install.sh | CT_SERVER=" + s.origin + " sh -s -- "
 	code, ok := strings.CutPrefix(command, prefix)
 	if !ok || code == "" || strings.ContainsAny(code, " ;|&") {
 		t.Fatalf("command %q, want %q followed by the code", command, prefix)

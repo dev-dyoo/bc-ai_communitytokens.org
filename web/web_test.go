@@ -115,9 +115,9 @@ var links = map[string]bool{
 	"https://github.com/economyofwisdom/communitytokens.org": true,
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
-	"https://bc-ai.ca/":                          true, // the partner the landing page's footer names (ADR 0027)
-	"mailto:sev@economyofwisdom.com":             true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.communitytokens.org/v1": true, // the API address the AI user section shows as text
+	"https://bc-ai.ca/":              true, // the partner the landing page's footer names (ADR 0027)
+	"mailto:sev@economyofwisdom.com": true, // the donation page's line for giving by email
+	"https://&lt;box&gt;.":           true, // the API address the AI user section shows as text, up to the site's host
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -776,7 +776,7 @@ func TestPageCopy(t *testing.T) {
 		"<li>Fill in the form, press Get the command and paste it into Terminal.</li>",
 		"<li>Pick your model, type the confirmation code and press Confirm.</li>",
 		"<li>Read and accept the notice.</li>", "<li>Press Get a key.</li>",
-		"https://&lt;box&gt;.communitytokens.org/v1",
+		"https://&lt;box&gt;.<span data-site-host>communitytokens.org</span>/v1",
 		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
 			`A public ledger counts the calls a box answered.">`,
 		`<li><a href="/showcase">Showcase</a></li>`,
@@ -1203,7 +1203,7 @@ func TestDashboardConstellation(t *testing.T) {
 	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "style.css")
 	for _, want := range []string{
 		`id="constellation-window"`, `id="constellation-title"`, `Constellation of Gateways`,
-		`id="constellation-summary"`, `id="constellation-list"`, `gateway.communitytokens.org`,
+		`id="constellation-summary"`, `id="constellation-list"`, `gateway.<span data-site-host>communitytokens.org</span>`,
 	} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)

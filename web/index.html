@@ -196,7 +196,7 @@
           <div class="field">
             <label for="box">Box name</label>
             <input id="box" name="box" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="3" maxlength="32" aria-describedby="boxname-hint">
-            <p class="hint" id="boxname-hint">Your box's address: <span class="addr"><span id="boxname-preview">yourbox</span>.<span id="site-host">communitytokens.org</span></span>. Use 3 to 32 lowercase letters, digits and hyphens.</p>
+            <p class="hint" id="boxname-hint">Your box's address: <span class="addr"><span id="boxname-preview">yourbox</span>.<span id="site-host" data-site-host>communitytokens.org</span></span>. Use 3 to 32 lowercase letters, digits and hyphens.</p>
           </div>
           <div class="field">
             <label for="display-name">Display name</label>
@@ -326,7 +326,7 @@
       <ol class="how-list">
         <li>Read and accept the notice.</li>
         <li>Press Get a key.</li>
-        <li><span>Chat in the messenger, or call <code>https://&lt;box&gt;.communitytokens.org/v1</code> from any OpenAI-compatible client with your key.</span></li>
+        <li><span>Chat in the messenger, or call <code>https://&lt;box&gt;.<span data-site-host>communitytokens.org</span>/v1</code> from any OpenAI-compatible client with your key.</span></li>
       </ol>
     </div>
     <div class="flow">

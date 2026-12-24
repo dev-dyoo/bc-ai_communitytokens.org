@@ -44,7 +44,8 @@ import (
 // Confirm accepts it only for that same box. The card proves nothing: every value in it is
 // reported by the agent and most are public.
 
-var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true}
+var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true,
+	"vancouver": true, "frankfurt": true, "singapore": true} // the gateways' own addresses (ADR 0062)
 
 // Confirmation codes: six characters of Crockford base32 (30 random bits), shown in the terminal
 // as XXX-XXX and typed on the page.
@@ -372,7 +373,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": code, "browser_secret": browser, "expires_at": expires,
-		"command": "curl -fsSL " + g.baseURL() + "/install.sh | sh -s -- " + code, "box": box, "taken": taken,
+		"command": installCommand(g.baseURL(), code), "box": box, "taken": taken,
 		"proved": proof != ""})
 }
 
