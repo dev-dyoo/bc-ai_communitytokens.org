@@ -1,193 +1,298 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "fetched_at": "2026-12-22",
   "source": "Artificial Analysis",
   "source_url": "https://artificialanalysis.ai",
-  "notes": "Curated open-weights snapshot aligned with Artificial Analysis modality scoreboards and local quantized footprints. Re-verify scores against https://artificialanalysis.ai/api/v2 when refreshing. Ollama download sizes, Fish Audio S2 Pro weights, licences, parameter counts and runner references were checked against registry.ollama.ai and huggingface.co on 2026-12-23 (catalog_facts_test.go).",
+  "notes": "Curated open-weights catalog. Each aa_id pins the Artificial Analysis row that matches how ct-agent serves the model, with thinking off (Muse Glimmer 1.5 has only an Xhigh row); the Wan entries are on no free board and stay unpinned. cmd/ct-catalog-refresh reads the pinned rows from the free API (https://artificialanalysis.ai/api/v2) and fills score, score_metric, score_fetched_at and aa_name. Quality tiers are curated: on each board the refresh hands the scored entries' own tiers back in score order. Ollama download sizes, Fish Audio S2 Pro weights, licences, parameter counts and runner references were checked against registry.ollama.ai and huggingface.co on 2026-12-23 (catalog_facts_test.go).",
   "models": [
     {
       "id": "aa-qwen35-4b-vlm",
-      "aa_match_names": ["qwen 3.5 4b", "qwen3.5-4b", "qwen3.5 4b"],
+      "aa_id": "30c9ba61-d0a1-4794-938e-35865f379d15",
+      "aa_match_names": [
+        "qwen 3.5 4b",
+        "qwen3.5-4b",
+        "qwen3.5 4b"
+      ],
       "name": "Qwen 3.5 4B (Vision + Text)",
       "creator": "Alibaba",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["multimodal", "chat"],
+      "modalities": [
+        "multimodal",
+        "chat"
+      ],
       "architecture": "dense",
       "params_total_b": 4.66,
       "params_active_b": 4.66,
       "quantization": "Q4_K_M",
       "min_memory_gb": 4,
       "recommended_memory_gb": 6,
-      "supported_vendors": ["apple", "nvidia", "amd", "intel", "cpu"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd",
+        "intel",
+        "cpu"
+      ],
       "quality_tier": 62,
       "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
-        "ollama": "ollama pull qwen3.5:4b",
+        "llama-server": "llama-server -hf ggml-org/Qwen3.5-4B-GGUF:Q4_K_M --port 8080",
         "mlx": "mlx_vlm.server --model mlx-community/Qwen3.5-4B-4bit",
-        "llama-server": "llama-server -hf ggml-org/Qwen3.5-4B-GGUF:Q4_K_M --port 8080"
+        "ollama": "ollama pull qwen3.5:4b"
       }
     },
     {
       "id": "aa-gemma4-e4b-it",
-      "aa_match_names": ["gemma 4 e4b", "gemma-4-e4b", "gemma 4 4b"],
+      "aa_id": "5303601c-8133-4f52-bc4e-5241ee6b3c10",
+      "aa_match_names": [
+        "gemma 4 e4b",
+        "gemma-4-e4b",
+        "gemma 4 4b"
+      ],
       "name": "Gemma 4 E4B Instruct (Multimodal)",
       "creator": "Google",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["multimodal", "chat"],
+      "modalities": [
+        "multimodal",
+        "chat"
+      ],
       "architecture": "dense",
-      "params_total_b": 8.0,
+      "params_total_b": 8,
       "params_active_b": 4.5,
       "quantization": "Q4_K_M",
       "min_memory_gb": 7,
       "recommended_memory_gb": 10,
-      "supported_vendors": ["apple", "nvidia", "amd", "intel", "cpu"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd",
+        "intel",
+        "cpu"
+      ],
       "quality_tier": 66,
       "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
-        "ollama": "ollama pull gemma4:e4b",
+        "llama-server": "llama-server -hf unsloth/gemma-4-E4B-it-GGUF:Q4_K_M --port 8080",
         "mlx": "mlx_vlm.server --model mlx-community/gemma-4-e4b-it-4bit",
-        "llama-server": "llama-server -hf unsloth/gemma-4-E4B-it-GGUF:Q4_K_M --port 8080"
+        "ollama": "ollama pull gemma4:e4b"
       }
     },
     {
       "id": "aa-qwen35-9b-vlm",
-      "aa_match_names": ["qwen 3.5 9b", "qwen3.5-9b", "qwen3.5 9b"],
+      "aa_id": "20da3b31-fc0a-4359-abec-d59367bf1d9f",
+      "aa_match_names": [
+        "qwen 3.5 9b",
+        "qwen3.5-9b",
+        "qwen3.5 9b"
+      ],
       "name": "Qwen 3.5 9B (Vision + Text)",
       "creator": "Alibaba",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["multimodal", "chat", "coding"],
+      "modalities": [
+        "multimodal",
+        "chat",
+        "coding"
+      ],
       "architecture": "dense",
-      "params_total_b": 9.0,
-      "params_active_b": 9.0,
+      "params_total_b": 9,
+      "params_active_b": 9,
       "quantization": "Q4_K_M",
       "min_memory_gb": 7,
       "recommended_memory_gb": 10,
-      "supported_vendors": ["apple", "nvidia", "amd"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd"
+      ],
       "quality_tier": 74,
       "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
-        "ollama": "ollama pull qwen3.5:9b",
-        "mlx": "mlx_vlm.server --model mlx-community/Qwen3.5-9B-4bit"
+        "mlx": "mlx_vlm.server --model mlx-community/Qwen3.5-9B-4bit",
+        "ollama": "ollama pull qwen3.5:9b"
       }
     },
     {
       "id": "aa-gemma4-26b-vlm",
-      "aa_match_names": ["gemma 4 26b", "gemma-4-26b", "gemma 4 26b a4b"],
+      "aa_id": "70882ec6-914c-41f0-9754-5e8f75005f77",
+      "aa_match_names": [
+        "gemma 4 26b",
+        "gemma-4-26b",
+        "gemma 4 26b a4b"
+      ],
       "name": "Gemma 4 26B A4B MoE (Multimodal)",
       "creator": "Google",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["multimodal", "chat", "coding"],
+      "modalities": [
+        "multimodal",
+        "chat",
+        "coding"
+      ],
       "architecture": "moe",
-      "params_total_b": 26.0,
-      "params_active_b": 4.0,
+      "params_total_b": 26,
+      "params_active_b": 4,
       "quantization": "Q4_K_M",
       "min_memory_gb": 18,
       "recommended_memory_gb": 23,
-      "supported_vendors": ["apple", "nvidia", "amd"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd"
+      ],
       "quality_tier": 84,
       "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
-        "ollama": "ollama pull gemma4:26b",
         "mlx": "mlx_vlm.server --model mlx-community/gemma-4-26b-a4b-it-4bit",
+        "ollama": "ollama pull gemma4:26b",
         "vllm": "vllm serve google/gemma-4-26B-A4B-it"
       }
     },
     {
       "id": "aa-muse-glimmer-15-30b",
-      "aa_match_names": ["muse glimmer 1.5", "muse glimmer", "muse-glimmer-1.5-30b", "muse-glimmer-30b"],
+      "aa_id": "79f4d93a-79c0-45cb-a5b0-7435a23ed35a",
+      "aa_match_names": [
+        "muse glimmer 1.5",
+        "muse glimmer",
+        "muse-glimmer-1.5-30b",
+        "muse-glimmer-30b"
+      ],
       "name": "Meta Muse Glimmer 1.5 30B (Multimodal + Agentic Coding)",
       "creator": "Meta",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["multimodal", "chat", "coding"],
+      "modalities": [
+        "multimodal",
+        "chat",
+        "coding"
+      ],
       "architecture": "dense",
       "params_total_b": 29.6,
       "params_active_b": 29.6,
       "quantization": "INT4 / Q4_K_M",
       "min_memory_gb": 20,
       "recommended_memory_gb": 26,
-      "supported_vendors": ["apple", "nvidia", "amd"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd"
+      ],
       "quality_tier": 90,
-      "scoreboard_metric": "Artificial Analysis Intelligence & Coding Index (Open Weights, sub-40B leader)",
+      "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
-        "ollama": "ollama pull muse-glimmer:30b",
         "llama-server": "llama-server -hf unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL --port 8080",
+        "ollama": "ollama pull muse-glimmer-1.5:30b",
         "vllm": "vllm serve meta-models/Muse-Glimmer-1.5-30B --quantization fp8"
       }
     },
     {
       "id": "aa-qwen4-35b-a3b",
-      "aa_match_names": ["qwen 4 35b", "qwen4-35b-a3b", "qwen 4 35b a3b"],
+      "aa_id": "d3592abd-9b12-48be-abef-69e77074771c",
+      "aa_match_names": [
+        "qwen 4 35b",
+        "qwen4-35b-a3b",
+        "qwen 4 35b a3b"
+      ],
       "name": "Qwen 4 35B-A3B MoE (Multimodal)",
       "creator": "Alibaba",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["multimodal", "chat", "coding"],
+      "modalities": [
+        "multimodal",
+        "chat",
+        "coding"
+      ],
       "architecture": "moe",
       "params_total_b": 56.8,
-      "params_active_b": 3.0,
+      "params_active_b": 3,
       "quantization": "Q4_K_M",
       "min_memory_gb": 35,
       "recommended_memory_gb": 41,
-      "supported_vendors": ["apple", "nvidia", "amd"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd"
+      ],
       "quality_tier": 89,
       "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
-        "ollama": "ollama pull qwen4:35b-a3b",
         "mlx": "mlx_vlm.server --model mlx-community/Qwen4-35B-A3B-4bit",
+        "ollama": "ollama pull qwen4:35b-a3b",
         "vllm": "vllm serve Qwen/Qwen4-35B-A3B"
       }
     },
     {
       "id": "aa-qwen25-coder-7b",
-      "aa_match_names": ["qwen2.5 coder 7b", "qwen 2.5 coder 7b", "qwen2.5-coder-7b"],
+      "aa_id": "e410e854-104d-4b35-a171-899ff9d974bb",
+      "aa_match_names": [
+        "qwen2.5 coder 7b",
+        "qwen 2.5 coder 7b",
+        "qwen2.5-coder-7b"
+      ],
       "name": "Qwen 2.5 Coder 7B Instruct",
       "creator": "Alibaba",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["coding", "chat"],
+      "modalities": [
+        "coding",
+        "chat"
+      ],
       "architecture": "dense",
       "params_total_b": 7.6,
       "params_active_b": 7.6,
       "quantization": "Q4_K_M",
       "min_memory_gb": 6,
       "recommended_memory_gb": 8,
-      "supported_vendors": ["apple", "nvidia", "amd", "cpu"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd",
+        "cpu"
+      ],
       "quality_tier": 72,
-      "scoreboard_metric": "Artificial Analysis Coding Index (Open Weights)",
+      "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
-        "ollama": "ollama pull qwen2.5-coder:7b",
-        "llama-server": "llama-server -hf Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M --port 8080"
+        "llama-server": "llama-server -hf Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M --port 8080",
+        "ollama": "ollama pull qwen2.5-coder:7b"
       }
     },
     {
       "id": "aa-qwen25-coder-32b",
-      "aa_match_names": ["qwen2.5 coder 32b", "qwen 2.5 coder 32b", "qwen2.5-coder-32b"],
+      "aa_id": "04586102-6a28-48f8-a82e-85775d7ed779",
+      "aa_match_names": [
+        "qwen2.5 coder 32b",
+        "qwen 2.5 coder 32b",
+        "qwen2.5-coder-32b"
+      ],
       "name": "Qwen 2.5 Coder 32B Instruct",
       "creator": "Alibaba",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["coding"],
+      "modalities": [
+        "coding"
+      ],
       "architecture": "dense",
       "params_total_b": 32.5,
       "params_active_b": 32.5,
       "quantization": "Q4_K_M",
       "min_memory_gb": 20,
       "recommended_memory_gb": 24,
-      "supported_vendors": ["apple", "nvidia", "amd"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd"
+      ],
       "quality_tier": 87,
-      "scoreboard_metric": "Artificial Analysis Coding Index (Open Weights)",
+      "scoreboard_metric": "Artificial Analysis Intelligence Index (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/models/open-source",
       "runner_commands": {
         "ollama": "ollama pull qwen2.5-coder:32b",
@@ -196,19 +301,29 @@
     },
     {
       "id": "aa-z-image-turbo",
-      "aa_match_names": ["z-image-turbo", "z image turbo"],
+      "aa_id": "d48735c9-9f0f-45b6-ad45-cc03eec252c8",
+      "aa_match_names": [
+        "z-image-turbo",
+        "z image turbo"
+      ],
       "name": "Z-Image-Turbo (Fast Text-to-Image)",
       "creator": "Tongyi-MAI",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["images"],
+      "modalities": [
+        "images"
+      ],
       "architecture": "diffusion",
-      "params_total_b": 6.0,
-      "params_active_b": 6.0,
+      "params_total_b": 6,
+      "params_active_b": 6,
       "quantization": "FP8",
       "min_memory_gb": 8,
       "recommended_memory_gb": 12,
-      "supported_vendors": ["apple", "nvidia", "amd"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd"
+      ],
       "quality_tier": 80,
       "scoreboard_metric": "Artificial Analysis Image Arena (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/text-to-image/arena",
@@ -218,19 +333,31 @@
     },
     {
       "id": "aa-flux-schnell-dev",
-      "aa_match_names": ["flux.1 [schnell]", "flux.1 schnell", "flux 1 schnell", "flux schnell"],
+      "aa_id": "d77cfc0a-2fa1-4f8e-9f7f-a666b348b1e9",
+      "aa_match_names": [
+        "flux.1 [schnell]",
+        "flux.1 schnell",
+        "flux 1 schnell",
+        "flux schnell"
+      ],
       "name": "FLUX.1 [schnell] (Fast Text-to-Image)",
       "creator": "Black Forest Labs",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["images"],
+      "modalities": [
+        "images"
+      ],
       "architecture": "diffusion",
-      "params_total_b": 12.0,
-      "params_active_b": 12.0,
+      "params_total_b": 12,
+      "params_active_b": 12,
       "quantization": "FP8",
       "min_memory_gb": 16,
       "recommended_memory_gb": 24,
-      "supported_vendors": ["apple", "nvidia", "amd"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd"
+      ],
       "quality_tier": 78,
       "scoreboard_metric": "Artificial Analysis Image Arena (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/text-to-image/arena",
@@ -240,19 +367,32 @@
     },
     {
       "id": "aa-kokoro-82m",
-      "aa_match_names": ["kokoro 82m", "kokoro-82m", "kokoro"],
+      "aa_id": "6de03a42-66ce-484a-9c01-95fe9b4d7422",
+      "aa_match_names": [
+        "kokoro 82m",
+        "kokoro-82m",
+        "kokoro"
+      ],
       "name": "Kokoro 82M (Fast Text-to-Speech)",
       "creator": "hexgrad",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["speech"],
+      "modalities": [
+        "speech"
+      ],
       "architecture": "dense",
       "params_total_b": 0.082,
       "params_active_b": 0.082,
       "quantization": "FP16",
       "min_memory_gb": 1,
       "recommended_memory_gb": 2,
-      "supported_vendors": ["apple", "nvidia", "amd", "intel", "cpu"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd",
+        "intel",
+        "cpu"
+      ],
       "quality_tier": 82,
       "scoreboard_metric": "Artificial Analysis Speech Arena (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/text-to-speech/arena",
@@ -262,19 +402,28 @@
     },
     {
       "id": "aa-fish-audio-s2",
-      "aa_match_names": ["fish audio s2 pro"],
+      "aa_id": "794ee34e-8276-4119-9aae-eff196fee678",
+      "aa_match_names": [
+        "fish audio s2 pro"
+      ],
       "name": "Fish Audio S2 Pro (Text-to-Speech)",
       "creator": "Fish Audio",
       "licence": "Fish Audio Research License (non-commercial)",
       "open_weights": true,
-      "modalities": ["speech"],
+      "modalities": [
+        "speech"
+      ],
       "architecture": "dense",
       "params_total_b": 4.56,
       "params_active_b": 4.56,
       "quantization": "FP16",
       "min_memory_gb": 11,
       "recommended_memory_gb": 13,
-      "supported_vendors": ["apple", "nvidia", "amd"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd"
+      ],
       "quality_tier": 90,
       "scoreboard_metric": "Artificial Analysis Speech Arena (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/text-to-speech/arena",
@@ -284,19 +433,31 @@
     },
     {
       "id": "aa-whisper-large-v3-turbo",
-      "aa_match_names": ["whisper large v3 turbo", "whisper-large-v3-turbo"],
+      "aa_id": "087013a3-3e75-4c4f-b31d-170628834d54",
+      "aa_match_names": [
+        "whisper large v3 turbo",
+        "whisper-large-v3-turbo"
+      ],
       "name": "Whisper Large v3 Turbo (Speech-to-Text)",
       "creator": "OpenAI",
       "licence": "MIT",
       "open_weights": true,
-      "modalities": ["transcriptions"],
+      "modalities": [
+        "transcriptions"
+      ],
       "architecture": "dense",
       "params_total_b": 0.809,
       "params_active_b": 0.809,
       "quantization": "FP16",
       "min_memory_gb": 2,
       "recommended_memory_gb": 4,
-      "supported_vendors": ["apple", "nvidia", "amd", "intel", "cpu"],
+      "supported_vendors": [
+        "apple",
+        "nvidia",
+        "amd",
+        "intel",
+        "cpu"
+      ],
       "quality_tier": 88,
       "scoreboard_metric": "Artificial Analysis Speech-to-Text AA-WER (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/speech-to-text",
@@ -306,19 +467,29 @@
     },
     {
       "id": "aa-wan21-t2v-13b",
-      "aa_match_names": ["wan 2.1", "wan2.1", "wan 2.1 1.3b"],
+      "aa_match_names": [
+        "wan 2.1",
+        "wan2.1",
+        "wan 2.1 1.3b"
+      ],
       "name": "Wan 2.1 T2V 1.3B (Compact Text-to-Video)",
       "creator": "Alibaba",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["videos"],
+      "modalities": [
+        "videos"
+      ],
       "architecture": "diffusion",
       "params_total_b": 1.3,
       "params_active_b": 1.3,
       "quantization": "BF16",
       "min_memory_gb": 10,
       "recommended_memory_gb": 16,
-      "supported_vendors": ["nvidia", "amd", "apple"],
+      "supported_vendors": [
+        "nvidia",
+        "amd",
+        "apple"
+      ],
       "quality_tier": 78,
       "scoreboard_metric": "Artificial Analysis Video Arena (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/text-to-video/arena",
@@ -328,19 +499,29 @@
     },
     {
       "id": "aa-wan22-14b-video",
-      "aa_match_names": ["wan 2.2", "wan2.2", "wan 2.2 14b"],
+      "aa_match_names": [
+        "wan 2.2",
+        "wan2.2",
+        "wan 2.2 14b"
+      ],
       "name": "Wan 2.2 14B (High-Quality Text/Image-to-Video)",
       "creator": "Alibaba",
       "licence": "Apache-2.0",
       "open_weights": true,
-      "modalities": ["videos"],
+      "modalities": [
+        "videos"
+      ],
       "architecture": "diffusion",
-      "params_total_b": 27.0,
-      "params_active_b": 14.0,
+      "params_total_b": 27,
+      "params_active_b": 14,
       "quantization": "FP8",
       "min_memory_gb": 24,
       "recommended_memory_gb": 32,
-      "supported_vendors": ["nvidia", "amd", "apple"],
+      "supported_vendors": [
+        "nvidia",
+        "amd",
+        "apple"
+      ],
       "quality_tier": 92,
       "scoreboard_metric": "Artificial Analysis Video Arena (Open Weights)",
       "scoreboard_url": "https://artificialanalysis.ai/text-to-video/arena",
