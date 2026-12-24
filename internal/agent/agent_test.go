@@ -668,8 +668,9 @@ type gwConn struct {
 	ws     *websocket.Conn
 	c      *proto.Codec
 	hello  proto.Frame
-	frames chan proto.Frame // everything after hello except pings and loaded frames
+	frames chan proto.Frame // everything after hello except pings, loaded and avail frames
 	loaded chan []string    // the models each loaded frame names
+	avails chan proto.Frame // the avail frames
 	pings  atomic.Int32
 	done   chan struct{} // closed when the connection ends
 	ended  error         // what ended the gateway's read; set before done closes
@@ -704,7 +705,7 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 		g.mu.Lock()
 		g.all = append(g.all, ws)
 		g.mu.Unlock()
-		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), loaded: make(chan []string, 256),
+		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), loaded: make(chan []string, 256), avails: make(chan proto.Frame, 16),
 			done: make(chan struct{})}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
@@ -749,6 +750,10 @@ func (c *gwConn) read(ctx context.Context, g *fakeGateway) {
 		}
 		if f.T == "loaded" {
 			c.loaded <- f.Loaded
+			continue
+		}
+		if f.T == "avail" {
+			c.avails <- f
 			continue
 		}
 		c.frames <- f
