@@ -20,9 +20,10 @@ private records. The maintainer approved three badges on 23 December 2026, in
 ## Decision
 
 - **What the public sees.** The badge and when it was awarded, as with every
-  badge: the page shows the day, and the API the moment. The page, the API, MCP
-  and Recent Activity show no speed, share, count or score with it. The rule's text gives the marks, which are the same for
-  every box.
+  badge: the page shows the day beside the badge, and the API, MCP and Recent
+  Activity show the moment. For Speed Tuner and Clean Streak that is the end of
+  the call that met the rule. All four show no speed, share, count or score with
+  it. The rule's text gives the marks, which are the same for every box.
 - **Fixed marks, so any number of boxes can hold a badge.** Position on the
   private ranking plays no part.
 

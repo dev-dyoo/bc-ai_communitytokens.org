@@ -155,7 +155,7 @@ Added 23 December 2026 (#407). April designed the sheets, and Sev approved this 
 
 ## Performance badges
 
-Added 23 December 2026 (#392). Sev approved the three rules and the plan (`docs/superpowers/plans/2026-12-23-performance-badges.md`); April's review of the artwork is still to come. ADR 0059 records what they tell the public: the badge and its day, with no figure.
+Added 23 December 2026 (#392). Sev approved the three rules and the plan (`docs/superpowers/plans/2026-12-23-performance-badges.md`); April's review of the artwork is still to come. ADR 0059 records what they tell the public: the badge and when it was awarded, with no figure. The page shows the day beside the badge; the API and Recent Activity show the moment.
 
 | id | Label | Rule | Reads |
 |---|---|---|---|

@@ -12,7 +12,8 @@ import (
 
 // The badges for speed, for calls without a failure and for time online (ADR 0059). The first two
 // follow each box along the reader the scores come from (perfLedger), so the ledger is walked once.
-// The third reads the box's connections. Each gives a date alone: no figure leaves this file.
+// The third reads the box's connections. Each gives the moment its rule was met, and no figure
+// leaves this file.
 
 var (
 	speedTuner  = paramsOf("speed-tuner")

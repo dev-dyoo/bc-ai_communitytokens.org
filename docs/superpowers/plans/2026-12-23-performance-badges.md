@@ -19,7 +19,7 @@
 - **Clean Streak:** a fault ends the streak, a covered pool failure included. A cancelled or abandoned chat, a 429 and a caller's bad request neither end nor extend it. A row from before faults were recorded (`Judged` false) ends it, so the count starts with the records that can prove it. A covered failure holds no key, so one caused by the owner's own call can end a streak; the ADR says so.
 - **Uptime Hero:** overlapping connections count once. The box must have existed for the 7 days. Time the gateway itself was down counts against the box as recorded; after a crash the open rows close at the next start, so that time counts for it.
 - **Date:** the end of the call, or of the 7 days, at which the rule was first met.
-- **Privacy:** the badge tells the public one dated yes. The page and the API show no time, share or score with it. ADR 0059 records this, against ADRs 0035, 0054 and 0056.
+- **Privacy:** the badge tells the public one dated yes. The page and the API show when it was awarded, and no speed, share or score with it. ADR 0059 records this, against ADRs 0035, 0054 and 0056.
 - **Left out:** Good Handoff needs a record the ledger lacks. Back Online would tell the public that a box had done badly.
 - **Artwork:** 24x24 masters by hand after April's sheets: the speed gauge, the shield and the heartbeat monitor. April's review is still to come, and the pull request says so.
 
