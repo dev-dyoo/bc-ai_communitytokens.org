@@ -239,3 +239,27 @@ func TestFirstSetLeavesOthersAlone(t *testing.T) {
 		}
 	}
 }
+
+// TestCallsCountedOnce: once a rule has counted a box's calls, a later rule of the same check that
+// needs more than there are gets its answer with no second read of the ledger: here the store is
+// closed after the first count, so a second read would fail.
+func TestCallsCountedOnce(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, quietHub)
+	e.enrollAt("studio", noGPU("host"), fc.Now())
+	e.ledgerRow("c1", "studio", "k-consumer", fc.Now(), 250, 200, false)
+	st, err := store.Open(t.Context(), e.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, b := &Gateway{st: st}, &ruleBox{Box: store.Box{Name: "studio"}}
+	if at, err := b.nthCall(t.Context(), g, 1); err != nil || at == nil {
+		t.Fatalf("the first call: %v %v", at, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := b.nthCall(t.Context(), g, 1000); err != nil || at != nil {
+		t.Errorf("the 1,000th call of one: %v %v, want none and no read", at, err)
+	}
+}
