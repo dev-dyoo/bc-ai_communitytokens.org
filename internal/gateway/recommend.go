@@ -3,13 +3,11 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/recommend"
-	"github.com/past5/communitytokens.org/internal/store"
 )
 
 // fleetSupply counts online non-test boxes per advertised capability so provider recommendations
@@ -32,11 +30,7 @@ func (g *Gateway) fleetSupply(ctx context.Context) map[string]int {
 		}
 		var c proto.Card
 		_ = json.Unmarshal([]byte(b.CardJSON), &c)
-		caps := proto.NormalizeCapabilities(c.Capabilities)
-		if len(caps) == 0 && len(c.Models) > 0 {
-			caps = []string{proto.CapChat}
-		}
-		for _, capName := range caps {
+		for _, capName := range poolCapabilities(c.Capabilities, c.Models) {
 			supply[capName]++
 		}
 	}
@@ -56,20 +50,12 @@ func profiledHardware(c proto.Card) proto.Hardware {
 	return recommend.DropOldMetalGuess(c.Hardware)
 }
 
-// boxRecommendations serves GET /api/boxes/{name}/recommendations for active compute providers only
-// (requires a valid box owner key via authOwnerBox).
+// boxRecommendations serves GET /api/boxes/{name}/recommendations to that box's own owner key, with
+// the refusals of its performance route (authThisBox).
 func (g *Gateway) boxRecommendations(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context())
-	if _, ok := g.authOwnerBox(sctx, w, r); !ok {
-		return
-	}
-	b, err := g.st.GetBox(sctx, r.PathValue("name"))
-	if errors.Is(err, store.ErrNoRows) || (err == nil && b.Disabled) {
-		writeError(w, http.StatusNotFound, "unknown box")
-		return
-	}
-	if err != nil {
-		internalError(w, "box recommendations", err)
+	b, ok := g.authThisBox(sctx, w, r, "box recommendations")
+	if !ok {
 		return
 	}
 	var c proto.Card
