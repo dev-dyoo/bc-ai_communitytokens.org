@@ -20,6 +20,8 @@ import (
 
 func intp(n int) *int { return &n }
 
+func int64p(n int64) *int64 { return &n }
+
 // samples holds one report of each type, with the line and the human text it is written as. The
 // lines pin every field name a supervisor reads; the texts are the lines ct-agent printed before
 // these reports existed, word for word.
@@ -78,6 +80,22 @@ var samples = []struct {
 			"Serve it with: ct-agent run --token-stdin, with the box token on standard input"},
 	{&Configured{Box: "sevslaptop", Config: "/c.json"}, `"box":"sevslaptop","config":"/c.json"`,
 		"Updated /c.json.\nStart or restart ct-agent run to publish the updated card."},
+	{&Gateways{Hub: "https://communitytokens.org", Gateways: []Gateway{
+		{ID: "self", Name: "Vancouver Community Gateway", URL: "https://communitytokens.org", Status: "online", OnlineBoxes: intp(3),
+			TotalBoxes: intp(4), OpenToMembers: true, RoundTripMS: int64p(41), Quickest: true},
+		{ID: "frankfurt", Name: "Frankfurt Community Gateway", Location: "Frankfurt", URL: "https://frankfurt.communitytokens.org", Status: "offline"},
+	}, LeftOut: []LeftOut{{ID: "other", Reason: "its address must use https"}}},
+		`"hub":"https://communitytokens.org","gateways":[{"id":"self","name":"Vancouver Community Gateway","url":"https://communitytokens.org",` +
+			`"status":"online","online_boxes":3,"total_boxes":4,"open_to_members":true,"round_trip_ms":41,"quickest":true},` +
+			`{"id":"frankfurt","name":"Frankfurt Community Gateway","location":"Frankfurt","url":"https://frankfurt.communitytokens.org",` +
+			`"status":"offline","open_to_members":false,"quickest":false}],"left_out":[{"id":"other","reason":"its address must use https"}]`,
+		"Community gateways listed by https://communitytokens.org\n\n" +
+			"self (the hub)\n  Vancouver Community Gateway\n  https://communitytokens.org\n  online, 3 of 4 boxes online, 41 ms, quickest from here\n\n" +
+			"frankfurt\n  Frankfurt Community Gateway, Frankfurt\n  https://frankfurt.communitytokens.org\n  offline, members chosen by its steward\n\n" +
+			"Left out other: its address must use https\n\n" +
+			"You choose the gateway. Get a code from its own page, then run: ct-agent enroll CODE --gateway ID"},
+	{&Gateways{Hub: "https://communitytokens.org"}, `"hub":"https://communitytokens.org","gateways":[],"left_out":[]`,
+		"https://communitytokens.org lists no gateway."},
 	{&Updated{CurrentVersion: "ct-agent 0.1.14 (abc1234)", BinaryPath: "/bin/ct-agent", SHA256: "deadbeef", Updated: false, UpToDate: true},
 		`"current_version":"ct-agent 0.1.14 (abc1234)","binary_path":"/bin/ct-agent","sha256":"deadbeef","updated":false,"up_to_date":true`,
 		"ct-agent 0.1.14 (abc1234) is already up to date."},

@@ -46,6 +46,9 @@ import (
 
 var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true}
 
+// reservedName reports whether no box can take name: reservedNames and the gateways' own cityNames.
+func reservedName(name string) bool { return reservedNames[name] || cityNames[name] }
+
 // Confirmation codes: six characters of Crockford base32 (30 random bits), shown in the terminal
 // as XXX-XXX and typed on the page.
 const (
@@ -95,7 +98,7 @@ func boxNameRule(name string) string {
 		return "box name must be 3 to 32 characters"
 	case !boxNameRE.MatchString(name):
 		return "box name must use only lowercase letters, digits and hyphens, and start and end with a letter or digit"
-	case reservedNames[name]:
+	case reservedName(name):
 		return "box name is reserved"
 	}
 	return ""
@@ -212,6 +215,13 @@ func locationOf(raw json.RawMessage) (*string, bool) {
 	return &l, ok
 }
 
+// unknownInvite answers an invite this gateway does not hold. Each gateway keeps its own invites, so
+// one from another gateway and a mistyped one look the same here and get the same words.
+func unknownInvite(gatewayName string) string {
+	return "invalid invite: " + gatewayName + " does not know this code. An invite works only on the gateway that made it: " +
+		"check the code, and which gateway sent it"
+}
+
 // normInvite forgives an invite typed by hand: spaces around it and capitals.
 func normInvite(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
@@ -246,7 +256,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		in, err := g.st.GetInvite(sctx, hashSecret(invite))
 		switch {
 		case errors.Is(err, store.ErrNoRows):
-			writeError(w, http.StatusForbidden, "invalid invite")
+			writeError(w, http.StatusForbidden, unknownInvite(g.gatewayNameNow(sctx)))
 			return
 		case err != nil:
 			internalError(w, "enroll start", err)
@@ -365,7 +375,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": code, "browser_secret": browser, "expires_at": expires,
-		"command": "curl -fsSL " + g.baseURL() + "/install.sh | sh -s -- " + code, "box": box, "taken": taken,
+		"command": installCommand(g.baseURL(), code), "box": box, "taken": taken,
 		"proved": proof != ""})
 }
 

@@ -1,0 +1,12 @@
+# Starts ct-backup.service each night, installed by a deploy as /etc/systemd/system/ct-backup.timer.
+# A night missed while the server was off runs at its next start.
+[Unit]
+Description=Copy the Community Tokens database to S3 each night
+
+[Timer]
+OnCalendar=*-*-* 09:20:00 UTC
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

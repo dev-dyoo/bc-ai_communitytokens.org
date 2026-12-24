@@ -3,7 +3,8 @@
 ## Status
 
 Accepted. Amended by ADR 0060: the dashboard reads a peer's public box list from the
-peer, and a heartbeat may carry the peer's declared place.
+peer, and a heartbeat may carry the peer's declared place. Amended by ADR 0063: the hub's
+steward approves each gateway's id and address together, and a heartbeat cannot change them.
 
 ## Context
 
@@ -14,7 +15,7 @@ At the same time, `deploy/ct-gateway.service` runs `ct-gateway serve` with `IPAd
 ## Decision
 
 - **Invite-only enrollment at `gateway.communitytokens.org` (and apex):**
-  - Hub stewards issue one-time invites (`ctgi_...`, stored only as SHA-256 hex in `gateway_invites`) via `ct-gateway admin gateway-invite NOTE`.
+  - Hub stewards issue one-time invites (`ctgi_...`, stored only as SHA-256 hex in `gateway_invites`) via `ct-gateway admin gateway-invite NOTE`, which takes `--id ID --url URL`, or `--untied`, since ADR 0063.
   - `POST /api/constellation/enroll` (served on both `gateway.<domain>` and apex) consumes the invite atomically, validates the gateway slug (`3..32` lowercase letters, digits, hyphens) and bare `https://` origin URL, pins the steward gateway's 32-byte Ed25519 public key in `constellation_gateways`, and returns a scoped bearer token (`ctg_...`, stored only as SHA-256 hex) once.
   - Hub stewards manage enrolled gateways with `admin gateways`, `admin disable-gateway ID`, `admin enable-gateway ID`, and `admin remove-gateway ID`.
 - **Separate opt-in `ct-gateway beacon` command keeps `ct-gateway serve` zero-egress:**

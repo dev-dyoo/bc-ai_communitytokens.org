@@ -98,7 +98,7 @@ type placePeer struct {
 func enrollPlacePeer(t *testing.T, e *gwEnv, id, publicURL string) placePeer {
 	t.Helper()
 	_, priv, pub := genConstellationKey(t)
-	body, _ := json.Marshal(ConstellationEnrollReq{Invite: strings.TrimSpace(e.mustAdmin("gateway-invite", id)), ID: id, Name: id,
+	body, _ := json.Marshal(ConstellationEnrollReq{Invite: adminOut(t, e, "gateway-invite", id, "--id", id, "--url", publicURL), ID: id, Name: id,
 		PublicURL: publicURL, PublicKey: pub, OptInDashboard: true})
 	var out ConstellationEnrollResp
 	p := placePeer{e: e, id: id, priv: priv}
@@ -177,8 +177,9 @@ func TestBeaconPlace(t *testing.T) {
 	fc := newFakeClock()
 	hub, local := newGatewayEnv(t, fc), newGatewayEnv(t, fc)
 	enroll := func(id string, lat, lon *float64) (BeaconConfig, error) {
+		origin := "https://" + id + ".example.org"
 		return EnrollBeacon(t.Context(), BeaconEnrollOptions{HubURL: hub.srv.URL, LocalURL: local.srv.URL,
-			Invite: strings.TrimSpace(hub.mustAdmin("gateway-invite", id)), ID: id, Name: id, PublicURL: "https://" + id + ".example.org",
+			Invite: adminOut(t, hub, "gateway-invite", id, "--id", id, "--url", origin), ID: id, Name: id, PublicURL: origin,
 			Lat: lat, Lon: lon, OptInDashboard: true, Client: hub.srv.Client()})
 	}
 	for _, bad := range [][2]*float64{{deg(91), deg(0)}, {deg(0), deg(-181)}, {deg(1), nil}, {nil, deg(1)}} {
@@ -286,7 +287,7 @@ func TestDashboardPolicy(t *testing.T) {
 	check("21 peers", twenty...)
 
 	// A stored address the checks refuse stays out of the policy, and the rest keep their places.
-	if err := e.st.UpdateConstellationHeartbeat(t.Context(), "peer-01", "Peer", "https://peer;x.example.org", "", true, true, "", "", fc.Now()); err != nil {
+	if err := e.st.SetConstellationURL(t.Context(), "peer-01", "https://peer;x.example.org"); err != nil {
 		t.Fatal(err)
 	}
 	check("a stored address that is refused", append(twenty[1:], "https://peer-21.example.org")...)

@@ -16,7 +16,8 @@
 #                               start a rollback job, when /opt/ct is the release EXPECTED (a full
 #                               path in /opt/ct-releases); prints the job id
 #   remote.sh follow ID         print the job's log until the job ends; exit with its status
-#   remote.sh status            releases, backups, the lock, recent jobs, services, versions, ports
+#   remote.sh status            releases, backups, the last copy in S3, the lock, recent jobs,
+#                               services, versions, ports
 #
 # A deploy job runs setup (sqlite3, the users ct and caddy, folders, the pinned Caddy; it saves the
 # installed units and Caddyfile to the job folder's before/, then installs both units and the
@@ -31,6 +32,12 @@
 # before/ there. A rollback job checks /opt/ct is still EXPECTED, backs up the database, switches
 # /opt/ct to the previous release, records the release it left, puts back the units and Caddyfile
 # from the previous release's config/ (when it has one), restarts and checks health.
+#
+# The nightly copy of the database to S3 (ADR 0061), ct-backup.sh with its unit, timer and
+# backup.env, is installed after the release is healthy, and put back after a rollback is. Each
+# happens in a subshell whose failure prints a warning: the job's verdict is the release's alone.
+# The heartbeat to the hub, ct-beacon.service, goes the same way on a gateway other than the hub
+# (ADR 0062), and is restarted each time so it runs the live release's binary.
 #
 # Each switch is two renames, the /opt/ct link and the PREVIOUS file. A job killed between them
 # leaves the first done, so the order is chosen for that case: a forward switch records PREVIOUS
@@ -57,11 +64,14 @@ UNITS=/etc/systemd/system
 CADDY_ETC=/etc/caddy
 CADDY_HOME=/var/lib/caddy
 LIBDIR=/usr/local/lib/ct
+CT_ETC=/etc/ct
 STATE=/var/lib/ct
 DB=${STATE}/ct.db
 BACKUPS=${STATE}/backups
+BEACON_STATE=/var/lib/ct-beacon
 readonly KEEP_RELEASES=5
 readonly KEEP_BACKUPS=20
+readonly COPY_LATE_SECONDS=$((36 * 3600))
 readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64
 	ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 readonly EXECS="ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64"
@@ -212,6 +222,10 @@ job() { # job ID KIND [REV]: the body of the unit ct-deploy-ID
 		[[ $# -eq 3 ]] || die "usage: remote.sh job ID deploy REV"
 		setup "${job_dir}"
 		release "${job_dir}" "$3"
+		(install_copy "${job_dir}") ||
+			say "WARNING: the nightly copy to S3 was not updated (the reason is above); the release is live without the change"
+		(install_beacon "${job_dir}") ||
+			say "WARNING: the heartbeat to the hub was not updated (the reason is above); the release is live without the change"
 		;;
 	rollback)
 		[[ $# -eq 3 ]] || die "usage: remote.sh job ID rollback EXPECTED"
@@ -273,6 +287,107 @@ restore_config() {
 			say "restarted caddy (reload failed)"
 		fi
 	fi
+}
+
+# The nightly copy to S3 (ADR 0061). These run where errexit is off, in a subshell under ||, so each
+# step checks its own result.
+readonly COPY_FILES="ct-backup.sh ct-backup.service ct-backup.timer"
+copy_dest() { # copy_dest NAME: where the host keeps NAME
+	case $1 in
+	ct-backup.sh) printf '%s/%s\n' "${LIBDIR}" "$1" ;;
+	backup.env) printf '%s/%s\n' "${CT_ETC}" "$1" ;;
+	*) printf '%s/%s\n' "${UNITS}" "$1" ;;
+	esac
+}
+
+put_copy() { # put_copy DIR: install the parts DIR holds, and start the timer they set
+	local dir=$1 f dest mode units=0
+	for f in ${COPY_FILES} backup.env; do
+		if [[ ! -f "${dir}/${f}" ]]; then continue; fi
+		dest=$(copy_dest "${f}")
+		mode=0644
+		if [[ "${f}" = ct-backup.sh ]]; then mode=0755; fi
+		put "${dir}/${f}" "${dest}" "${mode}"
+		cmp -s "${dir}/${f}" "${dest}" || return 1
+		if [[ "${f}" = *.service || "${f}" = *.timer ]]; then units=$((units + put_changed)); fi
+	done
+	if [[ ! -f "${UNITS}/ct-backup.timer" ]]; then return 0; fi
+	if [[ "${units}" -gt 0 ]]; then systemctl daemon-reload || return 1; fi
+	systemd-analyze verify "${UNITS}/ct-backup.service" "${UNITS}/ct-backup.timer" || return 1
+	systemctl enable --quiet ct-backup.timer || return 1
+	if [[ "${units}" -gt 0 ]] || ! systemctl is-active --quiet ct-backup.timer; then
+		systemctl restart ct-backup.timer || return 1
+		say "started ct-backup.timer"
+	fi
+}
+
+replace_copy() { # replace_copy DIR: put the parts DIR holds, or the earlier ones again when one is bad
+	local dir=$1 f dest any=0
+	for f in ${COPY_FILES}; do
+		if [[ -f "${dir}/${f}" ]]; then any=1; fi
+	done
+	if [[ "${any}" = 0 ]]; then return 0; fi # a release from before the nightly copy: the installed one stays
+	if [[ -f "${dir}/ct-backup.sh" ]] && ! bash -n "${dir}/ct-backup.sh"; then
+		say "ct-backup.sh does not parse"
+		return 1
+	fi
+	install -d -m 0700 -o root -g root "${job_dir}/before-copy" || return 1
+	for f in ${COPY_FILES} backup.env; do
+		dest=$(copy_dest "${f}")
+		if [[ -f "${dest}" ]]; then install -m 0644 -o root -g root "${dest}" "${job_dir}/before-copy/${f}" || return 1; fi
+	done
+	if put_copy "${dir}"; then return 0; fi
+	say "putting back the nightly copy's earlier files"
+	put_copy "${job_dir}/before-copy" || say "could not put all of them back"
+	return 1
+}
+
+install_copy() { # install_copy DIR: the uploaded parts, which must all be there
+	local dir=$1 f
+	for f in ${COPY_FILES} backup.env; do
+		if [[ ! -s "${dir}/${f}" ]]; then
+			say "the upload has no ${f}"
+			return 1
+		fi
+	done
+	install -d -m 0755 -o root -g root "${CT_ETC}" || return 1
+	replace_copy "${dir}"
+}
+
+# The heartbeat to the hub (ADR 0062). As with the nightly copy, these run where errexit is off.
+beacon_enrolled() { [[ -f "${BEACON_STATE}/constellation-beacon.json" ]]; }
+
+put_beacon() { # put_beacon FILE: install FILE, when it is there, and restart an enrolled gateway's beacon
+	local unit=${UNITS}/ct-beacon.service
+	if [[ -f "$1" ]]; then
+		put "$1" "${unit}" 0644
+		cmp -s "$1" "${unit}" || return 1
+		if [[ "${put_changed}" = 1 ]]; then systemctl daemon-reload || return 1; fi
+	fi
+	systemd-analyze verify "${unit}" || return 1
+	systemctl enable --quiet ct-beacon.service || return 1
+	if ! beacon_enrolled; then
+		say "ct-beacon.service waits: this gateway is not enrolled at the hub"
+		return 0
+	fi
+	systemctl restart ct-beacon.service || return 1
+	say "restarted ct-beacon"
+}
+
+install_beacon() { # install_beacon DIR: the unit DIR holds, or else the installed one; the hub has neither
+	local file=$1/ct-beacon.service unit=${UNITS}/ct-beacon.service before=${job_dir}/before-beacon
+	if [[ ! -f "${file}" && ! -f "${unit}" ]]; then return 0; fi
+	install -d -m 0700 -o ct -g ct "${BEACON_STATE}" || return 1
+	if [[ -f "${unit}" ]]; then install -m 0644 -o root -g root "${unit}" "${before}" || return 1; fi
+	if put_beacon "${file}"; then return 0; fi
+	if [[ ! -f "${before}" ]]; then
+		rm -f "${unit}"
+		systemctl daemon-reload || true
+		return 1
+	fi
+	say "putting back the earlier ct-beacon.service"
+	put_beacon "${before}" || say "could not put it back"
+	return 1
 }
 
 as_caddy() {
@@ -505,6 +620,11 @@ release() {
 	for f in ${AGENTS} ${EXECS} install.sh SHA256SUMS; do install -m 0644 -o root -g root "${f}" "${rel}/dl/${f}"; done
 	# The units and Caddyfile this release runs under, which a rollback to it puts back.
 	for f in ${CONFIG_FILES}; do install -m 0644 -o root -g root "${f}" "${rel}/config/${f}"; done
+	# The nightly copy's script and units too. Its backup.env stays the host's: the bucket outlives a
+	# release, and an older release may name none.
+	for f in ${COPY_FILES} ct-beacon.service; do
+		if [[ -f "${f}" ]]; then install -m 0644 -o root -g root "${f}" "${rel}/config/${f}" || say "could not keep ${f} with the release"; fi
+	done
 	now=$(date -u +%FT%TZ)
 	printf 'revision %s\ninstalled %s\n%s\n%s\n' "${rev}" "${now}" "${said}" "${goversion}" >"${rel}/RELEASE"
 	say "installed the release ${rel}"
@@ -531,7 +651,11 @@ release() {
 		say "release ${name} is live; previous release: ${prev:-none}; database backup: ${last_backup:-none}"
 		return 0
 	fi
-	if [[ -z "${prev}" ]]; then die "the health check failed, and there is no previous release to go back to"; fi
+	if [[ -z "${prev}" ]]; then
+		say "this was the first deploy, so there is no earlier release to go back to and the new one stays in place"
+		say "fix what the check above names, make sure ${DOMAIN} leads to this server and ports 80 and 443 are open, then deploy again"
+		die "the health check of the first release failed"
+	fi
 	say "the health check failed: switching back to ${prev}"
 	switch_back "${prev}" "${old_previous}"
 	restore_config "${dir}/before"
@@ -554,7 +678,61 @@ rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to
 	restore_config "${previous}/config"
 	restart_gateway
 	healthy "${previous}" || die "the previous release ${previous} is not healthy either"
+	(replace_copy "${previous}/config") ||
+		say "WARNING: the nightly copy to S3 was not put back (the reason is above); see remote.sh status"
+	(install_beacon "${previous}/config") ||
+		say "WARNING: the heartbeat to the hub was not put back (the reason is above); see remote.sh status"
 	say "rolled back to ${previous}; ${current} is now the previous release, so a second rollback returns to it"
+}
+
+copy_status() { # the last nightly copy to S3, with a warning for each thing that is wrong
+	local env=${CT_ETC}/backup.env key value bucket='' state='' line='' now age timer result
+	if [[ ! -f "${env}" ]]; then
+		printf 'nightly S3 copy:  not installed\n'
+		return 0
+	fi
+	while IFS='=' read -r key value || [[ -n "${key}" ]]; do
+		case ${key} in
+		BACKUP_BUCKET) bucket=${value} ;;
+		BACKUP_STATE) state=${value} ;;
+		*) ;;
+		esac
+	done <"${env}"
+	if [[ -z "${bucket}" ]]; then
+		printf 'nightly S3 copy:  no bucket is configured, so there are no copies off this server\n'
+		return 0
+	fi
+	# ct writes the record, so root takes it only in the form ct-backup.sh gives it.
+	if [[ -f "${state}/last-success" ]]; then read -r line <"${state}/last-success" || true; fi
+	if [[ "${line}" =~ ^([0-9]{1,11})\ ([0-9TZ:-]+)\ ([a-zA-Z0-9/.-]+)\ [0-9]+$ ]]; then
+		now=$(date +%s)
+		age=$((now - 10#${BASH_REMATCH[1]}))
+		printf 'nightly S3 copy:  last copy %s, %d hours ago: %s\n' "${BASH_REMATCH[2]}" "$((age / 3600))" "${BASH_REMATCH[3]}"
+		if [[ "${age}" -gt "${COPY_LATE_SECONDS}" ]]; then
+			printf '  WARNING: the last copy is more than %d hours old\n' "$((COPY_LATE_SECONDS / 3600))"
+		fi
+	else
+		printf 'nightly S3 copy:  WARNING: no copy has reached S3 yet\n'
+	fi
+	timer=$(systemctl is-active ct-backup.timer || true)
+	if [[ "${timer}" != active ]]; then printf '  WARNING: ct-backup.timer is %s\n' "${timer:-unknown}"; fi
+	result=$(systemctl is-failed ct-backup.service || true)
+	if [[ "${result}" = failed ]]; then
+		printf '  WARNING: the last run failed; read it with: sudo journalctl -u ct-backup.service -n 20\n'
+	fi
+}
+
+beacon_status() { # whether this gateway's heartbeat to the hub runs
+	local state
+	if [[ ! -f "${UNITS}/ct-beacon.service" ]]; then
+		printf 'heartbeat to hub: none on this server\n'
+	elif ! beacon_enrolled; then
+		printf 'heartbeat to hub: not enrolled\n'
+	else
+		state=$(systemctl is-active ct-beacon.service || true)
+		printf 'heartbeat to hub: %s\n' "${state:-unknown}"
+		if [[ "${state}" != active ]]; then printf '  WARNING: ct-beacon.service is %s\n' "${state:-unknown}"; fi
+	fi
 }
 
 status() {
@@ -569,6 +747,8 @@ status() {
 	gateway_state=$(systemctl is-active ct-gateway.service || true)
 	caddy_state=$(systemctl is-active caddy.service || true)
 	printf 'services:         ct-gateway %s, caddy %s\n' "${gateway_state}" "${caddy_state}"
+	(copy_status) || printf 'nightly S3 copy:  WARNING: could not read its state\n'
+	beacon_status
 	if lock_is_free; then
 		printf 'deploy lock:      free\n'
 	else

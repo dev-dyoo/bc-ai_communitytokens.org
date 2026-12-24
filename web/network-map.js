@@ -122,7 +122,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
 
   // ---- The gateways ----
 
-  const DEFAULT_NAME = "Vancouver Community Gateway"; // until /api/site gives the setting
+  const DEFAULT_NAME = "Community Gateway"; // until /api/site gives the setting
   const self = newGateway("self", true);
   self.name = DEFAULT_NAME;
   self.online = true;

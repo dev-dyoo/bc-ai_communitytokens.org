@@ -24,7 +24,8 @@ flowchart LR
   subgraph laptop["Producer's computer, macOS, Linux or Windows"]
     subgraph agent["ct-agent, one Go binary"]
       subgraph cmds["Commands"]
-        cli["CLI commands<br/>enroll, run, status,<br/>version, help"]
+        cli["CLI commands<br/>gateways, enroll, run,<br/>status, version, help"]
+        gateways["Gateways<br/>reads and checks the<br/>hub's list, times each"]
         enroll["Enroll<br/>trades the code<br/>for a box token"]
         status["Status<br/>box, engine and<br/>box status"]
         runloop["Run loop and connection<br/>lock, start-up, hello,<br/>heartbeat, reconnect,<br/>new enrollment, one<br/>goroutine per request"]
@@ -59,7 +60,11 @@ flowchart LR
 
   producer -->|"types a command"| cli
   cli -->|"enroll CODE"| enroll
+  cli -->|"gateways"| gateways
   cli -->|"status"| status
+  enroll -->|"--gateway ID"| gateways
+  gateways --> checks
+  gateways ==>|"GET /api/constellation;<br/>one timing request to each<br/>online gateway"| caddy
   cli -->|"run"| runloop
 
   enroll --> checks
@@ -115,11 +120,12 @@ flowchart LR
 |---|---|---|
 | CLI commands | Reads the command and its flags, turns SIGTERM (Ctrl-Break on Windows) into run's drain request and Ctrl-C into a cancelled context, and calls Enroll, Run or Status | `cmd/ct-agent/main.go` (`main`, `watchStops`); `cmd/ct-agent/stop_notwindows.go`; `cmd/ct-agent/stop_windows.go` |
 | Enroll | Detects the engine and the hardware, asks which model to share, redeems the code, prints the confirmation code, polls for the box token, saves the config | `internal/agent/agent.go:673-798` |
+| Gateways | Reads the hub's list of community gateways, checks each address, cleans each name and place, and every other text a gateway sends, and leaves out an entry that breaks the rules. `ct-agent gateways` times one HTTPS request to each online gateway and marks the quickest; `enroll --gateway ID` takes the address of the chosen one from the list. It changes no configuration (ADR 0063) | `internal/agent/gateways.go` |
 | Status | Prints the saved box, server, API address, shared models, the engine's state and the box's status on the gateway | `internal/agent/agent.go:916-977` |
 | Run loop and connection | Loads the config, takes the lock, detects the engine at start and builds the card (`prepare`), dials, sends `hello`, serves frames, pings every 15 s, reconnects with backoff, rereads the config after a refused token and takes a new enrollment for the same box from it (`reload`, which reads the engine again when the models or the engine address changed). On Ollama, while connected, it preloads the first shared model, keeps it loaded while idle and reports the loaded models in `loaded` frames (`warm`; [Preloading the first shared model](#preloading-the-first-shared-model)) | `internal/agent/agent.go:1001-1037`, `:1078-1172`, `:1208-1302`, `:1320-1468` |
 | Address checks | `checkServer` accepts `https`, or `http` to a loopback host; `checkEngineURL` accepts `http` to a loopback IP and refuses host names, `localhost` included | `internal/agent/agent.go:242-279` |
 | Gateway API client | `Env.call` through an `http.Client` with a 30 s timeout and no redirects; sets `User-Agent: ct-agent/<version>`; reads at most 1 MiB of an answer | `internal/agent/agent.go:182-184`, `:229`, `:298-325` |
-| WebSocket client | `websocket.Dial` from `github.com/coder/websocket` v1.8.14 with the two headers; read limit 4 MiB | `go.mod:10`; `internal/agent/agent.go:1326-1344` |
+| WebSocket client | `websocket.Dial` from `github.com/coder/websocket` v1.8.14 with the two headers and no redirects, so the box token goes to the saved server alone; read limit 4 MiB | `go.mod:10`; `internal/agent/agent.go:1326-1344` |
 | Frame codec | `proto.Codec`: `Send` writes one JSON text message under a mutex, so frames from many goroutines stay whole; `Recv` decodes one, and a malformed message ends the connection | `internal/proto/frame.go:256-300`; `internal/agent/agent.go:1423-1424` |
 | Request allowlist | Matches the frame's method and path exactly; for chat, checks the body is a JSON object, names the model once as `model`, and names a shared model | `internal/agent/agent.go:1576-1597`, `:1691-1715`; `internal/proto/frame.go:160-188` |
 | Ollama passthrough | Model list cut to the shared models; chat body forwarded byte for byte to the engine's `/v1/chat/completions`, answer streamed back in reads of up to 32 KiB; serves LM Studio, vLLM and llama-server the same way, and a native model's chat whose body holds a field the native chat would drop. On Ollama, once a call's answer has gone out whole, it sends a keep-alive refresh ([Keeping a model loaded](#keeping-a-model-loaded)) | `internal/agent/agent.go:1614-1677`, `:1729-1739`, `:1775-1834`; `internal/agent/keepalive.go` |
@@ -140,9 +146,11 @@ flowchart LR
 
 | From | To | What passes | Code |
 |---|---|---|---|
-| Producer | CLI commands | `ct-agent enroll CODE`, `run`, `status`, `version`, `help` | `cmd/ct-agent/main.go:61-78` |
+| Producer | CLI commands | `ct-agent gateways`, `enroll CODE`, `run`, `status`, `version`, `help` | `cmd/ct-agent/main.go:61-78` |
 | CLI commands | Enroll, Status, Run loop | the command | `cmd/ct-agent/main.go:67-80` |
 | Enroll | Address checks | server and engine address | `internal/agent/agent.go:681`, `:699` |
+| CLI commands | Gateways | `gateways`; `enroll --gateway ID`, through Enroll | `cmd/ct-agent/main.go`; `internal/agent/gateways.go` |
+| Gateways | Address checks | the hub's address and each listed one | `internal/agent/gateways.go` (`listedAddress`) |
 | Status | Address checks | engine address | `internal/agent/agent.go:945` |
 | Run loop | Address checks | saved server and engine address | `internal/agent/agent.go:1010-1016` |
 | Enroll | Engine detection | `engine.Detect` | `internal/agent/agent.go:695`, `:571`, `:577` |
@@ -397,7 +405,7 @@ The exit codes are the same with `--json` and `--events json`; the error line's 
 
 ## Reports for a program that runs ct-agent
 
-A program that starts `ct-agent` for its user, such as a desktop model manager that runs the engine as well, reads JSON lines on standard output: `--json` on `enroll` and `configure`, and `--events json` on `run`. Standard output then holds JSON lines alone, and the human lines that are no report go to standard error. Each report is one value of `internal/agent/event/event.go`, written once: as its JSON line under those flags, and otherwise as the human lines it always printed, which `internal/agent/output_test.go` pins word for word. `internal/agent/event/event_test.go` pins every line, and checks this page has a row for each type and code. ADR 0038 records the decision.
+A program that starts `ct-agent` for its user, such as a desktop model manager that runs the engine as well, reads JSON lines on standard output: `--json` on `gateways`, `enroll` and `configure`, and `--events json` on `run`. Standard output then holds JSON lines alone, and the human lines that are no report go to standard error. Each report is one value of `internal/agent/event/event.go`, written once: as its JSON line under those flags, and otherwise as the human lines it always printed, which `internal/agent/output_test.go` pins word for word. `internal/agent/event/event_test.go` pins every line, and checks this page has a row for each type and code. ADR 0038 records the decision.
 
 Every line is one JSON object that opens with three fields:
 
@@ -409,15 +417,16 @@ Every line is one JSON object that opens with three fields:
 
 A list is written as `[]` when empty. An optional field is left out when it has no value. Prompt and answer text appear in no line.
 
-### Results of enroll and configure
+### Results of gateways, enroll and configure
 
-`enroll --json` writes `confirm` as soon as the gateway gives the confirmation code, then waits for Confirm as it does without the flag, and writes `enrolled` or `error`. `configure --json` writes `configured` or `error`. With `--json` neither asks anything: without `--model` they share model 1, as with no terminal.
+`gateways --json` writes `gateways` or `error`. `enroll --json` writes `confirm` as soon as the gateway gives the confirmation code, then waits for Confirm as it does without the flag, and writes `enrolled` or `error`. `configure --json` writes `configured` or `error`. With `--json` neither asks anything: without `--model` they share model 1, as with no terminal.
 
 | Type | Fields |
 |---|---|
 | `confirm` | `confirm_code` (`XXX-XXX`, for the producer to type on the page), `expires_at` (10 minutes after redeem) |
 | `enrolled` | `box`, `server`, `api`, `config`, and with `--no-save-token` `box_token`, which the line carries in place of the `ct-box-token: ` line (ADR 0021) |
 | `configured` | `box`, `config` |
+| `gateways` | `hub`; `gateways`, each with `id`, `name`, optional `location`, `url`, `status` (`online` or `offline`), optional `online_boxes` and `total_boxes`, `open_to_members`, optional `round_trip_ms` and `quickest`; `left_out`, each entry with an optional `id` and its `reason` (ADR 0063) |
 | `updated` | `current_version`, optional `new_version`, `binary_path`, `sha256`, `updated`, `up_to_date`, optional `check_only`, optional `restarted`, optional `service` |
 | `error` | `error` (a code below), `message` (the text a person reads); the last line of a command that failed, `run` included |
 
@@ -468,7 +477,7 @@ A code keeps its meaning; a later release may add codes.
 | Write method | JSON with two-space indent and a trailing newline, written to `.config-*.json` in the same folder, synced to disk, then renamed over the target | `internal/agent/agent.go:131-137`; `internal/privfile/privfile.go:28-42`, `:62-88` |
 | Written by | `enroll`, after the producer presses Confirm | `internal/agent/agent.go:830-837` |
 | Read by | `run` at start and after a refused token; `status`; `enroll`, to find an old token for the same server | `internal/agent/agent.go:1068`, `:1353`, `:1360`, `:973`, `:730` |
-| Missing file | `not enrolled: no configuration at <path>; run the command from communitytokens.org to enroll this computer` | `internal/agent/agent.go:116-118` |
+| Missing file | `not enrolled: no configuration at <path>; run the command from your gateway's page, such as communitytokens.org, to enroll this computer` | `internal/agent/agent.go:116-118` |
 | Incomplete file | `run` refuses one with an empty `box` or `models`. With no `token` and none from `--token-stdin` or `--token-fd`, `run` says how to supply one, naming `--no-save-token` when `token_from_supervisor` is set | `internal/agent/agent.go:1079-1093` |
 
 | JSON key | Type | Secret | Meaning | Code |

@@ -1,0 +1,68 @@
+# A gateway's heartbeat to the hub (ADR 0052), installed by a deploy to a gateway other than the hub
+# as /etc/systemd/system/ct-beacon.service. It starts once the gateway is enrolled at the hub, which
+# writes the config (docs/operations.md, "Adding a region"), and a deploy restarts it so it runs the
+# new binary. It is a unit of its own because it calls out: ct-gateway.service reaches loopback alone.
+[Unit]
+Description=Community Tokens gateway heartbeat to the hub
+After=network-online.target ct-gateway.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+ConditionPathExists=/var/lib/ct-beacon/constellation-beacon.json
+
+[Service]
+Type=exec
+User=ct
+Group=ct
+ExecStart=/opt/ct/ct-gateway beacon run --config /var/lib/ct-beacon/constellation-beacon.json
+# `beacon leave --remove` deletes the config, and the beacon then ends with status 0.
+Restart=on-failure
+RestartSec=30
+LimitNOFILE=1024
+TasksMax=64
+UMask=0077
+
+# Files: it reads its own config and writes nothing. The database, its backups and the receipt key
+# are out of its sight, since this process reaches the internet.
+ProtectSystem=strict
+InaccessiblePaths=/var/lib/ct
+InaccessiblePaths=-/var/lib/ct-backup
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+KeyringMode=private
+ProtectProc=invisible
+ProcSubset=pid
+# RemoveIPC stays off: ct-gateway.service runs as the same user.
+
+# Privileges and kernel.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+# Network: the local gateway on loopback and the internet, and none of the private, link-local or
+# cloud metadata addresses, so it cannot take the server's backup role. It listens on no port. An
+# address on both lists is allowed; loopback holds the systemd-resolved stub resolver too.
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10 64:ff9b::/96 168.63.129.16/32 192.0.0.0/24 224.0.0.0/4 fec0::/10 ff00::/8
+IPAddressAllow=localhost
+SocketBindDeny=any
+
+[Install]
+WantedBy=multi-user.target

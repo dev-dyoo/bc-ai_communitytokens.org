@@ -4,7 +4,7 @@
 "use strict";
 
 (function () {
-  const { $, num, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick } = CT;
+  const { $, num, plural, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick } = CT;
   // Card values are the producer's to set. Only these shapes go into a shell or Python example.
   const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
   const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
@@ -48,10 +48,14 @@
   });
 
   const siteHost = location.host.replace(/^www\./, "");
-  $("site-host").textContent = siteHost;
+  for (const el of document.querySelectorAll("[data-site-host]")) {
+    el.textContent = siteHost;
+  }
   const updateCmd = $("update-command");
   if (updateCmd) {
-    updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | sh -s -- --update";
+    // install.sh works with communitytokens.org unless CT_SERVER names another gateway.
+    const server = location.host === "communitytokens.org" ? "" : "CT_SERVER=" + location.origin + " ";
+    updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | " + server + "sh -s -- --update";
   }
 
   // ---- Share your computer ----
@@ -69,6 +73,93 @@
     );
     show(note, true);
   }
+
+  // Choose your gateway: the hub's list of community gateways. This page's own is chosen, and each
+  // other online one is a plain link to its own page, so no code, key, invite or referral goes along.
+  // Names, places and addresses are the gateways' to set: they go in as isolated text, and a link
+  // takes an origin alone.
+  const MAX_GATEWAYS = 24;
+  const gatewayPoller = poller(loadGateways, 15000);
+
+  function gatewayOrigin(raw) {
+    let u;
+    try {
+      u = new URL(raw);
+    } catch (e) {
+      return "";
+    }
+    const secure = u.protocol === "https:" || (u.protocol === "http:" && location.protocol === "http:");
+    const bare = !u.username && !u.password && u.pathname === "/" && !u.search && !u.hash;
+    return secure && bare && u.host ? u.origin : "";
+  }
+
+  function enrollsOn(name) {
+    const line = $("enroll-gateway");
+    if (!name) {
+      line.textContent = "This form enrolls on " + siteHost + ".";
+      return;
+    }
+    const who = document.createElement("bdi");
+    who.textContent = name;
+    line.replaceChildren("This form enrolls on ", who, ", " + siteHost + ".");
+  }
+
+  function gatewayItem(gw, origin) {
+    const open = !gw.self && gw.status === "online";
+    const li = document.createElement("li");
+    const card = document.createElement(open ? "a" : "div");
+    card.className = "gateway-option";
+    if (open) {
+      card.href = origin + "/#share-your-computer";
+      card.rel = "noopener noreferrer";
+    } else if (gw.self) {
+      card.setAttribute("aria-current", "true");
+    }
+    const part = (tag, cls, text) => {
+      const el = document.createElement(tag);
+      el.className = cls;
+      el.textContent = text;
+      card.append(el);
+    };
+    part("bdi", "gateway-name", gw.name || gw.id || siteHost);
+    // A gateway sets its own name. Its id is fixed at the hub from enrollment on.
+    if (!gw.self && typeof gw.id === "string" && gw.id) {
+      part("span", "gateway-id", "ID: " + gw.id);
+    }
+    if (typeof gw.location === "string" && gw.location) {
+      part("bdi", "gateway-place", gw.location);
+    }
+    const count = (n) => (Number.isInteger(n) && n >= 0 ? num(n) : "\u2013");
+    part("span", "gateway-state", (gw.status === "online" ? "Online" : "Offline") + ", " + count(gw.online_boxes) + " of " +
+      count(gw.total_boxes) + " boxes online");
+    part("span", "gateway-host", gw.self ? siteHost : new URL(origin).host);
+    if (gw.self) {
+      part("span", "gateway-chosen", "Chosen: this page");
+    } else if (open && gw.open_to_members === false) {
+      part("span", "gateway-members", "Members chosen by its steward");
+    }
+    li.append(card);
+    return li;
+  }
+
+  async function loadGateways() {
+    const r = await call("GET", "/api/constellation");
+    const list = r.ok && r.data && Array.isArray(r.data.gateways) ? r.data.gateways.filter((g) => g && typeof g === "object") : [];
+    const self = list.find((g) => g.self === true);
+    if (!self) {
+      say($("gateway-status"), "The list of gateways did not load. Trying again; the form below works meanwhile.");
+      return;
+    }
+    gatewayPoller.stop();
+    const usable = list.map((g) => [g, g.self === true ? location.origin : gatewayOrigin(g.public_url)]).filter((e) => e[1]);
+    const shown = usable.slice(0, MAX_GATEWAYS);
+    $("gateway-list").replaceChildren(...shown.map((e) => gatewayItem(e[0], e[1])));
+    const missing = list.length - shown.length;
+    say($("gateway-status"), missing > 0 ? plural(missing, "more gateway is", "more gateways are") + " listed on the dashboard." : "");
+    enrollsOn(typeof self.name === "string" ? self.name : "");
+  }
+  enrollsOn("");
+  gatewayPoller.start();
 
   const en = { code: "", secret: "", state: "", invite: "", box: "", display: "", lastMessage: "" };
   const statusPoller = poller(pollStatus, STATUS_EVERY);

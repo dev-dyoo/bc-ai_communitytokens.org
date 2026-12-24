@@ -1676,6 +1676,10 @@ function main(handed, takeKey) {
     }
   }
 
+  for (const el of document.querySelectorAll("[data-site-host]")) { // where other gateways enroll with this one
+    el.textContent = location.host.replace(/^www\./, "");
+  }
+
   function renderConstellation(view) {
     const list = $("constellation-list");
     const summary = $("constellation-summary");

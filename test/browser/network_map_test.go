@@ -1165,7 +1165,7 @@ func TestNetworkMapLive(t *testing.T) {
 	admin(hub, "gateway-place", "Vancouver, BC", "49.28", "-123.12")
 	lat, lon := 50.11, 8.68
 	cfg, err := gateway.EnrollBeacon(t.Context(), gateway.BeaconEnrollOptions{HubURL: hub.server, LocalURL: peer.server,
-		Invite: admin(hub, "gateway-invite", "Frankfurt"), ID: "frankfurt", Name: "Frankfurt Community Gateway", PublicURL: peer.origin,
+		Invite: admin(hub, "gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", peer.origin), ID: "frankfurt", Name: "Frankfurt Community Gateway", PublicURL: peer.origin,
 		Location: "Frankfurt, Germany", Lat: &lat, Lon: &lon, OptInDashboard: true, OpenToMembers: true})
 	if err != nil {
 		t.Fatal(err)

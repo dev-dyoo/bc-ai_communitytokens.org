@@ -1,9 +1,10 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
 # against the live database. Changes apply at once, the token limits, the per-key rate limit, the donate link and the
-# gateway name within 2 seconds, health-order and box-health-reset within 15; the gateway needs no restart. An invite prints here once: only its hash is stored.
+# gateway name within 2 seconds, health-order and box-health-reset within 15; the gateway needs no restart. An invite prints here once, with the gateway it works on: only its hash is stored.
 #
-# Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
+# Usage: deploy/admin.sh [--target NAME] COMMAND [ARG...]     (with no COMMAND it lists the commands)
+#   --target NAME works on the gateway in deploy/aws/NAME.env, where the hub is the default (ADR 0062)
 #   deploy/admin.sh invite "Sev's laptop"
 #   deploy/admin.sh key-rate 40
 #   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 32768; 4096 until set)
@@ -36,34 +37,52 @@
 #   deploy/admin.sh tool-calls [DAYS]             (plugin tool calls by tool, node and status; 7 days by default)
 #   deploy/admin.sh tool-refusals                 (refusals by key label and step, with the boxes that vouched for each key)
 #   deploy/admin.sh vouch node NODE [BY]          (vouch and revoke-vouch take box, key or node)
-#   deploy/admin.sh gateway-invite NOTE           (one-time invite for an external community gateway to enroll in the Constellation)
+#   deploy/admin.sh gateway-invite NOTE --id ID --url https://HOST   (one-time invite for another community gateway to enroll in the Constellation, tied to that id and that address together; the invite is alone on standard output, and what it is tied to is on standard error)
+#   deploy/admin.sh gateway-invite NOTE --untied  (one tied to neither: whoever holds it picks both, a city's id excepted)
+#   deploy/admin.sh gateway-invites | withdraw-gateway-invite REF   (lists the unused gateway invites by a REF, never the invite, and takes one back)
+#   deploy/admin.sh gateway-url ID https://HOST   (moves an enrolled gateway to another address; its heartbeats are refused until its beacon names that address)
 #   deploy/admin.sh gateways | disable-gateway ID | enable-gateway ID | remove-gateway ID
+#   deploy/admin.sh --target frankfurt beacon status   (beacon enroll, once, leave and status: a gateway's heartbeat to the hub; enroll starts its unit, and takes the hub's invite on standard input with --invite-stdin)
 #
-# SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from deploy/aws/infra.env, the key
+# SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from the target file, the key
 # ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts, no agent
 # or port forwarding.
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-ELASTIC_IP=
-SSH_USER=
-while IFS='=' read -r key value; do
-	case ${key} in
-	ELASTIC_IP | SSH_USER) printf -v "${key}" '%s' "${value}" ;;
-	*) ;;
-	esac
-done <"${here}/aws/infra.env"
-if [[ -z "${ELASTIC_IP}" || -z "${SSH_USER}" ]]; then
-	echo "admin.sh: deploy/aws/infra.env lacks ELASTIC_IP or SSH_USER" >&2
+die() {
+	printf 'admin.sh: %s\n' "$*" >&2
 	exit 1
+}
+# shellcheck source=deploy/target.sh
+source "${here}/target.sh"
+name=
+if [[ "${1:-}" = --target ]]; then # before the command alone: what follows the command is the command's
+	[[ -n "${2:-}" ]] || die "--target needs a name, as in deploy/aws/NAME.env"
+	name=$2
+	shift 2
 fi
+load_target "${name}" "${here}/aws"
+need_server
 
 line="sudo -u ct /opt/ct/ct-gateway admin"
+after=
+if [[ "${1:-}" = beacon ]]; then
+	[[ -n "${name}" ]] || die "the hub sends no heartbeat: name a gateway with --target"
+	case ${2:-} in
+	enroll) after=" && sudo systemctl restart ct-beacon.service" ;;
+	once | leave | status) ;;
+	*) die "beacon takes enroll, once, leave or status" ;;
+	esac
+	line="sudo -u ct /opt/ct/ct-gateway beacon $2 --config /var/lib/ct-beacon/constellation-beacon.json"
+	shift 2
+fi
 for a in "$@"; do
 	printf -v quoted '%q' "${a}"
 	line="${line} ${quoted}"
 done
+line="${line}${after}"
 # shellcheck disable=SC2029 # line is quoted for the remote shell above
 exec ssh -i "${CT_SSH_KEY:-${HOME}/.ssh/id_rsa}" -o IdentitiesOnly=yes -o BatchMode=yes \
 	-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${here}/aws/known_hosts" -o ConnectTimeout=10 \

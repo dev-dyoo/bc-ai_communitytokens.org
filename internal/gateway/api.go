@@ -57,6 +57,8 @@ const (
 	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.orderPool)
 	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
 	settingGatewayPlace   = "gateway_place"         // the gateway's declared place as JSON, set by admin gateway-place (Gateway.gatewayPlaceNow)
+	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordSite) for the admin command to name
+	settingServedName     = "served_gateway_name"   // serve's --gateway-name, "" when it has none, recorded beside the site's URL (Gateway.RecordSite)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
@@ -76,6 +78,8 @@ type Gateway struct {
 	// scheme and port of the site's public URL, set by SetOrigin: the site is
 	// scheme://<domain>[:port] and each box scheme://<box>.<domain>[:port]. "" is https, no port.
 	scheme, port string
+	alias        string     // a second host the site answers, set by SetAlias; "" is none (alias.go)
+	defaultName  string     // the name until admin gateway-name sets one, set by SetDefaultName; "" is DefaultGatewayName
 	donateURL    string     // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
 	donateMu     sync.Mutex // held while the donate setting is read, so one read serves every request in capTTL
 	donateAt     time.Time  // when donateSet was read; zero before the first read
@@ -218,6 +222,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.proxy.ServeHTTP(w, r)
 		return
 	}
+	if g.redirectAlias(w, r) {
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/v1/") {
 		g.serveUnified(w, r)
 		return
@@ -257,7 +264,7 @@ func (g *Gateway) isGatewayHost(r *http.Request) bool {
 	return host == "gateway."+g.proxy.Domain
 }
 
-// isApex reports whether r is for the site: the apex domain or www. For local runs, an IP address
+// isApex reports whether r is for the site: the apex domain, www or the alias. For local runs, an IP address
 // or localhost is the site too, unless X-CT-Box names a box.
 func (g *Gateway) isApex(r *http.Request) bool {
 	host := strings.ToLower(r.Host)
@@ -265,7 +272,7 @@ func (g *Gateway) isApex(r *http.Request) bool {
 		host = h
 	}
 	host = strings.TrimSuffix(host, ".")
-	if d := g.proxy.Domain; host == d || host == "www."+d {
+	if d := g.proxy.Domain; host == d || host == "www."+d || g.isAlias(r) {
 		return true
 	}
 	return (net.ParseIP(host) != nil || host == "localhost") && r.Header.Get("X-CT-Box") == ""
@@ -317,6 +324,15 @@ func (g *Gateway) SetOrigin(origin string) error {
 	return nil
 }
 
+// RecordSite stores the site's public URL and serve's --gateway-name, "" included, in the settings
+// table. The admin command is another process, which has the database and none of serve's flags.
+func (g *Gateway) RecordSite(ctx context.Context) error {
+	if err := g.st.SetSetting(ctx, settingServedName, g.defaultName); err != nil {
+		return err
+	}
+	return g.st.SetSetting(ctx, settingSiteOrigin, g.baseURL())
+}
+
 // hostURL is scheme://host[:port] on the site's scheme and port.
 func (g *Gateway) hostURL(host string) string {
 	scheme := g.scheme
@@ -362,13 +378,13 @@ func (g *Gateway) browserNodeCSP() string {
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
-// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www, gateway,
+// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www, gateway, the alias
 // and every enrolled box name (under <box>.<domain> or <box>.gateway.<domain>), 404 otherwise.
 func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain"))), ".")
 	apex := g.proxy.Domain
-	if d == apex || d == "www."+apex || d == "gateway."+apex {
+	if d == apex || d == "www."+apex || d == "gateway."+apex || (g.alias != "" && d == g.alias) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -1341,7 +1357,7 @@ func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
 type siteView struct {
 	DonateURL string `json:"donate_url"`
 	MaxTokens int    `json:"max_tokens"` // the answer cap: admin max-tokens' setting, 4096 until it is set
-	// GatewayName is the community the gateway serves: admin gateway-name's setting, or DefaultGatewayName.
+	// GatewayName is the community the gateway serves: admin gateway-name's setting, serve's --gateway-name or DefaultGatewayName.
 	GatewayName string `json:"gateway_name"`
 	// RatePerMinute and RatePerDay are the calls each key may make, as the proxy enforces them:
 	// admin rate-limit's setting, or DefaultPerMinute and DefaultPerDay. The landing page shows them.
@@ -1349,8 +1365,21 @@ type siteView struct {
 	RatePerDay    int `json:"rate_per_day"`
 }
 
-// DefaultGatewayName is the name the pages show for the gateway until admin gateway-name sets another.
+// DefaultGatewayName is the name the pages show for the gateway until serve --gateway-name or admin
+// gateway-name sets another.
 const DefaultGatewayName = "Vancouver Community Gateway"
+
+// SetDefaultName sets the name the pages show while admin gateway-name has set none, as `ct-gateway
+// serve --gateway-name` passes it; "" keeps DefaultGatewayName.
+func (g *Gateway) SetDefaultName(name string) error {
+	if name != "" {
+		if err := checkGatewayName(name); err != nil {
+			return err
+		}
+	}
+	g.defaultName = name
+	return nil
+}
 
 const maxGatewayName = 40 // characters in a gateway name
 
@@ -1372,8 +1401,8 @@ func checkGatewayName(s string) error {
 }
 
 // gatewayNameNow is the name the pages show for the gateway: admin gateway-name's setting, or
-// DefaultGatewayName while it is unset, unreadable or holds a name the checks refuse. It reads the
-// database at most once in capTTL, so a change applies within capTTL.
+// serve's --gateway-name, or DefaultGatewayName (shownGatewayName). It reads the database at most
+// once in capTTL, so a change applies within capTTL.
 func (g *Gateway) gatewayNameNow(ctx context.Context) string {
 	g.nameMu.Lock()
 	defer g.nameMu.Unlock()
@@ -1386,8 +1415,16 @@ func (g *Gateway) gatewayNameNow(ctx context.Context) string {
 		}
 		g.nameSet, g.nameAt = v, now
 	}
-	if g.nameSet != "" && checkGatewayName(g.nameSet) == nil {
-		return g.nameSet
+	return shownGatewayName(g.nameSet, g.defaultName)
+}
+
+// shownGatewayName is the first of these the name checks accept: set, which is admin gateway-name's
+// setting; served, which is serve's --gateway-name; DefaultGatewayName.
+func shownGatewayName(set, served string) string {
+	for _, name := range []string{set, served} {
+		if checkGatewayName(name) == nil {
+			return name
+		}
 	}
 	return DefaultGatewayName
 }

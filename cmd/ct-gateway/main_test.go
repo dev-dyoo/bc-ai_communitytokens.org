@@ -163,7 +163,7 @@ func TestServeFlags(t *testing.T) {
 	start := serve("POST", "communitytokens.localhost:8080", "/api/enroll/start", string(b))
 	var st1 struct{ Command string }
 	if start.Code != 200 || json.Unmarshal(start.Body.Bytes(), &st1) != nil ||
-		!strings.HasPrefix(st1.Command, "curl -fsSL "+origin+"/install.sh | sh -s -- ") {
+		!strings.HasPrefix(st1.Command, "curl -fsSL "+origin+"/install.sh | CT_SERVER="+origin+" sh -s -- ") {
 		t.Errorf("start: %d %s", start.Code, start.Body)
 	}
 
@@ -267,6 +267,54 @@ func TestDonateFlag(t *testing.T) {
 	}
 }
 
+// TestGatewayFlags: the flags deploy/deploy.sh puts in each server's unit. The hub's is read from
+// deploy/ct-gateway.service itself, so a flag serve does not know fails here and not on the server.
+func TestGatewayFlags(t *testing.T) {
+	unit, err := os.ReadFile("../../deploy/ct-gateway.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, line, ok := strings.Cut(string(unit), "\nExecStart=/opt/ct/ct-gateway serve ")
+	if !ok {
+		t.Fatal("the unit has no ExecStart line for serve")
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	hub, err := parseServe(strings.Fields(line))
+	if err != nil || hub.domain != "communitytokens.org" || hub.alias != "vancouver.communitytokens.org" {
+		t.Fatalf("the hub's unit: %+v %v", hub, err)
+	}
+	region, err := parseServe([]string{"--domain", "frankfurt.communitytokens.org", "--gateway-name", "Frankfurt Community Gateway"})
+	if err != nil || region.origin != "https://frankfurt.communitytokens.org" || region.alias != "" {
+		t.Fatalf("a region's unit: %+v %v", region, err)
+	}
+	get := func(c serveConfig, host, path string) *httptest.ResponseRecorder {
+		h, nodes, gw, err := newSite(t.Context(), openStore(t), c, testKey(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(h.Close)
+		t.Cleanup(nodes.Close)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
+		r.Host = host
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, r)
+		return rec
+	}
+	if r := get(hub, "vancouver.communitytokens.org", "/dashboard"); r.Code != 307 || r.Header().Get("Location") != "https://communitytokens.org/dashboard" {
+		t.Errorf("the hub's alias: %d to %q", r.Code, r.Header().Get("Location"))
+	}
+	if r := get(region, "frankfurt.communitytokens.org", "/api/site"); r.Code != 200 || !strings.Contains(r.Body.String(), `"gateway_name":"Frankfurt Community Gateway"`) {
+		t.Errorf("a region's site: %d %s", r.Code, r.Body)
+	}
+	for _, bad := range []serveConfig{{domain: "communitytokens.org", origin: "https://communitytokens.org", alias: "https://x.example"},
+		{domain: "communitytokens.org", origin: "https://communitytokens.org", gatewayName: "<b>"}} {
+		if h, _, _, err := newSite(t.Context(), openStore(t), bad, testKey(t)); err == nil {
+			h.Close()
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+}
+
 // TestVersionLine: an unstamped build says dev; scripts/build.sh stamps the agent's version and
 // the commit with -ldflags -X main.version=... -X main.revision=....
 func TestVersionLine(t *testing.T) {
@@ -277,5 +325,105 @@ func TestVersionLine(t *testing.T) {
 	t.Cleanup(func() { version, revision = "dev", "dev" })
 	if got := versionLine(); got != "ct-gateway 0.1.0 (1d2cb0d)" {
 		t.Errorf("stamped versionLine() = %q", got)
+	}
+}
+
+// TestAdminInviteSaysWhereItWorks: admin invite prints the invite alone on standard output, where
+// scripts read it, and beside it on standard error the gateway's name and the address serve was
+// given. Another command prints no such note.
+func TestAdminInviteSaysWhereItWorks(t *testing.T) {
+	run := adminDB(t, "--domain", "frankfurt.communitytokens.org")
+	if _, note := run("gateway-name", "Frankfurt Community Gateway"); note != "" {
+		t.Errorf("gateway-name noted %q", note)
+	}
+	out, note := run("invite", "a producer")
+	if !strings.HasPrefix(out, "cti_") || strings.Count(out, "\n") != 1 || strings.Contains(out, " ") {
+		t.Errorf("standard output holds %q, want the invite alone", out)
+	}
+	if !strings.Contains(note, "Frankfurt Community Gateway") || !strings.Contains(note, "https://frankfurt.communitytokens.org") ||
+		strings.Contains(note, strings.TrimSpace(out)) {
+		t.Errorf("note %q", note)
+	}
+}
+
+// adminDB makes a database as serve leaves it when started with args, and returns a function that
+// runs an admin command on it and gives its standard output and standard error.
+func adminDB(t *testing.T, args ...string) func(args ...string) (string, string) {
+	t.Helper()
+	db := filepath.Join(t.TempDir(), "ct.db")
+	cfg, err := parseServe(append([]string{"--db", db}, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub, nodes, _, err := newSite(t.Context(), st, cfg, testKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.Close()
+	nodes.Close()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return func(args ...string) (string, string) {
+		t.Helper()
+		var out, note bytes.Buffer
+		if err := admin(t.Context(), append([]string{"--db", db}, args...), &out, &note); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		return out.String(), note.String()
+	}
+}
+
+// TestAdminInviteNamesServesGateway: a gateway named by serve --gateway-name, as the regional
+// deploys name theirs, has no gateway_name setting. The invite's note names it all the same, and
+// admin gateway-name still wins.
+func TestAdminInviteNamesServesGateway(t *testing.T) {
+	run := adminDB(t, "--domain", "frankfurt.communitytokens.org", "--gateway-name", "Frankfurt Community Gateway")
+	if _, note := run("invite", "a producer"); !strings.Contains(note, "works on Frankfurt Community Gateway alone") ||
+		!strings.Contains(note, "https://frankfurt.communitytokens.org") {
+		t.Errorf("with --gateway-name the note is %q", note)
+	}
+	run("gateway-name", "Main River Gateway")
+	if _, note := run("invite", "a producer"); !strings.Contains(note, "works on Main River Gateway alone") {
+		t.Errorf("after admin gateway-name the note is %q", note)
+	}
+	run("gateway-name", "--clear")
+	if _, note := run("invite", "a producer"); !strings.Contains(note, "works on Frankfurt Community Gateway alone") {
+		t.Errorf("after --clear the note is %q", note)
+	}
+	if _, note := adminDB(t)("invite", "a producer"); !strings.Contains(note, "works on Vancouver Community Gateway alone") {
+		t.Errorf("with no name given the note is %q", note)
+	}
+}
+
+// TestAdminGatewayInviteSaysWhatItIsTiedTo: gateway-invite prints the invite alone on standard
+// output, which the runbook pipes to the beacon, and on standard error the id and the address the
+// invite is tied to, or that it is tied to neither.
+func TestAdminGatewayInviteSaysWhatItIsTiedTo(t *testing.T) {
+	run := adminDB(t)
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", "https://Frankfurt.example.org/"},
+			[]string{"tied to the id frankfurt at https://frankfurt.example.org,"}},
+		{[]string{"gateway-invite", "Fraser", "--untied"}, []string{"tied to no id and no address", "frankfurt, singapore, vancouver"}},
+	} {
+		out, note := run(c.args...)
+		if !strings.HasPrefix(out, "ctgi_") || strings.Count(out, "\n") != 1 || strings.Contains(out, " ") {
+			t.Errorf("%q: standard output holds %d bytes, want the invite alone", c.args, len(out))
+		}
+		for _, want := range c.want {
+			if !strings.Contains(note, want) {
+				t.Errorf("%q: note %q lacks %q", c.args, note, want)
+			}
+		}
+		if strings.Contains(note, strings.TrimSpace(out)) || strings.Count(note, "\n") != 1 {
+			t.Errorf("%q: the note shows the invite or takes %d lines", c.args, strings.Count(note, "\n"))
+		}
 	}
 }
