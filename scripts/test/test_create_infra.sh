@@ -286,7 +286,7 @@ sed 's/"communitytokens.org."/"example.org."/' "${work}/account.json" >"${work}/
 mv "${work}/account.new" "${work}/account.json"
 run --target frankfurt
 check "another domain's zone gets no record" 1 "${rc}"
-check "and no DNS change was made" "" "$(grep route53 "${work}/changes" || true)"
+check "and nothing at all was made: a wrong AWS account must cost nothing" "" "$(changes)"
 
 # A console that never gives usable keys leaves known_hosts alone, and a later run picks them up.
 fresh
