@@ -926,6 +926,149 @@ func TestNetworkMapSteady(t *testing.T) {
 	p.finishMap(f, frankfurt)
 }
 
+// threeGateways is the hub with Frankfurt and Singapore, each a loopback server of its own.
+func threeGateways(t *testing.T) (f *fakeAPI, frankfurt, singapore *mapPeer) {
+	t.Helper()
+	f = startMapAPI(t)
+	f.set(typical[:3], callEvents(typical[:3]))
+	frankfurt, singapore = startMapPeer(t, "frankfurt", frankfurtBoxes), startMapPeer(t, "singapore", singaporeBoxes)
+	f.setGateways(vancouver(),
+		gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", frankfurt.origin, 50.11, 8.68, 2, 3),
+		gatewayEntry("singapore", "Singapore Community Gateway", "Singapore", singapore.origin, 1.35, 103.82, 1, 2))
+	return f, frankfurt, singapore
+}
+
+// panRight presses the right arrow n times on the map.
+func (p *tab) panRight(n int) {
+	p.t.Helper()
+	p.do("pan right", chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+		for (let i = 0; i < %d; i++) document.querySelector("#net").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+	})()`, n)))
+}
+
+// TestNetworkMapLostDrag: a drag that leaves the drawing before the map has taken hold of the pointer
+// ends with the button. The map stays where it is when the pointer comes back, with no button held or
+// with one pressed elsewhere on the page, and when the page never heard the release.
+func TestNetworkMapLostDrag(t *testing.T) {
+	skipWithoutBrowser(t)
+	f, frankfurt, singapore := threeGateways(t)
+	state := `(() => { const m = ` + fmt.Sprintf(clusterOf, "self") + `.transform.baseVal.consolidate().matrix;
+		return [m.a, m.e, m.f].map((v) => Math.round(v)).join(" ") + (document.querySelector("#net").classList.contains("dragging") ? " dragging" : ""); })()`
+	left := chromedp.ButtonType(input.MouseButtonLeft)
+	held := func(e *input.DispatchMouseEventParams) { e.Buttons = 1 }
+	for _, c := range []struct {
+		name           string
+		heard, pressed bool // the page hears the release; the button is pressed again outside the drawing
+	}{{"no-button", true, false}, {"pressed-outside", true, true}, {"release-unheard", false, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			p := newTab(t, viewport{name: "map-lost-drag-1920x1080", width: 1920, height: 1080, scale: 1})
+			p.name = "lost-drag"
+			openMap(t, p, f, 3, 3)
+			edge := eval[[]float64](p, "the drawing's bottom edge", `(() => { const r = document.querySelector("#net-svg").getBoundingClientRect(); return [r.x + r.width / 2, r.bottom]; })()`)
+			x, y := edge[0], edge[1]
+			p.do("a drag out of the drawing", chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, x, y-3),
+				chromedp.MouseEvent(input.DispatchMouseEventTypeMousePressed, x, y-3, left, chromedp.ClickCount(1)),
+				chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, x, y+27, left, held))
+			if c.heard {
+				p.do("release outside", chromedp.MouseEvent(input.DispatchMouseEventTypeMouseReleased, x, y+27, left, chromedp.ClickCount(1)))
+			}
+			var back []chromedp.MouseOption
+			if c.pressed {
+				back = []chromedp.MouseOption{left, held}
+				p.do("press outside", chromedp.MouseEvent(input.DispatchMouseEventTypeMousePressed, x, y+27, left, chromedp.ClickCount(1)))
+			}
+			p.do("back over the map", chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, x-60, y-60, back...),
+				chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, x-150, y-120, back...),
+				chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))`, chromedp.EvalAwaitPromise))
+			if got := eval[string](p, "the map", state); got != "1 0 0" {
+				t.Errorf("after a drag that ended outside, the pointer takes the map to %q, want 1 0 0", got)
+			}
+			p.finishMap(f, frankfurt, singapore)
+		})
+	}
+}
+
+// TestNetworkMapEmptyPart: moved away from every gateway, the map says so in a line that fits, and the
+// list stands on its prompt, so that picking any gateway, the last one too, is a change and goes there.
+func TestNetworkMapEmptyPart(t *testing.T) {
+	skipWithoutBrowser(t)
+	f, frankfurt, singapore := threeGateways(t)
+	for _, vp := range mapViewports("empty") {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.name = "empty"
+			openMap(t, p, f, 3, 3)
+			there := fmt.Sprintf(clusterOf, "frankfurt") + `?.querySelectorAll(".node").length === 3 && document.querySelector("#net-go").value === "frankfurt"`
+			p.goTo("frankfurt")
+			p.wait("Frankfurt's boxes", there, 8*time.Second)
+			p.panRight(16)
+			if got, want := p.text("#net-places"), "This part of the map is empty. Pick a gateway, or press Home."; got != want {
+				t.Errorf("the line under an empty part reads %q, want %q", got, want)
+			}
+			if over := eval[int](p, "the line's width", `(() => { const l = document.querySelector("#net-places"); return l.scrollWidth - l.clientWidth; })()`); over > 0 {
+				t.Errorf("the line is cut %d px short", over)
+			}
+			if got := eval[string](p, "the list and the link", `document.querySelector("#net-go").value + "|" + document.querySelector("#net-visit").hidden`); got != "|true" {
+				t.Errorf("over an empty part the list and the hidden link are %q, want the prompt and true", got)
+			}
+			checkFits(t, p)
+			p.snap("part", "#network-window")
+			p.goTo("frankfurt")
+			p.wait("Frankfurt again", there, 8*time.Second)
+			p.finishMap(f, frankfurt, singapore)
+		})
+	}
+}
+
+// TestNetworkMapLineOnTheWay: with motion allowed, the line under the drawing calls no part of the map
+// empty on a frame that shows a gateway's boxes, nor on any frame of a move between two gateways.
+func TestNetworkMapLineOnTheWay(t *testing.T) {
+	skipWithoutBrowser(t)
+	f, frankfurt, singapore := threeGateways(t)
+	for _, vp := range []viewport{
+		{name: "map-line-1920x1080", width: 1920, height: 1080, scale: 1},
+		{name: "map-line-390x844", width: 390, height: 844, scale: 2, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.name = "line"
+			p.do("motion", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error { return setMotion(ctx, tg, "no-preference") }))
+			openMap(t, p, f, 3, 3)
+			for _, c := range []struct {
+				to    string
+				empty bool // the move starts over an empty part, which the line may say until a gateway shows
+			}{{"frankfurt", false}, {"singapore", false}, {"self", false}, {"frankfurt", true}} {
+				if c.empty {
+					p.panRight(16)
+					p.wait("an empty part", `document.querySelector("#net-places").textContent.startsWith("This part of the map is empty")`, 5*time.Second)
+				}
+				frames := run(p, "the frames to "+c.to, chromedp.Evaluate[[]string](`new Promise((done) => {
+					const s = document.querySelector("#net-go"), seen = [];
+					s.value = `+jsString(c.to)+`;
+					s.dispatchEvent(new Event("change", { bubbles: true }));
+					const t0 = performance.now();
+					const look = () => {
+						const on = [...document.querySelectorAll("#net-svg .cluster")].filter((g) => g.getClientRects().length > 0).map((g) => g.dataset.gateway);
+						const v = `+mapView+` + " [" + on.join(" ") + "] " + document.querySelector("#net-places").textContent;
+						if (seen[seen.length - 1] !== v) seen.push(v);
+						if (performance.now() - t0 < 2500) requestAnimationFrame(look); else done(seen);
+					};
+					requestAnimationFrame(look);
+				})`, chromedp.EvalAwaitPromise))
+				if (!c.empty && !slices.ContainsFunc(frames, func(s string) bool { return strings.HasPrefix(s, "world") })) || !strings.HasPrefix(frames[len(frames)-1], "gateway ["+c.to+"] ") {
+					t.Errorf("the move to %s goes through %q, want the world on the way and %s at the end", c.to, frames, c.to)
+				}
+				for _, s := range frames {
+					if strings.Contains(s, "map is empty") && (!c.empty || !strings.HasPrefix(s, "gateway [] ")) {
+						t.Errorf("on the way to %s the map shows %q", c.to, s)
+					}
+				}
+			}
+			p.finishMap(f, frankfurt, singapore)
+		})
+	}
+}
+
 // TestNetworkMapSlowPeer: a peer that never answers, or whose answer never ends, is given up after 5
 // seconds: the request is dropped, and the map says its boxes could not be read.
 func TestNetworkMapSlowPeer(t *testing.T) {

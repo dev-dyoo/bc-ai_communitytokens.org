@@ -559,7 +559,8 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     $("net-out").setAttribute("aria-disabled", String(view.k <= world.k * 1.001));
     const list = $("net-go");
     if (!flight) {
-      list.value = near ? gw.id : view.k <= world.k * 1.001 ? "world" : "";
+      // Over an empty part it stands on its prompt: picking the entry it shows is no change to a browser.
+      list.value = near ? (inView(gw) ? gw.id : "") : view.k <= world.k * 1.001 ? "world" : "";
     }
   }
 
@@ -1348,9 +1349,14 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
   let underKey = "";
 
   // underLine says under the drawing where its places come from. On one gateway it lists the places
-  // left off the labels.
-  function underLine(near, gw) {
-    const cl = near && inView(gw) ? gw.cluster : null;
+  // left off the labels. A move on its way to a gateway shows others first, and may pass where there is
+  // none: the line is about the one in view, and stays as it was while there is none.
+  function underLine(near, aimedAt) {
+    const gw = !near ? null : inView(aimedAt) ? aimedAt : gateways.find(inView);
+    if (near && !gw && flight) {
+      return;
+    }
+    const cl = gw ? gw.cluster : null;
     const key = JSON.stringify([near, cl ? gw.id + cl.key : "", gateways.length, unlisted]);
     if (key === underKey) {
       return;
@@ -1359,7 +1365,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     if (cl) {
       placesLine(cl.moved, gw.self);
     } else if (near) {
-      setText($("net-places"), "This part of the map is empty. The list goes to a gateway, and Home comes back to this one.");
+      setText($("net-places"), "This part of the map is empty. Pick a gateway, or press Home.");
     } else {
       // One line has room for two sentences, and the count of the gateways left out matters more.
       setText($("net-places"), (unlisted ? plural(unlisted, "more gateway is", "more gateways are") + " listed below. "
@@ -1570,6 +1576,10 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     if (!drag || ev.pointerId !== drag.id) {
       return;
     }
+    if (!(ev.buttons & 1)) { // the button went up where the page did not hear it
+      release();
+      return;
+    }
     const dx = ev.clientX - drag.x;
     const dy = ev.clientY - drag.y;
     if (!dragged) {
@@ -1592,8 +1602,9 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     drag = null;
     net.classList.remove("dragging");
   };
-  svg.addEventListener("pointerup", release);
-  svg.addEventListener("pointercancel", release);
+  // On the window: until a drag has the pointer, its button can go up outside the drawing.
+  window.addEventListener("pointerup", release);
+  window.addEventListener("pointercancel", release);
 
   // A click on a gateway in the world goes to it; a double-click zooms in where it lands. The second
   // click of one that went to a gateway zooms no further.
