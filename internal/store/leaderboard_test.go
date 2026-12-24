@@ -39,9 +39,8 @@ func TestCountedTotalsMatchCountedCalls(t *testing.T) {
 		t.Errorf("totals %+v, want %+v", got, want)
 	}
 	for box, w := range want {
-		count, _, _, err := s.CountedCalls(t.Context(), box, 1)
-		if err != nil || count != w.Calls {
-			t.Errorf("%s: CountedCalls %d %v, want %d", box, count, err, w.Calls)
+		if calls := countedAll(t, s, box, 100); len(calls) != w.Calls {
+			t.Errorf("%s: %d counted calls, want %d", box, len(calls), w.Calls)
 		}
 	}
 }

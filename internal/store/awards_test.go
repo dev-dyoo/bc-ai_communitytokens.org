@@ -370,36 +370,6 @@ func TestNetworkOnlineSeconds(t *testing.T) {
 	}
 }
 
-// TestCountedCallsFinishTimes: counted calls go in the order they finished, at the journal's time
-// for each, to the millisecond. The ledger keeps a call's start in whole seconds, so it cannot
-// tell that a call that started 900 ms into a second and ran 200 ms finished after one that
-// started on the second and ran 500 ms.
-func TestCountedCallsFinishTimes(t *testing.T) {
-	s, _ := openTest(t)
-	t0 := time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)
-	must(t, s.InsertBox(t.Context(), Box{Name: "sevslaptop", OwnerKeyID: "k-owner", CreatedAt: t0}))
-	for _, u := range []Usage{
-		{ID: "late", TS: t0.Add(900 * time.Millisecond), DurationMS: 200}, // finished at t0+1.1 s
-		{ID: "early", TS: t0, DurationMS: 500},                            // finished at t0+0.5 s
-	} {
-		u.Box, u.KeyID, u.Status = "sevslaptop", "k-consumer", 200
-		must(t, s.InsertUsage(t.Context(), u))
-	}
-	for _, tc := range []struct {
-		n          int
-		nth, first time.Time
-	}{
-		{1, t0.Add(500 * time.Millisecond), t0.Add(500 * time.Millisecond)},
-		{2, t0.Add(1100 * time.Millisecond), t0.Add(500 * time.Millisecond)},
-	} {
-		count, nth, first, err := s.CountedCalls(t.Context(), "sevslaptop", tc.n)
-		must(t, err)
-		if count != 2 || nth == nil || first == nil || !nth.Equal(tc.nth) || !first.Equal(tc.first) {
-			t.Errorf("n=%d: count %d, n-th %v, first %v; want 2, %v, %v", tc.n, count, nth, first, tc.nth, tc.first)
-		}
-	}
-}
-
 // TestAwardEoWMember: EoW Member is awarded, revoked and restored like any badge the manifest lists.
 func TestAwardEoWMember(t *testing.T) {
 	s, _ := openTest(t)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,25 +30,58 @@ const badgeSweepEvery = 10 * time.Minute
 // when. now is the hub's clock.
 type rule func(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, now time.Time) (time.Time, bool, error)
 
-// ruleBox is the box one check is about, with its number of counted calls once a rule has read it.
-// Several rules ask for it, and the read walks the box's calls, so a check makes it once.
+// ruleBox is the box one check is about, with what its rules have read so far, so that several
+// rules asking the same thing read it once. sweep says the sweep is checking.
 type ruleBox struct {
 	store.Box
-	counted int
-	known   bool
+	sweep   bool
+	tally   *callTally
+	friends *friendCalls
 }
 
-// nthCall is when b's n-th counted call finished, nil when it has not answered that many.
-func (b *ruleBox) nthCall(ctx context.Context, g *Gateway, n int) (*time.Time, error) {
-	if b.known && b.counted < n {
-		return nil, nil //nolint:nilnil // nil is the answer: there is no n-th call yet
+// friendCalls is when each activated friend's first counted call finished, in order. pending says a
+// friend's calls are not all read yet, so the order may still change.
+type friendCalls struct {
+	firsts  []time.Time
+	pending bool
+}
+
+// calls is b's tally, brought up to date once a check.
+func (b *ruleBox) calls(ctx context.Context, g *Gateway) (*callTally, error) {
+	if b.tally == nil {
+		t, err := g.tallies.read(ctx, g.st, b.Box, b.sweep)
+		if err != nil {
+			return nil, err
+		}
+		b.tally = &t
 	}
-	count, nth, _, err := g.st.CountedCalls(ctx, b.Name, n)
+	return b.tally, nil
+}
+
+// friendFirsts reads the friends b brought in and when each first answered a counted call, from the
+// tallies their own checks keep.
+func (b *ruleBox) friendFirsts(ctx context.Context, g *Gateway) (*friendCalls, error) {
+	if b.friends != nil {
+		return b.friends, nil
+	}
+	friends, err := g.st.Friends(ctx, b.Name)
 	if err != nil {
 		return nil, err
 	}
-	b.counted, b.known = count, true
-	return nth, nil
+	f := &friendCalls{}
+	for _, fr := range friends {
+		t, ok := g.tallies.known(fr.Name, fr.CreatedAt)
+		if !ok {
+			f.pending = true
+			continue
+		}
+		if at, ok := t.nth(1); ok {
+			f.firsts = append(f.firsts, at)
+		}
+	}
+	slices.SortFunc(f.firsts, time.Time.Compare)
+	b.friends = f
+	return f, nil
 }
 
 // rules holds the rule of every rule badge in the manifest, by badge id.
@@ -63,34 +97,39 @@ var rules = map[string]rule{
 	"video-generator":     mediaRule(store.MediaKindVideo),
 	"voice-generator":     mediaRule(store.MediaKindSpeech),
 	"transcribe-bot":      mediaRule(store.MediaKindTranscription),
-	"cuda-runner":         hardwareRule(func(h proto.Hardware, _ map[string]int) bool { return hasNVIDIA(h) }),
-	"multi-gpu-operator":  hardwareRule(func(h proto.Hardware, p map[string]int) bool { n, _ := countHardwareGPUs(h); return n >= p["gpus"] }),
-	"memory-contributor":  hardwareRule(func(h proto.Hardware, p map[string]int) bool { return plausibleHardware(h).MemoryGB >= p["memory_gb"] }),
-	"seed-recruiter":      referralRule,
-	"network-weaver":      referralRule,
-	"growth-ambassador":   referralRule,
+	"cuda-runner":         hardwareRule(func(h proto.Hardware, _ map[string]int) bool { return hasNVIDIA(workingGPUs(h)) }),
+	"multi-gpu-operator": hardwareRule(func(h proto.Hardware, p map[string]int) bool {
+		n, _ := countHardwareGPUs(workingGPUs(h))
+		return n >= p["gpus"]
+	}),
+	"memory-contributor": hardwareRule(hasMemory),
+	"seed-recruiter":     referralRule,
+	"network-weaver":     referralRule,
+	"growth-ambassador":  referralRule,
 }
 
 // checkBadges awards box every rule badge whose rule its records now meet. It skips a badge the box
 // has a row for, revoked ones included, so a revoke sticks. A box that no longer exists has none.
 // When box was referred by another box, it also checks that referrer's rule badges so Friend
-// Bringer lands as soon as the referred box serves its first counted call.
-func (g *Gateway) checkBadges(ctx context.Context, box string) {
-	ref, err := g.awardRules(ctx, box)
+// Bringer lands as soon as the referred box serves its first counted call. sweep says the sweep is
+// asking, which reads a long history to its end (callTallies).
+func (g *Gateway) checkBadges(ctx context.Context, box string, sweep bool) {
+	ref, err := g.awardRules(ctx, box, sweep)
 	if err != nil {
 		log.Printf("box %s: badges: %v", box, err) //nolint:gosec // G706: box is an enrolled box's name, which passed boxNameRule (lowercase letters, digits and hyphens), or passed validBoxName in the proxy; err comes from the store
 		return
 	}
 	if ref != "" && ref != box {
-		if _, err := g.awardRules(ctx, ref); err != nil {
+		if _, err := g.awardRules(ctx, ref, sweep); err != nil {
 			log.Printf("box %s: badges: %v", ref, err) //nolint:gosec // G706: ref is an enrolled box's name from boxes.referred_by; err comes from the store
 		}
 	}
 }
 
-func (g *Gateway) awardRules(ctx context.Context, name string) (string, error) {
+func (g *Gateway) awardRules(ctx context.Context, name string, sweep bool) (string, error) {
 	b, err := g.st.GetBox(ctx, name)
 	if errors.Is(err, store.ErrNoRows) {
+		g.tallies.forget(name)
 		return "", nil // released since
 	}
 	if err != nil {
@@ -104,7 +143,7 @@ func (g *Gateway) awardRules(ctx context.Context, name string) (string, error) {
 	for _, a := range rows {
 		held[a.Badge] = true
 	}
-	now, rb := g.now(), &ruleBox{Box: b}
+	now, rb := g.now(), &ruleBox{Box: b, sweep: sweep}
 	for _, bd := range badges.All() {
 		r := rules[bd.ID]
 		if bd.Kind != badges.KindRule || r == nil || held[bd.ID] {
@@ -125,17 +164,23 @@ func (g *Gateway) awardRules(ctx context.Context, name string) (string, error) {
 			log.Printf("box %s: earned %s", name, bd.ID) //nolint:gosec // G706: name is an enrolled box's name, which passed boxNameRule (lowercase letters, digits and hyphens); bd.ID is from the compiled-in manifest
 		}
 	}
+	if b.ReferredBy != "" { // its referrer's rules read this box's tally
+		if _, err := rb.calls(ctx, g); err != nil {
+			return "", err
+		}
+	}
 	return b.ReferredBy, nil
 }
 
 // callsRule: the box has answered p["calls"] counted calls, since the moment the last of those
 // finished.
 func callsRule(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, _ time.Time) (time.Time, bool, error) {
-	nth, err := b.nthCall(ctx, g, p["calls"])
-	if err != nil || nth == nil {
+	t, err := b.calls(ctx, g)
+	if err != nil {
 		return time.Time{}, false, err
 	}
-	return *nth, true, nil
+	at, met := t.nth(p["calls"])
+	return at, met, nil
 }
 
 // genesisRule: the box was enrolled by the end of the date in p, Vancouver time; since it was
@@ -154,11 +199,12 @@ func dayAfter(p map[string]int) time.Time {
 // the ledger row; since the first of those finished.
 func mediaRule(kind string) rule {
 	return func(ctx context.Context, g *Gateway, b *ruleBox, _ map[string]int, _ time.Time) (time.Time, bool, error) {
-		at, err := g.st.FirstMediaCall(ctx, b.Name, kind)
-		if err != nil || at == nil {
+		t, err := b.calls(ctx, g)
+		if err != nil || !t.walked {
 			return time.Time{}, false, err
 		}
-		return *at, true, nil
+		at, met := t.media[kind]
+		return at, met, nil
 	}
 }
 
@@ -175,14 +221,15 @@ func hardwareRule(has func(proto.Hardware, map[string]int) bool) rule {
 		if err != nil || !met {
 			return time.Time{}, false, err
 		}
-		first, err := b.nthCall(ctx, g, 1)
-		if err != nil || first == nil {
+		t, err := b.calls(ctx, g)
+		if err != nil {
 			return time.Time{}, false, err
 		}
+		first, met := t.nth(1)
 		if first.After(since) {
-			since = *first
+			since = first
 		}
-		return since, true, nil
+		return since, met, nil
 	}
 }
 
@@ -211,6 +258,31 @@ func cardHas(cardJSON string, has func(proto.Hardware) bool) bool {
 	return cardJSON != "" && json.Unmarshal([]byte(cardJSON), &c) == nil && has(c.Hardware)
 }
 
+// hasMemory reports whether the computer has p["memory_gb"] of memory. Linux keeps some back for its
+// kernel and reports the rest, so a Linux card counts from p["linux_memory_gb"].
+func hasMemory(h proto.Hardware, p map[string]int) bool {
+	mark := p["memory_gb"]
+	if osFamily(h.OS) == "Linux" {
+		mark = p["linux_memory_gb"]
+	}
+	return plausibleHardware(h).MemoryGB >= mark
+}
+
+// workingGPUs is h without the nvidia-smi errors that agents up to 0.1.21 sent as GPUs
+// (proto.NVIDIAError). The GPUs left are counted from their names, since the card's own count
+// includes the errors.
+func workingGPUs(h proto.Hardware) proto.Hardware {
+	names := strings.Split(h.GPU, ",")
+	working := slices.DeleteFunc(slices.Clone(names), func(n string) bool {
+		return proto.NVIDIAError(gpuCountPrefixRE.ReplaceAllString(strings.TrimSpace(n), ""))
+	})
+	if len(working) == len(names) {
+		return h
+	}
+	h.GPU, h.GPUCount, h.GPUVRAMGB = strings.Join(working, ","), 0, 0
+	return h
+}
+
 // hasNVIDIA reports whether the agent detected an NVIDIA GPU. Agents from before the card carried
 // gpu_vendor read a GPU on Linux and Windows from nvidia-smi alone, so a name on such a card says
 // NVIDIA; on a Mac it says nothing of the kind.
@@ -237,10 +309,11 @@ func onlineRule(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, n
 
 // referralRule: at least p["referrals"] boxes enrolled through b's invite link have answered a
 // counted call, since the moment the p["referrals"]-th such box finished its first counted call.
+// While a friend's calls are still being read the rule waits, so its date is right.
 func referralRule(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, _ time.Time) (time.Time, bool, error) {
-	_, nth, err := g.st.ActivatedReferrals(ctx, b.Name, p["referrals"])
-	if err != nil || nth == nil {
-		return time.Time{}, false, err
+	f, err := b.friendFirsts(ctx, g)
+	if n := p["referrals"]; err == nil && !f.pending && n >= 1 && len(f.firsts) >= n {
+		return f.firsts[n-1], true, nil
 	}
-	return *nth, true, nil
+	return time.Time{}, false, err
 }

@@ -91,8 +91,9 @@ type Hub struct {
 	logf   func(format string, args ...any) // the hub's lines on agent connections; log.Printf outside tests
 	nextID atomic.Uint64
 	// checkBadges checks a box's rule badges after something they count has changed for it; NewGateway
-	// sets it to Gateway.checkBadges before the gateway serves. Nil checks nothing.
-	checkBadges func(ctx context.Context, box string)
+	// sets it to Gateway.checkBadges before the gateway serves; sweep says the sweep is asking. Nil
+	// checks nothing.
+	checkBadges func(ctx context.Context, box string, sweep bool)
 
 	conns connSet       // agent connections, and ServeAgent handlers, heartbeats and the badge sweep
 	quit  chan struct{} // closed by Close, which ends the badge sweep
@@ -395,7 +396,7 @@ func (h *Hub) setLoaded(ac *agentConn, names []string) {
 // checkBox has the gateway check box's rule badges.
 func (h *Hub) checkBox(ctx context.Context, box string) {
 	if h.checkBadges != nil {
-		h.checkBadges(ctx, box)
+		h.checkBadges(ctx, box, false)
 	}
 }
 
@@ -407,7 +408,9 @@ func (h *Hub) sweepBadges(ctx context.Context) {
 		return
 	}
 	for _, b := range boxes {
-		h.checkBox(ctx, b.Name)
+		if h.checkBadges != nil {
+			h.checkBadges(ctx, b.Name, true)
+		}
 	}
 }
 

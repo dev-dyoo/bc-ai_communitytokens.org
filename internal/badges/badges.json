@@ -66,7 +66,7 @@
     "icon": "robot",
     "theme": "cobalt",
     "kind": "rule",
-    "how_earned": "The box has answered 1,000 calls from other people.",
+    "how_earned": "The box has answered 1,000 calls made with keys other than its own.",
     "params": {"calls": 1000}
   },
   {
@@ -76,7 +76,7 @@
     "icon": "picture",
     "theme": "teal",
     "kind": "rule",
-    "how_earned": "The box made its first picture for someone else.",
+    "how_earned": "The box made a picture for a call made with a key other than its own.",
     "params": {}
   },
   {
@@ -86,7 +86,7 @@
     "icon": "film-frame",
     "theme": "purple",
     "kind": "rule",
-    "how_earned": "The box made its first video for someone else.",
+    "how_earned": "The box made a video for a call made with a key other than its own.",
     "params": {}
   },
   {
@@ -96,7 +96,7 @@
     "icon": "sound-wave",
     "theme": "purple",
     "kind": "rule",
-    "how_earned": "The box read text aloud for someone else for the first time.",
+    "how_earned": "The box read text aloud for a call made with a key other than its own.",
     "params": {}
   },
   {
@@ -106,7 +106,7 @@
     "icon": "transcript",
     "theme": "cobalt",
     "kind": "rule",
-    "how_earned": "The box turned a recording into text for someone else for the first time.",
+    "how_earned": "The box turned a recording into text for a call made with a key other than its own.",
     "params": {}
   },
   {
@@ -116,7 +116,7 @@
     "icon": "lightning-bolt",
     "theme": "purple",
     "kind": "rule",
-    "how_earned": "The box has an NVIDIA graphics card and has answered a call from someone else.",
+    "how_earned": "The box has an NVIDIA graphics card and has answered a call made with a key other than its own.",
     "params": {}
   },
   {
@@ -126,7 +126,7 @@
     "icon": "gpu-trio",
     "theme": "cobalt",
     "kind": "rule",
-    "how_earned": "The box has two or more graphics processors and has answered a call from someone else.",
+    "how_earned": "The box has two or more graphics processors and has answered a call made with a key other than its own.",
     "params": {"gpus": 2}
   },
   {
@@ -136,8 +136,8 @@
     "icon": "memory-module",
     "theme": "purple",
     "kind": "rule",
-    "how_earned": "The box's card shows 64 GB of memory or more, and the box has answered a call from someone else.",
-    "params": {"memory_gb": 64}
+    "how_earned": "The box is a computer with 64 GB of memory or more and has answered a call made with a key other than its own.",
+    "params": {"memory_gb": 64, "linux_memory_gb": 62}
   },
   {
     "id": "seed-recruiter",
@@ -146,7 +146,7 @@
     "icon": "seedling",
     "theme": "teal",
     "kind": "rule",
-    "how_earned": "Three computers that joined through this box's invite link have each answered a call from someone else.",
+    "how_earned": "Three computers that joined through this box's invite link have each answered a call made with a key other than their own.",
     "params": {"referrals": 3}
   },
   {
@@ -156,7 +156,7 @@
     "icon": "linked-computers",
     "theme": "purple",
     "kind": "rule",
-    "how_earned": "Ten computers that joined through this box's invite link have each answered a call from someone else.",
+    "how_earned": "Ten computers that joined through this box's invite link have each answered a call made with a key other than their own.",
     "params": {"referrals": 10}
   },
   {
@@ -166,7 +166,7 @@
     "icon": "people-star",
     "theme": "cobalt",
     "kind": "rule",
-    "how_earned": "Fifteen computers that joined through this box's invite link have each answered a call from someone else.",
+    "how_earned": "Fifteen computers that joined through this box's invite link have each answered a call made with a key other than their own.",
     "params": {"referrals": 15}
   },
   {

@@ -15,12 +15,6 @@ import (
 var firstSet = []string{"ai-worker", "image-generator", "video-generator", "voice-generator", "transcribe-bot",
 	"cuda-runner", "multi-gpu-operator", "memory-contributor", "seed-recruiter", "network-weaver", "growth-ambassador"}
 
-// holds reports whether box holds badge.
-func (e *gwEnv) holds(box, badge string) bool {
-	e.t.Helper()
-	return slices.Contains(e.held(box), badge)
-}
-
 // mediaRow writes one usage row of a media kind, "" for a chat.
 func (e *gwEnv) mediaRow(id, box, keyID, kind string, ts time.Time, status int, test bool) {
 	e.t.Helper()
@@ -90,7 +84,8 @@ func hardwareCard(h proto.Hardware) proto.Card {
 // TestHardwareBadges: which hardware badges a box's detected card brings it, one short of each mark
 // and at it. An agent from before the maker was reported names a Linux or Windows GPU from
 // nvidia-smi alone, so that name says NVIDIA. An Apple chip, a Mac's Intel or AMD graphics and an
-// AMD card earn no CUDA Runner.
+// AMD card earn no CUDA Runner, and an nvidia-smi error in place of a name is no GPU. Linux keeps
+// some memory back, so a Linux box counts as 64 GB from 62 on its card.
 func TestHardwareBadges(t *testing.T) {
 	const cuda, multi, memory = "cuda-runner", "multi-gpu-operator", "memory-contributor"
 	for name, tc := range map[string]struct {
@@ -98,13 +93,23 @@ func TestHardwareBadges(t *testing.T) {
 		want []string
 	}{
 		"nvidia":        {proto.Hardware{GPU: "NVIDIA GeForce RTX 3090 (24 GB)", GPUVendor: "nvidia", GPUCount: 1, GPUVRAMGB: 24, OS: "Ubuntu 26.04", MemoryGB: 32}, []string{cuda}},
-		"older-linux":   {proto.Hardware{GPU: "2× Tesla V100-SXM2-16GB (16 GB), Quadro M2000 (4 GB)", OS: "Ubuntu 26.04", MemoryGB: 63}, []string{cuda, multi}},
+		"older-linux":   {proto.Hardware{GPU: "2× Tesla V100-SXM2-16GB (16 GB), Quadro M2000 (4 GB)", OS: "Ubuntu 26.04", MemoryGB: 63}, []string{cuda, multi, memory}},
 		"older-windows": {proto.Hardware{GPU: "NVIDIA GeForce RTX 5050 (8 GB)", OS: "Windows 11 (build 26100)", MemoryGB: 64}, []string{cuda, memory}},
 		"apple":         {proto.Hardware{Chip: "Apple M4 Max", GPU: "Apple M4 Max", GPUCores: 40, GPUVendor: "apple", GPUCount: 1, OS: "macOS 26.1", MemoryGB: 128}, []string{memory}},
 		"older-apple":   {proto.Hardware{Chip: "Apple M4 Max", GPU: "Apple M4 Max", GPUCores: 40, OS: "macOS 26.1", MemoryGB: 48}, nil},
 		"intel-mac":     {proto.Hardware{Chip: "Intel(R) Core(TM) i9", GPU: "AMD Radeon Pro 5500M", GPUCount: 2, OS: "macOS 15.7", MemoryGB: 32}, []string{multi}},
 		"amd":           {proto.Hardware{GPU: "AMD Radeon RX 9070", GPUVendor: "amd", GPUCount: 1, OS: "Ubuntu 26.04", MemoryGB: 32}, nil},
-		"no-gpu":        {proto.Hardware{Chip: "AMD Ryzen 9 5950X", OS: "Ubuntu 26.04", MemoryGB: 63}, nil},
+		// What nvidia-smi says in place of a list, as agents up to 0.1.21 read it: each line a GPU.
+		"smi-mismatch":  {proto.Hardware{GPU: "Failed to initialize NVML: Driver/library version mismatch, NVML library version: 550.120", GPUVendor: "nvidia", GPUCount: 2, OS: "Ubuntu 26.04", MemoryGB: 32}, nil},
+		"smi-older":     {proto.Hardware{GPU: "2× Failed to initialize NVML: Unknown Error", OS: "Ubuntu 26.04", MemoryGB: 32}, nil},
+		"smi-none":      {proto.Hardware{GPU: "No devices were found", GPUVendor: "nvidia", GPUCount: 1, OS: "Ubuntu 26.04", MemoryGB: 32}, nil},
+		"smi-failed":    {proto.Hardware{GPU: "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running.", GPUVendor: "nvidia", GPUCount: 1, OS: "Ubuntu 26.04", MemoryGB: 32}, nil},
+		"smi-one-lost":  {proto.Hardware{GPU: "NVIDIA GeForce RTX 3090 (24 GB), Unable to determine the device handle for GPU 0000:01:00.0: Unknown Error", GPUVendor: "nvidia", GPUCount: 2, GPUVRAMGB: 24, OS: "Ubuntu 26.04", MemoryGB: 32}, []string{cuda}},
+		"linux-61":      {proto.Hardware{OS: "Ubuntu 26.04", MemoryGB: 61}, nil},
+		"linux-62":      {proto.Hardware{OS: "Ubuntu 26.04", MemoryGB: 62}, []string{memory}},
+		"mac-63":        {proto.Hardware{OS: "macOS 26.1", MemoryGB: 63}, nil},
+		"windows-63":    {proto.Hardware{OS: "Windows 11 (build 26100)", MemoryGB: 63}, nil},
+		"no-gpu":        {proto.Hardware{Chip: "AMD Ryzen 9 5950X", OS: "Ubuntu 26.04", MemoryGB: 48}, nil},
 		"no-gpu-nvidia": {proto.Hardware{GPUVendor: "nvidia", OS: "Ubuntu 26.04", MemoryGB: 16}, nil},
 		"made-up":       {proto.Hardware{GPU: "99× NVIDIA Big (24 GB)", GPUVendor: "apple", OS: "Ubuntu 26.04", MemoryGB: 99999999}, nil},
 	} {
@@ -228,7 +233,7 @@ func TestFirstSetLeavesOthersAlone(t *testing.T) {
 	if fmt.Sprint(after[:len(before)]) != fmt.Sprint(before) {
 		t.Errorf("the older awards read %+v, want %+v", after[:len(before)], before)
 	}
-	wantHeld(t, e, "warden", append(old, "cuda-runner", "multi-gpu-operator", "ai-worker")...)
+	wantHeld(t, e, "warden", append(old, "cuda-runner", "multi-gpu-operator", "memory-contributor", "ai-worker")...)
 	wantAt(t, e, "warden", "ai-worker", t0.Add(24*time.Hour+999*time.Second+250*time.Millisecond))
 	for _, id := range firstSet {
 		if b, ok := badges.Get(id); !ok || b.Kind != badges.KindRule {
@@ -240,26 +245,119 @@ func TestFirstSetLeavesOthersAlone(t *testing.T) {
 	}
 }
 
-// TestCallsCountedOnce: once a rule has counted a box's calls, a later rule of the same check that
-// needs more than there are gets its answer with no second read of the ledger: here the store is
-// closed after the first count, so a second read would fail.
-func TestCallsCountedOnce(t *testing.T) {
+// TestCallHistoryIsReadOnce: a check walks a box's history once, and after that reads the calls
+// written since, so a box short of a mark costs little however long its history is. Here the
+// history leaves the journal after the first check, and the 1,000th call still lands AI Worker.
+func TestCallHistoryIsReadOnce(t *testing.T) {
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
-	e.enrollAt("studio", noGPU("host"), fc.Now())
-	e.ledgerRow("c1", "studio", "k-consumer", fc.Now(), 250, 200, false)
-	st, err := store.Open(t.Context(), e.dbPath)
-	if err != nil {
+	t0 := fc.Now()
+	e.enrollAt("studio", noGPU("host"), t0)
+	for i := range 999 {
+		e.ledgerRow(fmt.Sprintf("c%d", i), "studio", "k-consumer", t0.Add(time.Duration(i)*time.Second), 250, 200, false)
+	}
+	e.hub.checkBox(t.Context(), "studio")
+	wantHeld(t, e, "studio", "compute-provider", "public-ai-supporter")
+	e.exec(`DELETE FROM events WHERE kind='call' AND id<(SELECT MAX(id) FROM events)`)
+	last := t0.Add(time.Hour)
+	e.ledgerRow("last", "studio", "k-consumer", last, 250, 200, false)
+	e.hub.checkBox(t.Context(), "studio")
+	wantHeld(t, e, "studio", "compute-provider", "public-ai-supporter", "ai-worker")
+	wantAt(t, e, "studio", "ai-worker", last.Add(250*time.Millisecond))
+}
+
+// TestLongHistoryWaitsForTheSweep: a check after a call reads one page of a box's history, so it
+// never holds the store for a long one; the sweep reads on to the end. A referrer's badges wait
+// until every friend's history is read, so their dates are right.
+func TestLongHistoryWaitsForTheSweep(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, quietHub, func(g *Gateway) { g.tallies.page = 40 })
+	ctx := t.Context()
+	t0 := fc.Now()
+	e.enrollAt("host-box", noGPU("host"), t0)
+	if err := e.st.InsertBox(ctx, store.Box{Name: "pal", OwnerKeyID: "owner-pal", CreatedAt: t0, ReferredBy: "host-box"}); err != nil {
 		t.Fatal(err)
 	}
-	g, b := &Gateway{st: st}, &ruleBox{Box: store.Box{Name: "studio"}}
-	if at, err := b.nthCall(t.Context(), g, 1); err != nil || at == nil {
-		t.Fatalf("the first call: %v %v", at, err)
+	for i := range 100 {
+		e.ledgerRow(fmt.Sprintf("own%d", i), "pal", "owner-pal", t0.Add(time.Duration(i)*time.Second), 250, 200, false)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
+	first := t0.Add(200 * time.Second)
+	e.ledgerRow("first", "pal", "k-consumer", first, 250, 200, false)
+	e.hub.checkBox(ctx, "pal")
+	wantHeld(t, e, "pal")
+	wantHeld(t, e, "host-box")
+	e.hub.sweepBadges(ctx)
+	wantHeld(t, e, "pal", "compute-provider")
+	wantAt(t, e, "pal", "compute-provider", first.Add(250*time.Millisecond))
+	wantHeld(t, e, "host-box", "friend-bringer")
+	wantAt(t, e, "host-box", "friend-bringer", first.Add(250*time.Millisecond))
+}
+
+// TestTallyStartsAgainForANewBox: a name released and taken again starts with no calls, whatever the
+// gateway had counted for the box before it.
+func TestTallyStartsAgainForANewBox(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, quietHub)
+	e.enroll("studio", noGPU("host"), "")
+	for i := range 60 {
+		e.ledgerRow(fmt.Sprintf("old%d", i), "studio", "k-consumer", fc.Now(), 250, 200, false)
 	}
-	if at, err := b.nthCall(t.Context(), g, 1000); err != nil || at != nil {
-		t.Errorf("the 1,000th call of one: %v %v, want none and no read", at, err)
+	e.hub.sweepBadges(t.Context())
+	wantHeld(t, e, "studio", "compute-provider")
+	fc.Advance(time.Hour)
+	e.mustAdmin("release-name", "studio")
+	e.enroll("studio", noGPU("host"), "")
+	for i := range 60 {
+		e.ledgerRow(fmt.Sprintf("new%d", i), "studio", "k-consumer", fc.Now().Add(time.Minute), 250, 200, false)
+	}
+	e.hub.sweepBadges(t.Context())
+	wantHeld(t, e, "studio", "compute-provider") // 120 in all, 60 of them its own
+	wantAt(t, e, "studio", "compute-provider", fc.Now().Add(time.Minute+250*time.Millisecond))
+}
+
+// TestTranscribeBotFromTheMessenger: a recording as the Messenger sends it, a WebM file with no
+// length the gateway can read, answered with text alone, is a transcription on the ledger. Its row
+// carries the kind and no quantity, the totals gain no seconds, and the box gets Transcribe Bot.
+func TestTranscribeBotFromTheMessenger(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, quietHub)
+	card := noGPU("host")
+	card.Models = []proto.Model{{Name: "whisper-large-v3"}}
+	en := e.enroll("scribe", card, "")
+	conn := e.connectCard("scribe", en.token, true, &card)
+	e.addKey("key_m1", "ctk_media_caller", "", false)
+	ct, form := makeTranscriptionForm(t, "whisper-large-v3", []byte("\x1aE\xdf\xa3fake-webm-audio"))
+	ch := make(chan result, 1)
+	go func() {
+		r, _ := e.postPath("scribe", "/v1/audio/transcriptions", "ctk_media_caller", ct, form)
+		ch <- r
+	}()
+	f := conn.nextReq()
+	conn.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
+		proto.Frame{T: "body", ID: f.ID, Body: []byte(`{"text":"hello"}`)}, proto.Frame{T: "end", ID: f.ID})
+	if r := recv(t, ch); r.status != 200 {
+		t.Fatalf("the call: %d %s", r.status, r.body)
+	}
+	waitFor(t, "Transcribe Bot", func() bool { return slices.Contains(e.held("scribe"), "transcribe-bot") })
+
+	var ledger struct {
+		Rows   []map[string]any `json:"rows"`
+		Totals struct {
+			All map[string]any `json:"all"`
+		} `json:"totals"`
+	}
+	e.do("GET", "/api/ledger?limit=5", nil).want(t, 200).decode(t, &ledger)
+	if len(ledger.Rows) != 1 || ledger.Rows[0]["media_kind"] != "transcription" {
+		t.Fatalf("the ledger's rows %v", ledger.Rows)
+	}
+	for _, field := range []string{"media_unit", "media_qty", "equivalent_tokens"} {
+		if v, has := ledger.Rows[0][field]; has {
+			t.Errorf("the row's %s is %v; an unknown length stays out", field, v)
+		}
+	}
+	for _, field := range []string{"audio_seconds", "equivalent_tokens"} {
+		if v, has := ledger.Totals.All[field]; has {
+			t.Errorf("the totals' %s is %v, want none", field, v)
+		}
 	}
 }

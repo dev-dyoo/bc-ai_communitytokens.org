@@ -84,7 +84,9 @@ type Gateway struct {
 
 	hub   *Hub
 	proxy *Proxy
-	nodes *NodeHub // the Execution Node hub behind /exec/connect, set by SetNodes; nil serves neither route
+	// tallies is what the badge rules know of each box's counted calls (tallies.go).
+	tallies callTallies
+	nodes   *NodeHub // the Execution Node hub behind /exec/connect, set by SetNodes; nil serves neither route
 	// nodeTurn counts the plugin tool calls that reached node choice, so each starts at the next
 	// node in turn (toolchain.go).
 	nodeTurn atomic.Uint64
