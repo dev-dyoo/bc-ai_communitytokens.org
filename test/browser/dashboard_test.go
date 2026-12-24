@@ -63,13 +63,14 @@ type fakeAPI struct {
 	boxes       []standIn
 	events      []map[string]any
 	ledgerRows  []map[string]any
-	ledgerTotal map[string]any // the totals /api/ledger gives; nil gives no boxes and an empty all
-	statsSet    map[string]any // fields of /api/stats a test sets over the defaults; a nil value leaves the field out
-	gatewayName string         // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
-	boxesDelay  time.Duration  // how long /api/boxes takes to answer
-	activityAt  []time.Time    // when each /api/activity request arrived
-	leaderboard map[string]any // the /api/leaderboard a test sets; nil gives an empty board
-	banter      map[string]any // the /api/banter a test sets; nil gives idle bunny
+	ledgerTotal map[string]any   // the totals /api/ledger gives; nil gives no boxes and an empty all
+	statsSet    map[string]any   // fields of /api/stats a test sets over the defaults; a nil value leaves the field out
+	gateways    []map[string]any // the gateways /api/constellation lists; nil lists none
+	gatewayName string           // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
+	boxesDelay  time.Duration    // how long /api/boxes takes to answer
+	activityAt  []time.Time      // when each /api/activity request arrived
+	leaderboard map[string]any   // the /api/leaderboard a test sets; nil gives an empty board
+	banter      map[string]any   // the /api/banter a test sets; nil gives idle bunny
 	hits        map[string]int
 }
 
@@ -95,7 +96,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		}
 		f.mu.Lock()
 		boxes, events, ledgerRows, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), append([]map[string]any(nil), f.ledgerRows...), f.boxesDelay, f.gatewayName
-		board, ledgerTotal, statsSet, banter := f.leaderboard, f.ledgerTotal, maps.Clone(f.statsSet), maps.Clone(f.banter)
+		board, ledgerTotal, statsSet, banter, gateways := f.leaderboard, f.ledgerTotal, maps.Clone(f.statsSet), maps.Clone(f.banter), f.gateways
 		if r.URL.Path == "/api/activity" {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
@@ -154,7 +155,11 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		case "/api/browser-nodes":
 			body = []any{}
 		case "/api/constellation":
-			body = map[string]any{"total_gateways": 1, "online_gateways": 1, "total_online_boxes": 0, "gateways": []any{}}
+			gws := gateways
+			if gws == nil {
+				gws = []map[string]any{}
+			}
+			body = map[string]any{"total_gateways": 1, "online_gateways": 1, "total_online_boxes": 0, "gateways": gws}
 		case "/api/showcase":
 			body = []any{}
 		case "/api/site":

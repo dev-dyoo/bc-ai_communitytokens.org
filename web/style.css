@@ -34,6 +34,7 @@
   --green-light: #b8ffa8;
   --green-dark: #178a00;
   --night: #000020;
+  --land: #163d66;
   --dim: #a8a8a8;
   /* Badge themes, from the frames of Ryan's mock-up badges. tools/cmd/badges fills a badge's
      face with purple, teal, cobalt or black and sets its label in white on it. Gold draws EoW
@@ -1445,9 +1446,76 @@ pre.code code {
 .net {
   min-height: 22rem;
   position: relative;
+  /* One finger scrolls the page; two move the map (network-map.js). */
+  touch-action: pan-x pan-y;
+  cursor: grab;
 }
 
-.net svg {
+.net.dragging {
+  cursor: grabbing;
+}
+
+/* The map's controls sit over the drawing, and nothing is drawn under them: the layouts in
+   network-map.js keep clear of their boxes. */
+.net-controls {
+  position: absolute;
+  top: 0.3rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 0.15rem;
+}
+
+.net-controls button,
+.net-controls select,
+.net-controls a.button {
+  min-height: 2rem;
+  height: 2rem;
+  padding: 0 0.3rem;
+  border-width: 2px;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.net-controls button {
+  width: 2rem;
+  font-family: var(--body);
+  font-weight: 700;
+}
+
+.net-controls button[aria-disabled="true"] {
+  color: var(--muted);
+  border-color: var(--shade);
+  /* on: --grey --green */
+}
+
+.net-controls button svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: currentColor;
+  shape-rendering: crispEdges;
+}
+
+.net-controls select {
+  width: 7.2rem;
+  cursor: pointer;
+}
+
+/* On a phone they stand in the corner, and the list shows its arrow alone. */
+@media (max-width: 599px) {
+  .net-controls {
+    left: 0.3rem;
+    transform: none;
+  }
+  .net-controls select {
+    width: 2rem;
+    padding: 0 0 0 0.35rem;
+  }
+}
+
+.net #net-svg {
+  -webkit-user-select: none;
+  user-select: none;
   display: block;
   position: absolute;
   inset: 0;
@@ -1538,6 +1606,56 @@ pre.code code {
   fill: var(--white);
 }
 
+/* The world: the land, the strip for gateways that declare no place, and each gateway's mark. */
+.land {
+  fill: var(--land);
+}
+
+.beside {
+  fill: var(--night);
+  stroke: var(--shade);
+  stroke-width: 2;
+}
+
+/* A heartbeat between two gateways. It never moves: calls do not travel on it. */
+.beat {
+  stroke: var(--light);
+  stroke-width: 2;
+  stroke-dasharray: 3 7;
+}
+
+/* From a gateway's declared place to its mark, where the marks had to stand apart. */
+.lead {
+  stroke: var(--white);
+  stroke-width: 2;
+}
+
+.dot {
+  fill: var(--green);
+}
+
+.gw-mark {
+  cursor: pointer;
+}
+
+.gw-mark .net-label,
+.gw-mark .net-label.place {
+  /* the ground is the sea or the land */
+  fill: var(--white);
+  /* on: --night --land */
+}
+
+.gw-mark[data-status="offline"] .net-label,
+.cluster[data-status="offline"] .net-label {
+  fill: var(--dim);
+  /* on: --night --land */
+}
+
+.gw-mark[data-status="offline"] image,
+.cluster[data-status="offline"] image {
+  filter: grayscale(1);
+}
+
 .legend {
   display: grid;
   gap: 0.1rem;
@@ -1550,7 +1668,7 @@ pre.code code {
 }
 
 /* On a wide screen the places under the drawing keep to one line, so the drawing keeps its
-   height; layoutNetwork in dashboard.js lists what fits and counts the rest. */
+   height; placesLine in network-map.js lists what fits and counts the rest. */
 @media (min-width: 1200px) {
   #net-places {
     white-space: nowrap;

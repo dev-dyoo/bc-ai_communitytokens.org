@@ -16,7 +16,7 @@ import (
 
 var (
 	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "hero.js", "security.js", "window-buttons.js"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "hero.js", "security.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -41,6 +41,7 @@ func TestHandler(t *testing.T) {
 		"/common.js":                           "text/javascript; charset=utf-8",
 		"/app.js":                              "text/javascript; charset=utf-8",
 		"/dashboard.js":                        "text/javascript; charset=utf-8",
+		"/network-map.js":                      "text/javascript; charset=utf-8",
 		"/badges.js":                           "text/javascript; charset=utf-8",
 		"/style.css":                           "text/css; charset=utf-8",
 		"/fonts/PixelifySans.ttf":              "font/ttf",
@@ -127,7 +128,7 @@ var links = map[string]bool{
 func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
 		"index.html":       {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"dashboard.html":   {`<script src="/common.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
+		"dashboard.html":   {`<script src="/common.js">`, `<script src="/network-map.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
 		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
@@ -519,10 +520,38 @@ func TestBidiIsolation(t *testing.T) {
 		}
 	}
 	// Every use of a location goes through place() or isolated().
-	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash, -1) {
+	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash+read(t, "network-map.js"), -1) {
 		if !strings.Contains(m, "place(") && !strings.Contains(m, "isolated(") && !strings.Contains(m, "// bidi:") &&
 			!strings.Contains(m, "location.hash") && !strings.Contains(m, "location.pathname") && !strings.Contains(m, "location.replace") {
 			t.Errorf("a location is used outside place() or isolated(): %s", strings.TrimSpace(m))
+		}
+	}
+}
+
+// TestMapReadsPeers: the dashboard's map reads a peer with no cookie, referrer or key, follows no
+// redirect, bounds what it reads, and draws as many peers as the gateway's policy names. Its text goes
+// in through textContent (TestNoHTMLSinks), a missing figure shows as a dash, and it stores nothing.
+func TestMapReadsPeers(t *testing.T) {
+	js := read(t, "network-map.js")
+	for _, want := range []string{`credentials: "omit"`, `referrerPolicy: "no-referrer"`, `redirect: "error"`, `size > PEER_BYTES`, `const PEER_MAX = 20;`,
+		`matchMedia("(prefers-reduced-motion: no-preference)")`, `finite(v) ? num(v) : DASH`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("network-map.js lacks %q", want)
+		}
+	}
+	if n := strings.Count(js, "fetch("); n != 1 {
+		t.Errorf("network-map.js calls fetch in %d places, want the one that reads a peer's list", n)
+	}
+	for _, bad := range []string{"localStorage", "sessionStorage", "indexedDB", "document.cookie", "Authorization", "consumerKey", "|| 0;", "ctk_"} {
+		if strings.Contains(js, bad) {
+			t.Errorf("network-map.js has %q", bad)
+		}
+	}
+	html := squash(read(t, "dashboard.html"))
+	for _, want := range []string{`id="net-in" aria-label="Zoom in"`, `id="net-out" aria-label="Zoom out"`, `id="net-home" aria-label="Home: this gateway"`,
+		`<select id="net-go" aria-label="Go to a gateway">`, `<div id="net" class="net screen-body" role="group" tabindex="0" aria-label="Map of gateways.`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboard.html lacks %q", want)
 		}
 	}
 }
