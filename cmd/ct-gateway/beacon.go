@@ -28,7 +28,7 @@ const beaconUsage = `usage: ct-gateway beacon COMMAND [FLAGS]
   run    [--config PATH] [--interval 60s]
   leave  [--config PATH] [--remove]
   status [--config PATH]
-A gateway that is already enrolled declares its place as "lat" and "lon" in its config file; the next heartbeat carries them.`
+A gateway that is already enrolled declares its place as "lat" and "lon" in its config file; the next heartbeat carries them`
 
 func beacon(ctx context.Context, args []string) error {
 	if len(args) == 0 {

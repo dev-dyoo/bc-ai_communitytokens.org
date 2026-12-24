@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -208,8 +209,12 @@ func TestBeaconPlace(t *testing.T) {
 	if b, _ := json.Marshal(hb); strings.Contains(string(b), `"lat"`) || strings.Contains(string(b), `"lon"`) {
 		t.Errorf("a beacon with no place sends %s", b)
 	}
-	if b, _ := json.Marshal(cfg); strings.Contains(string(b), `"lat"`) || strings.Contains(string(b), `"lon"`) {
-		t.Errorf("a config with no place holds %s", b)
+	path := filepath.Join(t.TempDir(), "beacon.json")
+	if err := SaveBeaconConfig(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := LoadBeaconConfig(path); err != nil || saved.Lat != nil || saved.Lon != nil {
+		t.Errorf("a config with no place comes back with %v, %v (%v)", saved.Lat, saved.Lon, err)
 	}
 }
 
@@ -289,14 +294,14 @@ func TestDashboardPolicy(t *testing.T) {
 
 // TestConstellationURLHost: a public address is a plain host name: letters, digits, hyphens and dots.
 func TestConstellationURLHost(t *testing.T) {
-	for raw, want := range map[string]string{
-		"https://frankfurt.communitytokens.org":  "https://frankfurt.communitytokens.org",
-		"https://Fraser.Example.org/":            "https://fraser.example.org",
-		"https://xn--mnchen-3ya.example.org:443": "https://xn--mnchen-3ya.example.org",
-		"https://a.example.org:8443":             "https://a.example.org:8443",
+	for _, c := range [][2]string{
+		{"https://frankfurt.communitytokens.org", "https://frankfurt.communitytokens.org"},
+		{"https://Fraser.Example.org/", "https://fraser.example.org"},
+		{"https://xn--mnchen-3ya.example.org:443", "https://xn--mnchen-3ya.example.org"},
+		{"https://a.example.org:8443", "https://a.example.org:8443"},
 	} {
-		if got, err := validConstellationURL(raw, false); err != nil || got != want {
-			t.Errorf("%s: %q, %v", raw, got, err)
+		if got, err := validConstellationURL(c[0], false); err != nil || got != c[1] {
+			t.Errorf("%s: %q, %v", c[0], got, err)
 		}
 	}
 	for _, raw := range []string{"https://*.example.org", "https://a;b.example.org", "https://a,b.example.org", "https://a'b.example.org", "https://a b.example.org",
