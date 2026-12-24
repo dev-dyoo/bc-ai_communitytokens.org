@@ -1,0 +1,255 @@
+#!/bin/bash
+# shellcheck disable=SC2310,SC2312 # check compares what a command printed, so a failed read shows as the wrong text
+# Tests which gateway the deploy scripts work on (ADR 0062). Without --target it is the hub, with the
+# bytes in this checkout; with --target frankfurt it is Frankfurt's server, with Frankfurt's domain in
+# the Caddyfile, the gateway's unit and remote.sh. ssh, scp and curl are stubs on PATH that write down
+# what they were asked, so no case reaches a server. Each script runs from a copy of deploy/ whose
+# target files the test fills in. deploy.sh runs with local_checks stubbed: test_deploy_gate.sh
+# tests the release gate.
+#
+# Usage: scripts/test/test_targets.sh
+# bash 3.2 (macOS) or later.
+set -euo pipefail
+export LC_ALL=C
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/ct-targets-test.XXXXXX")
+trap 'rm -rf "${work}"' EXIT
+mkdir -p "${work}/bin" "${work}/repo/dist"
+cp -R "${root}/deploy" "${work}/repo/deploy"
+deploy=${work}/repo/deploy
+hub=ubuntu@35.183.74.165
+far=ubuntu@192.0.2.10
+
+cat >"${work}/bin/ssh" <<'SH'
+#!/bin/bash
+# Stub ssh: writes "HOST COMMAND" to ${STUB_DIR}/ssh and answers as the host's remote.sh does.
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	-i | -o) shift 2 ;;
+	-O) exit 0 ;;
+	*) break ;;
+	esac
+done
+printf '%s %s\n' "$1" "$2" >>"${STUB_DIR}/ssh"
+case $2 in
+*mktemp*) echo /tmp/ct-deploy.stub ;;
+*start-rollback*) echo 20261224T000001Z-rollback ;;
+*" start "*) echo 20261224T000000Z-1234567 ;;
+*"follow 20261224T000001Z-rollback"*) exit "${STUB_ROLLBACK:-0}" ;;
+*" follow "*) exit "${STUB_JOB:-0}" ;;
+*readlink* | *"/release") echo /opt/ct-releases/20261224T000000Z-1234567 ;;
+*) ;;
+esac
+SH
+cat >"${work}/bin/scp" <<'SH'
+#!/bin/bash
+# Stub scp: copies the files to ${STUB_DIR}/up and writes the destination to ${STUB_DIR}/scp.
+files=()
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	-i | -o) shift 2 ;;
+	-q) shift ;;
+	*)
+		files+=("$1")
+		shift
+		;;
+	esac
+done
+last=$((${#files[@]} - 1))
+printf '%s\n' "${files[last]}" >>"${STUB_DIR}/scp"
+for ((i = 0; i < last; i++)); do cp "${files[i]}" "${STUB_DIR}/up/"; done
+SH
+cat >"${work}/bin/curl" <<'SH'
+#!/bin/bash
+# Stub curl: writes each address to ${STUB_DIR}/curl and gives back the file dist/ holds for it.
+out=/dev/null
+url=
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	-o)
+		out=$2
+		shift
+		;;
+	https://*) url=$1 ;;
+	*) ;;
+	esac
+	shift
+done
+printf '%s\n' "${url}" >>"${STUB_DIR}/curl"
+case ${url} in
+*/install.sh) cat "${STUB_DIR}/repo/dist/install.sh" >"${out}" ;;
+*/dl/SHA256SUMS) printf '%s\n' "${STUB_SUMS:-SHA256SUMS}" >"${out}" ;;
+*) ;;
+esac
+SH
+chmod 755 "${work}/bin/ssh" "${work}/bin/scp" "${work}/bin/curl"
+
+for f in ct-gateway-linux-arm64 ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64 \
+	ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 \
+	ct-exec-linux-amd64 install.sh SHA256SUMS BUILDINFO; do
+	printf '%s\n' "${f}" >"${work}/repo/dist/${f}"
+done
+cat >"${work}/deploy.sh" <<'SH'
+#!/bin/bash
+# deploy.sh without the checks that need git and GitHub.
+source "$1/deploy/deploy.sh"
+shift
+local_checks() { rev=1234567; }
+refuse_on_demo_day() { :; }
+main "$@"
+SH
+
+passed=0
+failed=0
+pass() {
+	printf 'ok    %s\n' "$1"
+	passed=$((passed + 1))
+}
+fail() {
+	printf 'FAIL  %s\n' "$1"
+	sed 's/^/      /' "${work}/out"
+	failed=$((failed + 1))
+}
+check() { # check NAME WANT GOT
+	if [[ "$3" = "$2" ]]; then pass "$1"; else fail "$1: got '$3', want '$2'"; fi
+}
+says() { # says NAME TEXT
+	if grep -Fq -- "$2" "${work}/out"; then pass "$1"; else fail "$1: the output lacks '$2'"; fi
+}
+clean() {
+	rm -rf "${work}/up"
+	mkdir "${work}/up"
+	: >"${work}/ssh"
+	: >"${work}/scp"
+	: >"${work}/curl"
+}
+run() { # run [VAR=VALUE...] COMMAND...: with the stubs first on PATH; sets rc, output in out
+	clean
+	rc=0
+	env PATH="${work}/bin:${PATH}" HOME="${work}" STUB_DIR="${work}" "$@" >"${work}/out" 2>&1 </dev/null || rc=$?
+}
+deploy_run() { run "${stub[@]}" bash "${work}/deploy.sh" "${work}/repo" "$@"; }
+stub=(STUB_JOB=0)
+hosts() { cut -d ' ' -f 1 "${work}/ssh" | sort -u | tr '\n' ' '; }
+sites() { sed 's#^https://\([^/]*\)/.*#\1#' "${work}/curl" | sort -u | tr '\n' ' '; }
+target_env() { # target_env NAME DOMAIN ELASTIC_IP: a target file, and its backup file
+	printf '# a comment\nDOMAIN=%s\nGATEWAY_NAME=Test Town Gateway\nREGION=eu-central-1\nELASTIC_IP=%s\nSSH_USER=ubuntu\n' "$2" "$3" >"${deploy}/aws/$1.env"
+	printf 'BACKUP_BUCKET=bucket-%s\n' "$1" >"${deploy}/aws/$1.backup.env"
+}
+
+# The hub: the files this checkout holds, byte for byte, and the hub's host and site.
+deploy_run
+check "a deploy without --target succeeds" 0 "${rc}"
+check "it goes to the hub's host" "${hub} " "$(hosts)"
+check "it uploads to the hub's host" "${hub}:/tmp/ct-deploy.stub/" "$(cat "${work}/scp")"
+check "it checks the hub's site" "communitytokens.org " "$(sites)"
+different=
+for f in remote.sh Caddyfile ct-gateway.service caddy.service ct-backup.sh ct-backup.service ct-backup.timer; do
+	cmp -s "${work}/up/${f}" "${root}/deploy/${f}" || different="${different} ${f}"
+done
+cmp -s "${work}/up/backup.env" "${root}/deploy/aws/backup.env" || different="${different} backup.env"
+check "the hub gets this checkout's files byte for byte" "" "${different}"
+check "the hub gets the same list of files as before targets" \
+	"BUILDINFO Caddyfile SHA256SUMS backup.env caddy.service ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-backup.service ct-backup.sh ct-backup.timer ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64 ct-gateway-linux-arm64 ct-gateway.service install.sh remote.sh " \
+	"$(cd "${work}/up" && printf '%s\n' * | sort | tr '\n' ' ')"
+check "the hub's unit answers the Vancouver address too" 1 "$(grep -c '^ExecStart=.* --alias vancouver\.communitytokens\.org$' "${work}/up/ct-gateway.service")"
+
+# Another gateway.
+target_env frankfurt frankfurt.communitytokens.org 192.0.2.10
+deploy_run --target frankfurt
+check "a deploy to frankfurt succeeds" 0 "${rc}"
+check "it reaches frankfurt's host alone" "${far} " "$(hosts)"
+check "it uploads to frankfurt's host alone" "${far}:/tmp/ct-deploy.stub/" "$(cat "${work}/scp")"
+check "it checks frankfurt's site alone" "frankfurt.communitytokens.org " "$(sites)"
+check "the unit serves frankfurt's domain and name, and drops the Vancouver address" \
+	'ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --domain frankfurt.communitytokens.org --gateway-name "Test Town Gateway"' \
+	"$(grep '^ExecStart=' "${work}/up/ct-gateway.service")"
+check "remote.sh checks frankfurt's domain" "readonly DOMAIN=frankfurt.communitytokens.org" "$(grep '^readonly DOMAIN=' "${work}/up/remote.sh")"
+check "remote.sh differs from the checkout in that one line" 1 "$(diff "${root}/deploy/remote.sh" "${work}/up/remote.sh" | grep -c '^>')"
+check "every address in the Caddyfile is frankfurt's" "" "$(grep -E '(^|[^.])(www\.)?communitytokens\.org' "${work}/up/Caddyfile" | grep -v 'frankfurt\.communitytokens\.org' || true)"
+check "the Caddyfile differs from the checkout in the address alone" "" \
+	"$(sed 's/frankfurt\.communitytokens\.org/communitytokens.org/g' "${work}/up/Caddyfile" | diff - "${root}/deploy/Caddyfile")"
+check "frankfurt gets its own backup settings" "BACKUP_BUCKET=bucket-frankfurt" "$(cat "${work}/up/backup.env")"
+check "frankfurt gets the beacon's unit" 0 "$(cmp "${work}/up/ct-beacon.service" "${root}/deploy/ct-beacon.service" >/dev/null 2>&1; echo $?)"
+check "the checkout's files stay as they were" "" "$(diff -r "${root}/deploy" "${deploy}" | grep -v -E 'aws: frankfurt|aws/frankfurt|^[<>0-9-]' || true)"
+
+deploy_run --rollback --target frankfurt
+check "a rollback of frankfurt succeeds" 0 "${rc}"
+check "a rollback reaches frankfurt's host and site alone" "${far} frankfurt.communitytokens.org " "$(hosts)$(sites)"
+check "a rollback runs a remote.sh for frankfurt's domain" "readonly DOMAIN=frankfurt.communitytokens.org" "$(grep '^readonly DOMAIN=' "${work}/up/remote.sh")"
+deploy_run --target frankfurt --status
+check "--status reads frankfurt's host" "0 ${far} " "${rc} $(hosts)"
+
+# A first deploy that fails has no release to go back to.
+stub=(STUB_JOB=1)
+deploy_run --target frankfurt
+check "a failed job fails the deploy" 1 "${rc}"
+says "the message names the command that reads the job again" "deploy/deploy.sh --target frankfurt --status"
+stub=(STUB_SUMS=other STUB_ROLLBACK=1)
+deploy_run --target frankfurt
+check "a failed site check fails the deploy" 1 "${rc}"
+says "with no earlier release it says what to do next" "a first deploy has no earlier release to go back to"
+stub=(STUB_JOB=0)
+
+# Refusals: each stops before the first connection.
+refuse() { # refuse NAME TEXT [ARG...]: deploy.sh ARG... stops, says TEXT and reaches no host
+	local name=$1 text=$2
+	shift 2
+	deploy_run "$@"
+	check "${name}: refused before any connection" "1 " "$([[ "${rc}" = 0 ]] || echo 1) $(cat "${work}/ssh" "${work}/scp" "${work}/curl")"
+	says "${name}: the message" "${text}"
+}
+target_env singapore singapore.communitytokens.org ""
+refuse "a target without a server" "create-infra.sh --target singapore" --target singapore
+refuse "a target without a file" "there is no" --target atlantis
+refuse "--target without a name" "--target needs a name" --target
+refuse "an empty name" "--target needs a name" --target ""
+refuse "a name that is a path" "is not a target's name" --target ../aws/infra
+refuse "the hub's file as a target" "names no DOMAIN" --target infra
+for name in www gateway vancouver; do
+	target_env "${name}" "${name}.communitytokens.org" 192.0.2.11
+	refuse "the hub's own address ${name}" "belongs to the hub" --target "${name}"
+done
+for domain in communitytokens.org www.communitytokens.org singapore.communitytokens.org "*.communitytokens.org" frankfurt.example.org; do
+	target_env frankfurt "${domain}" 192.0.2.10
+	refuse "frankfurt with the domain ${domain}" "must be frankfurt.communitytokens.org" --target frankfurt
+done
+target_env frankfurt frankfurt.communitytokens.org 192.0.2.10
+printf 'GATEWAY_NAME=Bad" --db /tmp/x\n' >>"${deploy}/aws/frankfurt.env"
+refuse "a gateway name with a quote" "GATEWAY_NAME" --target frankfurt
+target_env frankfurt frankfurt.communitytokens.org 192.0.2.10
+cp "${deploy}/ct-gateway.service" "${work}/unit"
+sed 's/ --alias [^ ]*$//' "${work}/unit" >"${deploy}/ct-gateway.service"
+refuse "a unit the domain has no place in" "ct-gateway.service" --target frankfurt
+cp "${work}/unit" "${deploy}/ct-gateway.service"
+
+# admin.sh.
+admin() { run bash "${deploy}/admin.sh" "$@"; }
+admin gateway-name "It's here"
+check "admin.sh without --target reaches the hub" "0 ${hub} sudo -u ct /opt/ct/ct-gateway admin gateway-name It\\'s\\ here" "${rc} $(cat "${work}/ssh")"
+admin --target frankfurt invite "a laptop"
+check "admin.sh --target frankfurt reaches frankfurt" "0 ${far} sudo -u ct /opt/ct/ct-gateway admin invite a\\ laptop" "${rc} $(cat "${work}/ssh")"
+admin invite --target frankfurt
+check "--target after the command belongs to the command" "0 ${hub} sudo -u ct /opt/ct/ct-gateway admin invite --target frankfurt" "${rc} $(cat "${work}/ssh")"
+admin --target singapore invite x
+check "admin.sh refuses a target without a server" "1 " "${rc} $(cat "${work}/ssh")"
+beacon_config=/var/lib/ct-beacon/constellation-beacon.json
+admin --target frankfurt beacon status
+check "admin.sh runs a beacon command with the unit's config" \
+	"0 ${far} sudo -u ct /opt/ct/ct-gateway beacon status --config ${beacon_config}" "${rc} $(cat "${work}/ssh")"
+admin --target frankfurt beacon enroll --id frankfurt --invite-stdin
+check "beacon enroll starts the unit once it is enrolled" \
+	"0 ${far} sudo -u ct /opt/ct/ct-gateway beacon enroll --config ${beacon_config} --id frankfurt --invite-stdin && sudo systemctl restart ct-beacon.service" "${rc} $(cat "${work}/ssh")"
+admin beacon status
+check "the hub sends no heartbeat, so it takes no beacon command" "1 " "${rc} $(cat "${work}/ssh")"
+
+# The target files this checkout holds.
+for name in frankfurt singapore; do
+	check "deploy/aws/${name}.env names its own domain" "DOMAIN=${name}.communitytokens.org" "$(grep '^DOMAIN=' "${root}/deploy/aws/${name}.env")"
+	check "${name}'s copies stay in its own region" "$(sed -n 's/^REGION=//p' "${root}/deploy/aws/${name}.env")" \
+		"$(sed -n 's/^BACKUP_REGION=//p' "${root}/deploy/aws/${name}.backup.env")"
+done
+
+printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
+[[ "${failed}" -eq 0 ]]

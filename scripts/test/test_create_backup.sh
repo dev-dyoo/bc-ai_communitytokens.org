@@ -249,5 +249,35 @@ says "the dry run uses that name" "BACKUP_BUCKET=ct-backup-other"
 run '' --bucket 'Bad/Name'
 check "a bucket name S3 does not allow is refused" "1 " "${rc} $(changes)"
 
+# --target names another gateway's two files, from a copy of deploy/ whose server is the stub's.
+fresh
+cp -R "${root}/deploy" "${work}/deploy"
+sed 's/^INSTANCE_ID=.*/INSTANCE_ID=i-0123/' "${root}/deploy/aws/frankfurt.env" >"${work}/deploy/aws/frankfurt.env"
+sed 's/^BACKUP_BUCKET=.*/BACKUP_BUCKET=/' "${root}/deploy/aws/frankfurt.backup.env" >"${work}/deploy/aws/frankfurt.backup.env"
+sed 's/^INSTANCE_ID=.*/INSTANCE_ID=/' "${root}/deploy/aws/singapore.env" >"${work}/deploy/aws/singapore.env"
+hub_config=$(cat "${work}/deploy/aws/backup.env")
+target_run() { # target_run [ARG...]
+	rc=0
+	env PATH="${work}/bin:${PATH}" STUB_DIR="${work}" STUB_FAULT='' CT_RETRY_WAIT=0 \
+		"${work}/deploy/aws/create-backup.sh" "$@" >"${work}/out" 2>&1 || rc=$?
+}
+target_run --target frankfurt --dry-run
+check "a dry run for frankfurt changes nothing" "0 " "${rc} $(changes)"
+says "it names frankfurt's bucket" "BACKUP_BUCKET=communitytokens-backup-eu-central-1"
+target_run --target frankfurt
+check "a run for frankfurt succeeds" 0 "${rc}"
+bucket=communitytokens-backup-eu-central-1
+check "frankfurt's bucket is in frankfurt's region" "eu-central-1 LocationConstraint=eu-central-1" \
+	"$(account 'b["create"]["region"] + " " + b["create"]["create-bucket-configuration"]')"
+check "frankfurt's config has the bucket" "BACKUP_BUCKET=${bucket}" "$(grep '^BACKUP_BUCKET=' "${work}/deploy/aws/frankfurt.backup.env")"
+check "the hub's config is as it was" "${hub_config}" "$(cat "${work}/deploy/aws/backup.env")"
+: >"${work}/changes"
+target_run --target singapore
+check "a target without a server stops the run" "1 " "${rc} $(changes)"
+target_run --target frankfurt --infra "${infra}"
+check "--target and --infra together are refused" "1 " "${rc} $(changes)"
+target_run --target atlantis
+check "a target without a file is refused" "1 " "${rc} $(changes)"
+
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

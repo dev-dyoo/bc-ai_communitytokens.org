@@ -4,9 +4,11 @@
 # region, and an instance role on its server that may add copies there and do no more. Run it once
 # for each gateway, from the operator's computer.
 #
-# Usage: AWS_PROFILE=communitytokens deploy/aws/create-backup.sh [--dry-run] [--bucket NAME]
-#            [--config FILE] [--infra FILE]
+# Usage: AWS_PROFILE=communitytokens deploy/aws/create-backup.sh [--target NAME] [--dry-run]
+#            [--bucket NAME] [--config FILE] [--infra FILE]
 #
+#   --target NAME  the gateway in deploy/aws/NAME.env and NAME.backup.env (ADR 0062), where the hub is
+#                  the default
 #   --dry-run      print each change and make none; it still reads AWS
 #   --bucket NAME  the bucket, when the config names none (communitytokens-backup-REGION unless given)
 #   --config FILE  the gateway's backup.env (deploy/aws/backup.env unless given)
@@ -31,8 +33,9 @@ readonly POLICY_NAME=put-backups
 readonly KEEP_DAYS=35 KEEP_MONTHLY_DAYS=400 KEEP_DELETED_DAYS=7
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-config=${here}/backup.env
-infra=${here}/infra.env
+config=
+infra=
+target=
 bucket=
 dry_run=0
 
@@ -41,11 +44,13 @@ die() {
 	exit 1
 }
 say() { printf '  %s\n' "$*"; }
+# shellcheck source=deploy/target.sh
+source "${here}/../target.sh"
 
 while [[ $# -gt 0 ]]; do
 	case $1 in
 	--dry-run) dry_run=1 ;;
-	--bucket | --config | --infra)
+	--target | --bucket | --config | --infra)
 		[[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value"
 		printf -v "${1#--}" '%s' "$2"
 		shift
@@ -58,6 +63,11 @@ while [[ $# -gt 0 ]]; do
 	esac
 	shift
 done
+
+[[ -z "${target}" || -z "${config}${infra}" ]] || die "--target names both files: leave out --config and --infra"
+name_target "${target}" "${here}"
+config=${config:-${target_backup}}
+infra=${infra:-${target_file}}
 
 BACKUP_BUCKET=
 BACKUP_REGION=

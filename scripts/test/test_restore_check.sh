@@ -236,5 +236,23 @@ run ''
 check "a config without a bucket fails" 1 "${rc}"
 check "a config without a bucket calls nothing" "" "$(cat "${work}/calls")"
 
+# --target names another gateway's config, from a copy of deploy/ whose file has no bucket yet.
+cp -R "${root}/deploy" "${work}/deploy"
+printf 'BACKUP_BUCKET=\nBACKUP_REGION=eu-central-1\nBACKUP_PREFIX=db\n' >"${work}/deploy/aws/frankfurt.backup.env"
+: >"${work}/calls"
+target_run() { # target_run WANT ARG...: restore-check.sh ARG... stops before it calls aws, and says WANT
+	local want=$1
+	shift
+	rc=0
+	env PATH="${work}/bin:${PATH}" STUB_DIR="${work}" "${work}/deploy/restore-check.sh" "$@" >"${work}/out" 2>&1 || rc=$?
+	says "$*: ${want}" "${want}"
+	check "$*: stops before a call to aws" "1 " "${rc} $(cat "${work}/calls")"
+}
+target_run "frankfurt.backup.env names no bucket" --target frankfurt
+target_run "there is no" --target atlantis
+target_run "belongs to the hub" --target vancouver
+target_run "leave out --config" --target frankfurt --config /dev/null
+target_run "--target needs a value" --target
+
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]
