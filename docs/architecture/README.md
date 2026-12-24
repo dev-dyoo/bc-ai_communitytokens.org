@@ -106,7 +106,7 @@ sequenceDiagram
 | 2 | Caddy's apex block proxies the upgrade to the gateway, whose route `/agent/connect` goes to the hub. The hub looks the token up by its hash and refuses a disabled box. | `deploy/Caddyfile:38-42`, `internal/gateway/api.go:164`, `internal/gateway/hub.go:472-495` |
 | 3 | The agent's first frame is `hello` with its card; the gateway waits up to 10 s for it and saves the card. | `internal/agent/agent.go:1347`, `internal/gateway/hub.go:45`, `:453-458` |
 | 4 | The gateway answers `welcome`, and the box shows online. | `internal/gateway/hub.go:461-477`, `internal/agent/agent.go:1356-1361` |
-| 5 | A consumer calls the box address with a key, from code, the dashboard's Try it or the messenger. | `web/app.js:509-532`, `web/dashboard.js:915-1486`, `web/chat/messenger.js:1537-1540` |
+| 5 | A consumer calls the box address with a key, from code, the dashboard's Try it or the messenger. | `web/app.js:509-532`, `web/dashboard.js:915-921`, `web/chat/messenger.js:1537-1540` |
 | 6 | Caddy's box-host block, with a certificate issued on demand, proxies the call to the gateway. | `deploy/Caddyfile:49-57` |
 | 7 | The box proxy checks the key, the rate limit, the box and the body, reads the answer cap (the `max_tokens` setting, 4096 until `admin max-tokens` sets another, read at most once in 2 s), then the hub gives the call one of the box's slots (2 by default). | `internal/gateway/proxy.go:238-348`, `internal/gateway/hub.go:540-611` |
 | 8 | The hub sends a `req` frame carrying the method, the path, one `Content-Type` header and the shaped body; the consumer's key and other headers stay at the gateway. | `internal/gateway/proxy.go:404-405`, `internal/gateway/hub.go:660-690` |
@@ -223,5 +223,5 @@ The set rests on these files. A path ending in `/` means every file in that fold
 - `internal/gateway/messenger.go:119`
 - `internal/gateway/admin.go:21-154`
 - `internal/store/store.go:19-119`, `:170`, `:511-532`, `:780`, `:1361-1376`
-- `web/app.js:509-532`, `web/dashboard.js:915-1486`, `web/chat/messenger.js:1537-1540`
+- `web/app.js:509-532`, `web/dashboard.js:915-921`, `web/chat/messenger.js:1537-1540`
 - `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/ct-gateway.service:15`, `deploy/install.sh:56-73`, `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:39-40`
