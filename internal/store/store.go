@@ -2017,6 +2017,36 @@ func (s *Store) OnlineSeconds(ctx context.Context, box string, threshold time.Du
 	return total.Seconds(), reached, nil
 }
 
+// Span is a period of time from From up to To.
+type Span struct{ From, To time.Time }
+
+// OnlineSpans returns the periods box was connected up to now, oldest first: connections that overlap
+// or touch are one period, and an open connection ends at now.
+func (s *Store) OnlineSpans(ctx context.Context, box string, now time.Time) ([]Span, error) {
+	cs, err := s.ListConnections(ctx, box)
+	if err != nil {
+		return nil, err
+	}
+	var out []Span
+	for _, c := range cs { // in the order they opened
+		off := now
+		if c.DisconnectedAt != nil && c.DisconnectedAt.Before(now) {
+			off = *c.DisconnectedAt
+		}
+		if !off.After(c.ConnectedAt) {
+			continue
+		}
+		if n := len(out); n > 0 && !c.ConnectedAt.After(out[n-1].To) {
+			if off.After(out[n-1].To) {
+				out[n-1].To = off
+			}
+			continue
+		}
+		out = append(out, Span{c.ConnectedAt, off})
+	}
+	return out, nil
+}
+
 // RecordBrowserTab records an authenticated vouched browser tab session so aggregate tab counts
 // persist across disconnects and gateway restarts.
 func (s *Store) RecordBrowserTab(ctx context.Context, id, keyID, displayName, model string, at time.Time) error {

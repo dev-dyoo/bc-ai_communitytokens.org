@@ -106,6 +106,9 @@ var rules = map[string]rule{
 	"seed-recruiter":     referralRule,
 	"network-weaver":     referralRule,
 	"growth-ambassador":  referralRule,
+	"speed-tuner":        ledgerRule(func(a perfAwards) int64 { return a.speed }),
+	"clean-streak":       ledgerRule(func(a perfAwards) int64 { return a.streak }),
+	"uptime-hero":        uptimeRule,
 }
 
 // checkBadges awards box every rule badge whose rule its records now meet. It skips a badge the box

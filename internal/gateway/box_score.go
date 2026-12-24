@@ -203,6 +203,7 @@ type scoreBook struct {
 	scores   map[workKey]boxScore
 	lists    map[string][]rankedModel // by kind of work, the models that rank, best first
 	models   map[workKey]rankedModel  // every enabled box's shared models outside the tests
+	awards   map[string]perfAwards    // by box, when it met the rules of the performance badges
 }
 
 // of is the score of a box and model for kind, the starting one when no read has met it. A nil book

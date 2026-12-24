@@ -370,6 +370,41 @@ func TestNetworkOnlineSeconds(t *testing.T) {
 	}
 }
 
+// TestOnlineSpans: a box's connections come back as the periods it was connected, oldest first, with
+// the ones that overlap or touch joined, and an open one ending now. A row that ends before it starts
+// and one that starts after now are left out, and another box's rows never show.
+func TestOnlineSpans(t *testing.T) {
+	s, _ := openTest(t)
+	t0 := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	h := func(n int) time.Time { return t0.Add(time.Duration(n) * time.Hour) }
+	conn := func(box string, on, off time.Time) {
+		id, err := s.OpenConnection(t.Context(), box, on)
+		must(t, err)
+		if !off.IsZero() {
+			must(t, s.CloseConnection(t.Context(), id, off))
+		}
+	}
+	for _, box := range []string{"sevslaptop", "studio"} {
+		must(t, s.InsertBox(t.Context(), Box{Name: box, TokenHash: box, CreatedAt: t0}))
+	}
+	if got, err := s.OnlineSpans(t.Context(), "sevslaptop", h(1)); err != nil || len(got) != 0 {
+		t.Fatalf("no connections: %v %v", got, err)
+	}
+	conn("studio", h(0), h(90))
+	conn("sevslaptop", h(0), h(10))
+	conn("sevslaptop", h(2), h(4))   // inside the first
+	conn("sevslaptop", h(9), h(12))  // runs past it
+	conn("sevslaptop", h(12), h(13)) // starts as that one ends
+	conn("sevslaptop", h(20), h(19)) // the clock went back
+	conn("sevslaptop", h(30), h(31)) // on its own
+	conn("sevslaptop", h(40), time.Time{})
+	conn("sevslaptop", h(60), time.Time{})
+	want := []Span{{h(0), h(13)}, {h(30), h(31)}, {h(40), h(50)}}
+	if got, err := s.OnlineSpans(t.Context(), "sevslaptop", h(50)); err != nil || !slices.Equal(got, want) {
+		t.Errorf("OnlineSpans: %v %v, want %v", got, err, want)
+	}
+}
+
 // TestAwardEoWMember: EoW Member is awarded, revoked and restored like any badge the manifest lists.
 func TestAwardEoWMember(t *testing.T) {
 	s, _ := openTest(t)

@@ -118,7 +118,8 @@ type perfLedger struct {
 	at     store.PerfCursor
 	last   time.Time // when the last read began
 	models map[workKey]*perfModel
-	recent []perfCall // the calls of the last perfRecent
+	badges map[string]*perfBadges // by box
+	recent []perfCall             // the calls of the last perfRecent
 }
 
 type perfCall struct {
@@ -142,6 +143,7 @@ func (l *perfLedger) read(ctx context.Context, st *store.Store, now time.Time) e
 		for _, c := range calls {
 			m := l.modelOf(c)
 			m.add(c)
+			l.badgesOf(c).add(c)
 			if c.TS >= since {
 				c.Box, c.Model = m.box, m.model // one copy of each text, for the rows are kept
 				c.Key, c.Outcome, c.Work = unique.Make(c.Key).Value(), unique.Make(c.Outcome).Value(), m.kind
@@ -169,6 +171,20 @@ func (l *perfLedger) modelOf(c store.PerfCall) *perfModel {
 	return m
 }
 
+// badgesOf is the way of c's box to its performance badges, begun afresh when the name has a new
+// holder since.
+func (l *perfLedger) badgesOf(c store.PerfCall) *perfBadges {
+	p := l.badges[c.Box]
+	if p == nil || p.created != c.BoxCreated {
+		p = &perfBadges{perfAwards: perfAwards{created: c.BoxCreated}}
+		if l.badges == nil {
+			l.badges = map[string]*perfBadges{}
+		}
+		l.badges[c.Box] = p
+	}
+	return p
+}
+
 // rankedModel is one model a box shares now at one kind of work, with its score and its place among
 // those that do the same.
 type rankedModel struct {
@@ -189,7 +205,7 @@ const (
 // book is the scores and ranks at now: every box and model the ledger has met, and every model the
 // enabled boxes outside the tests share. A box reset or replaced since the read starts afresh.
 func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scoreBook {
-	b := &scoreBook{at: now, loadOnly: loadOnly, scores: map[workKey]boxScore{}, lists: map[string][]rankedModel{}, models: map[workKey]rankedModel{}}
+	b := &scoreBook{at: now, loadOnly: loadOnly, scores: map[workKey]boxScore{}, lists: map[string][]rankedModel{}, models: map[workKey]rankedModel{}, awards: map[string]perfAwards{}}
 	held := map[string]store.Box{}
 	for _, box := range boxes {
 		held[box.Name] = box
@@ -202,6 +218,13 @@ func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scor
 		}
 		m.resetAt(box.HealthSince)
 		b.scores[k] = m.record.scoreOf(k.kind, now)
+	}
+	for name, p := range l.badges {
+		if box, ok := held[name]; !ok || box.CreatedAt.Unix() != p.created {
+			delete(l.badges, name)
+			continue
+		}
+		b.awards[name] = p.perfAwards
 	}
 	for _, box := range boxes {
 		if box.Disabled || isTest(box.Name) {

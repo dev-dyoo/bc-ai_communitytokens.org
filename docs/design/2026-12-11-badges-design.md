@@ -4,7 +4,7 @@ Date: 2026-12-11. Status: approved approach (Sev, 2026-12-11); design awaiting S
 
 Update 2026-12-11: Sev moved the Genesis Member deadline to the end of 31 December 2026, Vancouver time. The text below keeps the earlier 16 December date as history.
 
-Update 2026-12-23: eleven more rule badges and new art for the modality stickers (#407), after April's badge sheets (#148). See "The first set from April's sheets" below.
+Update 2026-12-23: eleven more rule badges and new art for the modality stickers (#407), after April's badge sheets (#148). See "The first set from April's sheets" below. Later that day three badges for speed, calls without a failure and time online joined them (#392). See "Performance badges" below.
 ## Intent
 
 Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-1990s look, reusable across the project, and badges awarded to producers on their cards. Ryan's two mock-ups ("Community Membership Badges" and "Pixel Icon Library") set the look. The badges recognise what a producer has contributed, from data the site records, and the room sees them at the Vancouver AI Meetup on Wednesday 16 December 2026. Badges for every person, consumers included, need a person record first and are issue #27.
@@ -146,12 +146,31 @@ Added 23 December 2026 (#407). April designed the sheets, and Sev approved this 
 - **GPU errors.** nvidia-smi can print an error in place of a list, and agents up to 0.1.21 sent that text as a GPU. CUDA Runner and Multi-GPU Operator count the GPUs left once those texts are out (`proto.NVIDIAError`). From 0.1.22 the agent drops them, and all output of an nvidia-smi that exits with an error. GPU Contributor's rule stays as it was.
 - **Words.** A counted call is one made with a key other than the box's own, the owner key its producer got at enrollment. The sentences say that and no more: a producer who calls their own box with a second key counts too, and the gateway cannot tell.
 - **Recordings.** A transcription counts once the gateway sees a transcript, with or without a length. Two kinds stay off the record: streamed transcripts and JSON answers over 1 MiB, which the gateway cannot check. Rows from before this release with no length carry no kind, and what they were cannot be recovered.
-- **Left out.** Compute Novice has Compute Provider's rule, the first counted call. Compute Pooler needs a record of which calls the pool sent, and the ledger row is the same for a pool call and a direct one. RDNA Runner and Xe Runner need an AMD or Intel GPU the agent detected, and the agent looks for NVIDIA's on Linux and Windows and reads a Mac's by name alone. Performance badges wait for the new score (#392).
+- **Left out.** Compute Novice has Compute Provider's rule, the first counted call. Compute Pooler needs a record of which calls the pool sent, and the ledger row is the same for a pool call and a direct one. RDNA Runner and Xe Runner need an AMD or Intel GPU the agent detected, and the agent looks for NVIDIA's on Linux and Windows and reads a Mac's by name alone. The performance badges came next (#392), in the section after this one.
 - **Media badges and stickers.** A sticker says what a box can do now and goes when the box stops offering it. A media badge says the box did it, with the day, and stays. Stickers have cut corners, a dithered ground and a bold label, and stand under "Can do"; badges are square and stand under "Badges".
 - **Stickers.** Chat Buddy, Pixel Creator, Sound Crafter and Film Maker replace the four 98 designs. Ids, file names, sizes, labels and meaning stay, so cards, the README and embedded images show the new art.
 - **Reads.** The rules run after every served call on the store's one connection, so the gateway keeps a tally of each box's counted calls in memory (`internal/gateway/tallies.go`): when the earliest 1,000 finished, and the first of each media kind. It walks a box's calls once after it starts, 5,000 at a time, and then reads only the journal rows written since the last check. A check after a call reads one page at most, about 4 ms. The start sweep reads on to the end, and the 10-minute sweep picks up whatever a check missed. The recruiting rules read each friend's tally, and wait while one is still being read, so their dates are right.
 - **Transcribe Bot's B.** The label font's B reads as a G in "Bot". That label sets a B with square corners. The nine earlier badges keep the font's.
 - **Many badges.** A card shows 8 badges and a leaderboard row 6 icons. A box that holds more shows the first by `show_order`, still in award order, then a link, "+4 more", to its hero profile, which shows every badge. The order puts the Foundation's badges first, then Genesis Member, then the hardest to come by; a badge that another on the same count goes beyond comes after it. A player's class on the leaderboard comes from the same badges as before.
+
+## Performance badges
+
+Added 23 December 2026 (#392). Sev approved the three rules and the plan (`docs/superpowers/plans/2026-12-23-performance-badges.md`); April's review of the artwork is still to come. ADR 0059 records what they tell the public: the badge and when it was awarded, with no figure. The page shows the day beside the badge; the API and Recent Activity show the moment.
+
+| id | Label | Rule | Reads |
+|---|---|---|---|
+| speed-tuner | Speed Tuner | Of the box's last 100 served chats that report their tokens, at least 90 took 10 seconds or less for a standard answer of 300 tokens | the ledger, through the score's reader |
+| clean-streak | Clean Streak | 100 calls in a row served, with no failure of the box between them | the same |
+| uptime-hero | Uptime Hero | Connected for at least 95% of the time over 7 days in a row | `connections` |
+
+- **Fairness.** The 100 calls of the first two come from at least 3 keys. The box's own calls and test calls are left out. An image, speech or video box can hold Clean Streak and Uptime Hero.
+- **A standard answer** weighs a call's time by its length, as ADR 0058 does. The time runs from the box's slot, so the queue is outside it.
+- **A streak** ends at a failure through the box, one the pool covered included, and at a row from before failures were recorded. A cancelled or abandoned chat, a 429 and a caller's bad request leave it as it is.
+- **Seven days** all lie after the box was enrolled, and overlapping connections count once.
+- **Dates.** Each badge dates from the end of the call, or of the 7 days, that first met its rule. The rules follow the score's last read of the ledger, and the 10-minute sweep picks up what a check after a call missed.
+- **Order.** On a full card the three stand after AI Worker and ahead of the hardware badges.
+- **Artwork.** The speed gauge, the shield and the heartbeat monitor, drawn by hand (`tools/art/README.md`). The faces are teal, cobalt and purple.
+- **Left out.** Good Handoff needs a record the ledger lacks. Back Online would tell the public that a box had done badly.
 
 ## Calls made for Sev to check
 

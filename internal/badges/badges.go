@@ -111,6 +111,7 @@ func Get(id string) (Badge, bool) {
 var showOrder = []string{
 	"eow-founder", "eow-member", "community-builder", "genesis-member",
 	"growth-ambassador", "network-weaver", "seed-recruiter", "ai-worker",
+	"uptime-hero", "speed-tuner", "clean-streak",
 	"multi-gpu-operator", "memory-contributor", "video-generator", "image-generator", "voice-generator", "transcribe-bot",
 	"cuda-runner", "public-ai-supporter", "network-node", "friend-bringer", "gpu-contributor", "compute-provider",
 }
