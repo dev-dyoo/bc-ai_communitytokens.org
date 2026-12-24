@@ -1,0 +1,58 @@
+# One copy of the gateway's database to S3 (ADR 0061), installed by a deploy as
+# /etc/systemd/system/ct-backup.service. ct-backup.timer starts it each night; by hand,
+# `sudo systemctl start ct-backup.service`. A failed run leaves the unit failed, and
+# `deploy/deploy.sh --status` shows it.
+[Unit]
+Description=Copy the Community Tokens database to S3
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ct
+Group=ct
+ExecStart=/usr/local/lib/ct/ct-backup.sh
+TimeoutStartSec=2h
+UMask=0077
+# The gateway's calls come first.
+Nice=10
+IOSchedulingClass=idle
+
+# Files: the working copy and the record of the last success live in /var/lib/ct-backup. SQLite
+# reads a database in WAL mode through the -shm file beside it, so the database folder is writable.
+ProtectSystem=strict
+StateDirectory=ct-backup
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/ct
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+KeyringMode=private
+ProtectProc=invisible
+ProcSubset=pid
+# RemoveIPC stays off: ct-gateway.service runs as the same user.
+
+# Privileges and kernel.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# Network: out to S3 and the instance metadata address; it listens on no port.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SocketBindDeny=any

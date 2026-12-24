@@ -113,8 +113,9 @@ These name things and open nothing.
 | AWS credentials | The operator | AWS CLI profile `communitytokens` | `create-infra.sh` creates the instance, address, security group and DNS records | Outside this code | `deploy/aws/create-infra.sh:10` |
 | GitHub login | The operator | `gh`'s own store | Two read-only GETs in the release gate | Outside this code | `deploy/deploy.sh:216`, `:237` |
 | GitHub workflow token | GitHub Actions | `github.token` | The nightly `repo-settings` and `smoke-issue` jobs | Outside this code | `.github/workflows/nightly.yml:219`, `:237` |
+| The server's instance role | The gateway host, once `create-backup.sh` has run | AWS hands out short-lived credentials at the instance metadata address; the nightly copy reads them for each run and passes them to curl on standard input | May only add copies under `db/` of the gateway's own bucket. `ct-gateway` cannot reach the metadata address, since its unit allows localhost alone | Hours, renewed by AWS | `deploy/ct-backup.sh:98-120`; `deploy/aws/create-backup.sh:192-222`; `deploy/ct-gateway.service:57-60` |
 | TLS private keys and the ACME account key | Caddy | `/var/lib/caddy`, user caddy, mode 0700 | Caddy's own store | The nightly smoke job fails when the apex certificate has 14 days or fewer left | `deploy/caddy.service:22-23`; `deploy/remote.sh:329`; `check.sh:95`, `:823-846` |
-| The database and its backups | The gateway host | `/var/lib/ct/ct.db` and `/var/lib/ct/backups/*.db`; folders owned by `ct` with mode 0700, backups 0600 | Hold the hashes above, client addresses and cards | Backups: the newest 20 after each healthy deploy | `deploy/remote.sh:60-64`, `:328`, `:384-386`, `:473-478` |
+| The database and its backups | The gateway host | `/var/lib/ct/ct.db` and `/var/lib/ct/backups/*.db`; folders owned by `ct` with mode 0700, backups 0600 | Hold the hashes above, client addresses and cards | Backups: the newest 20 after each healthy deploy. Nightly copies in S3, once a bucket is set up: 35 days, and each month's first for 400 (ADR 0061) | `deploy/remote.sh:60-64`, `:328`, `:384-386`, `:473-478` |
 
 ## What is stored
 
@@ -354,7 +355,7 @@ Each row states what the code does today, with its location.
 |---|---|---|
 | 1 | The gateway runs on one EC2 `t4g.small` with one SQLite file, which the process opens through a single connection. | `deploy/aws/create-infra.sh:50`; `internal/store/store.go:164-169` |
 | 2 | Database backups sit in `/var/lib/ct/backups` on the instance's root volume, which is created with `DeleteOnTermination=true`. | `deploy/remote.sh:60-62`; `deploy/aws/create-infra.sh:52` |
-| 3 | Backups are taken before each deploy and each rollback. We haven't found a scheduled backup or a restore step in `deploy/`. | `deploy/remote.sh:378-389`, `:514`, `:551` |
+| 3 | Backups are taken before each deploy and each rollback. A nightly copy goes to S3 once `BACKUP_BUCKET` names a bucket; until then every copy is on the server. Up to a day of changes is lost with the server. A restore is done by hand (`docs/operations.md`). | `deploy/ct-backup.sh:160-193`; `deploy/aws/backup.env:6` |
 | 4 | Per-key rate counters live in gateway memory, so a gateway restart clears them. | `internal/gateway/proxy.go:74`, `internal/gateway/ratewindow.go:11-16`, `internal/gateway/proxy.go:226-235`, `internal/gateway/ratewindow.go:22-44` |
 | 5 | A chat call counts toward its key's limits before the box checks, so a call later refused for an unknown, disabled or offline box, or for a bad body, still counts. | `internal/gateway/proxy.go:272-348` |
 | 6 | Refused calls leave no ledger row: an invalid key, the rate limit, a disabled box, an unreadable body, a failed read of the answer cap and shaping errors. A call to an offline box, or to a box switched off, writes a 503 row. | `internal/gateway/proxy.go:251-349`, `:314-320` |
