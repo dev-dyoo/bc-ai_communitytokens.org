@@ -9,6 +9,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const BADGE_IMG = /^\/img\/badges\/[a-z0-9-]+(@[24]x)?\.png$/;
   const KINDS = { rule: "Rule badge", admin: "Foundation badge" };
 
+  // statusOf is a card's status as the page shows it: online, paused, or offline for anything else.
+  function statusOf(card) {
+    return card.status === "online" || card.status === "paused" ? card.status : "offline";
+  }
+
   function el(tag, cls, text) {
     const e = document.createElement(tag);
     if (cls) {
@@ -217,7 +222,8 @@ document.addEventListener("DOMContentLoaded", () => {
       a.href = "/hero/" + encodeURIComponent(c.name);
       const top = el("div", "hero-dir-top");
       top.append(el("strong", "", c.display_name || c.name));
-      top.append(el("span", c.status === "online" ? "hero-pill online" : "hero-pill", c.status === "online" ? "ONLINE" : "OFFLINE"));
+      const status = statusOf(c);
+      top.append(el("span", "hero-pill " + status, status.toUpperCase()));
       const sub = el("p", "hero-dir-sub", "@" + c.name + (c.location ? " · " + c.location : ""));
       const strip = el("div", "hero-dir-badges");
       for (const s of CT.stickersOf(c)) {
@@ -280,8 +286,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     setText($("hero-name"), label);
     const statusEl = $("hero-status");
-    statusEl.textContent = card.status === "online" ? "ONLINE" : "OFFLINE";
-    statusEl.className = card.status === "online" ? "hero-status online" : "hero-status";
+    const status = statusOf(card);
+    statusEl.textContent = status.toUpperCase();
+    statusEl.className = "hero-status " + status;
 
     // Look up founding rank, class, and shields from /api/leaderboard.
     const shields = [];
@@ -302,6 +309,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (card.location) {
       metaParts.push(card.location);
+    }
+    const back = status === "paused" ? CT.backText(card.next_change) : "";
+    if (back) {
+      metaParts.push(back);
     }
     $("hero-shields").replaceChildren(...shields);
     setText($("hero-meta"), metaParts.join(" · "));

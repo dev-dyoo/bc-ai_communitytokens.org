@@ -23,6 +23,7 @@
   --them: #8b0000;
   --quiet: #474747;
   --code: #eeeeee;
+  --gold: #f0c000;
   --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --pixel: "Pixelify Sans", Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --mono: ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
@@ -737,6 +738,10 @@ label,
 
 #contacts[data-status="online"] .contact-name::before {
   background: var(--green);
+}
+
+#contacts[data-status="paused"] .contact-name::before {
+  background: var(--gold);
 }
 
 .contact-runs {
@@ -1820,6 +1825,10 @@ label,
 
 #status[data-state="online"]::before {
   background: var(--green);
+}
+
+#status[data-state="paused"]::before {
+  background: var(--gold);
 }
 
 #load:empty {

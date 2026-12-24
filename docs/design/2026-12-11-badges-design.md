@@ -161,7 +161,7 @@ Added 23 December 2026 (#392). Sev approved the three rules and the plan (`docs/
 |---|---|---|---|
 | speed-tuner | Speed Tuner | Of the box's last 100 served chats that report their tokens, at least 90 took 10 seconds or less for a standard answer of 300 tokens | the ledger, through the score's reader |
 | clean-streak | Clean Streak | 100 calls in a row served, with no failure of the box between them | the same |
-| uptime-hero | Uptime Hero | Connected for at least 95% of the time over 7 days in a row | `connections` |
+| uptime-hero | Uptime Hero | Online for at least 95% of the time over 7 days in a row | `connections` |
 
 - **Fairness.** The 100 calls of the first two come from at least 3 keys. The box's own calls and test calls are left out. An image, speech or video box can hold Clean Streak and Uptime Hero.
 - **A standard answer** weighs a call's time by its length, as ADR 0058 does. The time runs from the box's slot, so the queue is outside it.

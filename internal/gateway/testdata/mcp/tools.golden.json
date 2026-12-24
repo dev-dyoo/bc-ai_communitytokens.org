@@ -96,9 +96,10 @@
           "type": "string"
         },
         "status": {
-          "description": "Filter boxes by online status (default: all).",
+          "description": "Filter boxes by status: online serves calls, paused is connected and takes no new work for now (default: all).",
           "enum": [
             "online",
+            "paused",
             "offline",
             "all"
           ],

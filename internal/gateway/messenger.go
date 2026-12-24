@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
@@ -78,14 +79,12 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 // boxStatus is b's /_/status. A disabled box is offline and shows nothing of its card: no display
 // name, models or calls, as /api/boxes/{name} shows no card for it.
 func (g *Gateway) boxStatus(b store.Box) boxStatusView {
-	v := boxStatusView{Name: b.Name, Status: "offline", Slots: g.hub.Slots, Models: []modelView{}, Capabilities: []string{}}
+	v := boxStatusView{Name: b.Name, Status: statusOffline, Slots: g.hub.Slots, Models: []modelView{}, Capabilities: []string{}}
 	if b.Disabled {
 		return v
 	}
 	v.DisplayName, v.Slots, v.InFlight, v.Queue = b.DisplayName, g.hub.slotsFor(b.Name), g.hub.running(b.Name), g.hub.Queue(b.Name)
-	if g.hub.Online(b.Name) {
-		v.Status = "online"
-	}
+	v.Status, v.NextChange = g.hub.state(b.Name)
 	models := g.hub.models(b.Name)
 	caps := g.hub.capabilities(b.Name)
 	allowTools := g.hub.allowTools(b.Name)
@@ -113,7 +112,8 @@ func (g *Gateway) boxStatus(b store.Box) boxStatusView {
 type boxStatusView struct {
 	Name         string      `json:"name"`
 	DisplayName  string      `json:"display_name"` // declared by the producer
-	Status       string      `json:"status"`       // online or offline
+	Status       string      `json:"status"`       // online, paused or offline
+	NextChange   *time.Time  `json:"next_change"`  // when the status changes next (cardView.NextChange)
 	Slots        int         `json:"slots"`
 	InFlight     int         `json:"in_flight"`
 	Queue        int         `json:"queue"`

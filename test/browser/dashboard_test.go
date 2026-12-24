@@ -63,14 +63,15 @@ type fakeAPI struct {
 	boxes       []standIn
 	events      []map[string]any
 	ledgerRows  []map[string]any
-	ledgerTotal map[string]any   // the totals /api/ledger gives; nil gives no boxes and an empty all
-	statsSet    map[string]any   // fields of /api/stats a test sets over the defaults; a nil value leaves the field out
-	gateways    []map[string]any // the gateways /api/constellation lists; nil lists none
-	gatewayName string           // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
-	boxesDelay  time.Duration    // how long /api/boxes takes to answer
-	activityAt  []time.Time      // when each /api/activity request arrived
-	leaderboard map[string]any   // the /api/leaderboard a test sets; nil gives an empty board
-	banter      map[string]any   // the /api/banter a test sets; nil gives idle bunny
+	ledgerTotal map[string]any            // the totals /api/ledger gives; nil gives no boxes and an empty all
+	statsSet    map[string]any            // fields of /api/stats a test sets over the defaults; a nil value leaves the field out
+	gateways    []map[string]any          // the gateways /api/constellation lists; nil lists none
+	gatewayName string                    // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
+	boxesDelay  time.Duration             // how long /api/boxes takes to answer
+	activityAt  []time.Time               // when each /api/activity request arrived
+	leaderboard map[string]any            // the /api/leaderboard a test sets; nil gives an empty board
+	banter      map[string]any            // the /api/banter a test sets; nil gives idle bunny
+	cardSet     map[string]map[string]any // fields of a box's card a test sets over the defaults, by box
 	hits        map[string]int
 }
 
@@ -160,8 +161,10 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 				gws = []map[string]any{}
 			}
 			body = map[string]any{"total_gateways": 1, "online_gateways": 1, "total_online_boxes": 0, "gateways": gws}
-		case "/api/showcase":
+		case "/api/showcase", "/api/badges":
 			body = []any{}
+		case "/api/vouches":
+			body = map[string]any{"vouchers": []any{}}
 		case "/api/site":
 			body = map[string]any{"donate_url": ""}
 			if gwName != "" {
@@ -221,6 +224,9 @@ func (f *fakeAPI) cards(boxes []standIn) []map[string]any {
 			"models": []any{map[string]any{"name": "qwen2.5:0.5b", "parameters": "494.03M", "quantization": "Q4_K_M", "context_length": 32768,
 				"context_label": "served"}},
 		})
+		f.mu.Lock()
+		maps.Copy(out[i], f.cardSet[b.name])
+		f.mu.Unlock()
 	}
 	return out
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/past5/communitytokens.org/internal/recommend"
 )
 
-// fleetSupply counts online non-test boxes per advertised capability so provider recommendations
+// fleetSupply counts serving non-test boxes per advertised capability so provider recommendations
 // can highlight underserved modalities while staying strictly content-blind (ADR 0029).
 func (g *Gateway) fleetSupply(ctx context.Context) map[string]int {
 	supply := map[string]int{
@@ -25,7 +25,7 @@ func (g *Gateway) fleetSupply(ctx context.Context) map[string]int {
 		return supply
 	}
 	for _, b := range boxes {
-		if b.Disabled || isTest(b.Name) || !g.hub.Online(b.Name) {
+		if b.Disabled || isTest(b.Name) || !g.hub.Serving(b.Name) {
 			continue
 		}
 		var c proto.Card

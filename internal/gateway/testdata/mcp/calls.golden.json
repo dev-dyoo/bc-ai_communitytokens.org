@@ -75,6 +75,7 @@
         }
       ],
       "name": "sev",
+      "next_change": null,
       "node_kind": "dedicated",
       "queue": 0,
       "slots": 2,
@@ -177,6 +178,7 @@
             }
           ],
           "name": "sev",
+          "next_change": null,
           "node_kind": "dedicated",
           "queue": 0,
           "slots": 2,
@@ -259,6 +261,7 @@
             }
           ],
           "name": "kkrig",
+          "next_change": null,
           "node_kind": "dedicated",
           "queue": 0,
           "slots": 2,
@@ -319,6 +322,7 @@
   "ct_network_stats": {
     "structuredContent": {
       "boxes_online": 1,
+      "boxes_paused": 0,
       "boxes_total": 2,
       "browser_tabs_all": 0,
       "browser_tabs_online": 0,

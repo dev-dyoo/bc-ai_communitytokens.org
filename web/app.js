@@ -654,7 +654,7 @@
     setText(
       $("example-note"),
       card
-        ? "The examples call " + card.name + (card.status === "online" ? ", which is online." : ", which is offline right now.")
+        ? "The examples call " + card.name + (card.status === "online" ? ", which is online." : ", which is " + (card.status === "paused" ? "paused" : "offline") + " right now.")
         : "Replace BOX and MODEL with a box and model from a card on the dashboard."
     );
     const shown = $("key-show").getAttribute("aria-pressed") === "true";

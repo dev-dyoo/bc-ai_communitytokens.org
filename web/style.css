@@ -2167,6 +2167,11 @@ pre.code code {
   border-color: var(--online);
 }
 
+.card[data-status="paused"] .status {
+  background: var(--gold);
+  color: var(--black);
+}
+
 .card[data-status="online"] .status .dot {
   background: var(--black);
   /* no text */
@@ -3741,6 +3746,12 @@ td.none {
 .hero-status.online,
 .hero-pill.online {
   background: var(--green);
+  color: var(--black);
+}
+
+.hero-status.paused,
+.hero-pill.paused {
+  background: var(--gold);
   color: var(--black);
 }
 

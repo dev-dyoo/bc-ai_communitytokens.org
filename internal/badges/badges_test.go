@@ -38,7 +38,7 @@ var design = []struct {
 	{"growth-ambassador", "Growth Ambassador", KindRule, "Fifteen computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 15}},
 	{"speed-tuner", "Speed Tuner", KindRule, "Of the box's last 100 answered chats with a token count, at least 90 took 10 seconds or less for a standard answer of 300 tokens. The chats came from at least three keys other than its own.", map[string]int{"calls": 100, "quick": 90, "keys": 3, "seconds": 10}},
 	{"clean-streak", "Clean Streak", KindRule, "The box answered 100 calls in a row with no failure of its own between them. The calls came from at least three keys other than its own.", map[string]int{"calls": 100, "keys": 3}},
-	{"uptime-hero", "Uptime Hero", KindRule, "The box was connected for at least 95% of the time over 7 days in a row.", map[string]int{"days": 7, "percent": 95}},
+	{"uptime-hero", "Uptime Hero", KindRule, "The box was online for at least 95% of the time over 7 days in a row.", map[string]int{"days": 7, "percent": 95}},
 	{"eow-founder", "EoW Founder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"eow-member", "EoW Member", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"community-builder", "Community Builder", KindAdmin, "Granted by the Foundation.", map[string]int{}},

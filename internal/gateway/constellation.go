@@ -596,7 +596,7 @@ func (g *Gateway) selfConstellationView(ctx context.Context, now time.Time) (Con
 			continue
 		}
 		totalBoxes++
-		if g.hub.Online(b.Name) {
+		if g.hub.Serving(b.Name) {
 			onlineBoxes++
 			if b.CardJSON != "" {
 				var c proto.Card

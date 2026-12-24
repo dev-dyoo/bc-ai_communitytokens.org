@@ -80,8 +80,8 @@ func (g *Gateway) directoryTools() []directoryTool {
 					"properties": map[string]any{
 						"status": map[string]any{
 							"type":        "string",
-							"enum":        []string{"online", "offline", "all"},
-							"description": "Filter boxes by online status (default: all).",
+							"enum":        []string{"online", "paused", "offline", "all"},
+							"description": "Filter boxes by status: online serves calls, paused is connected and takes no new work for now (default: all).",
 						},
 						"capability": map[string]any{
 							"type":        "string",
@@ -107,8 +107,11 @@ func (g *Gateway) directoryTools() []directoryTool {
 					return mcpBadArguments("ct_list_boxes")
 				}
 				status := strings.ToLower(strings.TrimSpace(args.Status))
-				if status != "" && status != "all" && status != "online" && status != "offline" {
-					return mcpText(`status must be "online", "offline", or "all"`, true), nil
+				if status == "all" {
+					status = ""
+				}
+				if status != "" && !slices.Contains([]string{statusOnline, statusPaused, statusOffline}, status) {
+					return mcpText(`status must be "online", "paused", "offline", or "all"`, true), nil
 				}
 				capFilter := strings.ToLower(strings.TrimSpace(args.Capability))
 				if capFilter != "" && !slices.Contains([]string{"chat", "images", "speech", "transcriptions", "videos"}, capFilter) {
@@ -120,10 +123,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 				}
 				filtered := make([]cardView, 0, len(cs))
 				for _, c := range cs {
-					if status == "online" && c.Status != "online" {
-						continue
-					}
-					if status == "offline" && c.Status != "offline" {
+					if status != "" && c.Status != status {
 						continue
 					}
 					if capFilter != "" && !slices.Contains(c.Capabilities, capFilter) {

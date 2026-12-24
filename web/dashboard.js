@@ -735,14 +735,18 @@ function main(handed, takeKey) {
   function updateCard(entry, c) {
     const f = entry.f;
     entry.card = c;
-    entry.el.dataset.status = c.status === "online" ? "online" : "offline";
+    const paused = c.status === "paused";
+    entry.el.dataset.status = c.status === "online" || paused ? c.status : "offline";
     setText(f.title, c.display_name || c.name);
     f.profile.href = "/hero/" + encodeURIComponent(c.name);
     setText(f.box, c.name);
-    setText(f.status, c.status === "online" ? "Online" : "Offline");
+    setText(f.status, c.status === "online" ? "Online" : paused ? "Paused" : "Offline");
     setText(f.description, c.description || "");
     if (c.status === "online") {
       setText(f.seen, "");
+    } else if (paused) {
+      const back = CT.backText(c.next_change);
+      setText(f.seen, back && back + ".");
     } else if (c.last_seen) {
       const seen = new Date(c.last_seen);
       const today = seen.toDateString() === new Date().toDateString();

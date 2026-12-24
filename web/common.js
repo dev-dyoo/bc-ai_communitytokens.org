@@ -46,6 +46,18 @@ window.CT = (function () {
     return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   }
 
+  // backText is when a paused box is back, from its next_change: "Back at 18:00" in the reader's own
+  // time, "Back on 2026-12-28 at 08:00" when that is another day, "" when the box gave no time.
+  // messenger.js, which loads without this file, words it the same way.
+  function backText(next) {
+    const at = new Date(next || "");
+    if (Number.isNaN(at.getTime())) {
+      return "";
+    }
+    const day = at.toDateString() === new Date().toDateString() ? "" : "on " + at.toLocaleDateString("en-CA") + " ";
+    return "Back " + day + "at " + at.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+
   function secs(ms) {
     return (ms / 1000).toFixed(2) + " s";
   }
@@ -486,7 +498,7 @@ window.CT = (function () {
   }
 
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, backText, secs, plural, errorOf, call, poller,
     setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, playLive,
   };
 })();

@@ -196,7 +196,7 @@
     "icon": "heartbeat-monitor",
     "theme": "purple",
     "kind": "rule",
-    "how_earned": "The box was connected for at least 95% of the time over 7 days in a row.",
+    "how_earned": "The box was online for at least 95% of the time over 7 days in a row.",
     "params": {"days": 7, "percent": 95}
   },
   {
