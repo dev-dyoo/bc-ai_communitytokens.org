@@ -320,6 +320,11 @@ func rootColours(css string) (map[string]color.NRGBA, error) {
 
 // setLine sets a line of text at the origin, its baseline on row 0.
 func (in *inputs) setLine(text string) (*image.Alpha, error) {
+	return in.setLineSpaced(text, letterGap)
+}
+
+// setLineSpaced is setLine with the letters gap pixels apart.
+func (in *inputs) setLineSpaced(text string, gap int) (*image.Alpha, error) {
 	type letter struct {
 		x int
 		b bitmap
@@ -328,10 +333,10 @@ func (in *inputs) setLine(text string) (*image.Alpha, error) {
 	x, top, bottom := 0, 0, 0
 	for i, r := range []rune(text) {
 		if i > 0 {
-			x += letterGap
+			x += gap
 		}
 		if r == ' ' {
-			x += wordGap - 2*letterGap
+			x += wordGap - 2*gap
 			continue
 		}
 		b, err := in.font.bitmap(r)

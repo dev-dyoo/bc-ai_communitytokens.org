@@ -12,8 +12,15 @@ func TestStickersManifest(t *testing.T) {
 	if len(all) != len(wantIDs) {
 		t.Fatalf("Stickers() has %d entries, want %d", len(all), len(wantIDs))
 	}
+	// The wording follows April's sheets. The ids, labels, descriptions and capabilities stay, so
+	// every page and embedded image goes on meaning what it did.
+	wantLines := [][]string{{"Chat", "Buddy"}, {"Pixel", "Creator"}, {"Sound", "Crafter"}, {"Film", "Maker"}}
+	wantLabels := []string{"Text", "Images", "Audio", "Video"}
 	for i, id := range wantIDs {
 		s := all[i]
+		if !slices.Equal(s.Lines, wantLines[i]) || s.Label != wantLabels[i] {
+			t.Errorf("%s reads %q and is labelled %q, want %q and %q", id, s.Lines, s.Label, wantLines[i], wantLabels[i])
+		}
 		if s.ID != id {
 			t.Errorf("sticker %d id = %q, want %q", i, s.ID, id)
 		}
@@ -35,7 +42,7 @@ func TestStickersAreCopies(t *testing.T) {
 	all[0].Lines[0] = "mutated"
 	all[0].Capabilities[0] = "mutated"
 	got, _ := GetSticker("modality-text")
-	if got.Label != "Text" || got.Lines[0] != "TEXT 98" || got.Capabilities[0] != "chat" {
+	if got.Label != "Text" || got.Lines[0] != "Chat" || got.Capabilities[0] != "chat" {
 		t.Errorf("Stickers() mutation leaked: %+v", got)
 	}
 }

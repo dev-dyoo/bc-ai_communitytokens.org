@@ -14,395 +14,283 @@ type sticker struct {
 	Lines    []string `json:"lines"`
 }
 
-// stickerPalette holds the 1998 web-button pixel colours used by the four modality stickers.
+// stickerPalette holds the colours the stickers' frame, sprites and labels are drawn in, by letter.
 var stickerPalette = map[byte]color.NRGBA{
 	'K': {0x00, 0x00, 0x00, 0xff}, // black outline
-	'W': {0xff, 0xff, 0xff, 0xff}, // pure white
-	'L': {0xdf, 0xdf, 0xdf, 0xff}, // light bevel grey
-	'G': {0xc0, 0xc0, 0xc0, 0xff}, // Win98 grey
-	'S': {0x80, 0x80, 0x80, 0xff}, // mid shadow grey
-	'D': {0x40, 0x40, 0x40, 0xff}, // dark bevel grey
-	'N': {0x00, 0x00, 0x20, 0xff}, // night CRT navy-black
-	'B': {0x00, 0x33, 0xcc, 0xff}, // cobalt blue
-	'V': {0x00, 0x00, 0x80, 0xff}, // deep navy
-	'g': {0x39, 0xff, 0x14, 0xff}, // acid phosphor green
-	'h': {0xb8, 0xff, 0xa8, 0xff}, // pale phosphor green
-	'd': {0x17, 0x8a, 0x00, 0xff}, // dark green
-	'e': {0x00, 0x3a, 0x00, 0xff}, // CRT phosphor shadow green
-	'Y': {0xff, 0xee, 0x00, 0xff}, // bright 98 yellow
-	'O': {0xf0, 0xc0, 0x00, 0xff}, // gold
-	'o': {0xff, 0x77, 0x00, 0xff}, // neon orange
-	'R': {0xff, 0x22, 0x22, 0xff}, // hot REC red
-	'r': {0x8b, 0x00, 0x00, 0xff}, // crimson
-	'M': {0xff, 0x2a, 0xaa, 0xff}, // hot 90s magenta
-	'm': {0x8a, 0x1c, 0x9c, 0xff}, // deep magenta
-	'P': {0x5a, 0x1f, 0xa8, 0xff}, // electric purple
-	'C': {0x00, 0xe5, 0xff, 0xff}, // electric cyan
-	'T': {0x00, 0x6e, 0x6e, 0xff}, // teal
-	't': {0x00, 0x3d, 0x3d, 0xff}, // deep teal
-	'c': {0xf5, 0xd7, 0xa1, 0xff}, // beige plastic / wood palette
-	'b': {0xa8, 0x70, 0x38, 0xff}, // warm brown wood / tape
+	'W': {0xff, 0xff, 0xff, 0xff}, // white
+	'L': {0xdf, 0xdf, 0xdf, 0xff}, // light grey
+	'G': {0xc0, 0xc0, 0xc0, 0xff}, // grey
+	'S': {0x80, 0x80, 0x80, 0xff}, // shade
+	'D': {0x40, 0x40, 0x40, 0xff}, // dark
+	'B': {0x00, 0x33, 0xcc, 0xff}, // cobalt
+	'C': {0x00, 0xe5, 0xff, 0xff}, // cyan glint
+	'Y': {0xff, 0xee, 0x00, 0xff}, // yellow
+	'R': {0xff, 0x22, 0x22, 0xff}, // red
 }
 
-type stickerSpec struct {
-	face      color.NRGBA
-	scanline  color.NRGBA // optional subtle horizontal stripe when A != 0
-	innerTop  color.NRGBA
-	innerBot  color.NRGBA
-	line1Col  color.NRGBA
-	line2Col  color.NRGBA
-	rightPad  int // extra pixels reserved at right edge (e.g. SMPTE bar)
-	sprite    []string
-	decorate  func(m *image.NRGBA)
-	postLabel func(m *image.NRGBA, lines []placed)
+// ground is a sticker's background: its light tone at the top gives way to its dark one below, in
+// steps of an ordered dither, as on April's sheets.
+type ground struct{ light, dark color.NRGBA }
+
+// stickerDesign is one sticker's art: its ground and its 24×24 sprite, a letter of stickerPalette
+// to a pixel and "." clear.
+type stickerDesign struct {
+	ground ground
+	sprite []string
 }
 
-func stickerSpecs() map[string]stickerSpec {
-	return map[string]stickerSpec{
-		"modality-text": {
-			face:     color.NRGBA{0x00, 0x00, 0x20, 0xff},
-			scanline: color.NRGBA{0x00, 0x1d, 0x0c, 0xff},
-			innerTop: stickerPalette['g'],
-			innerBot: stickerPalette['d'],
-			line1Col: stickerPalette['g'],
-			line2Col: stickerPalette['W'],
-			// Weird little chattering CRT monitor with crooked antenna, staring eyes, grin & speech puff.
-			sprite: []string{
-				"...g........KKKKKK......",
-				"....L......KWWWWWWK.....",
-				".....L.....KWKWWKWK.....",
-				"......L....KWWWWWWK.....",
-				"..KKKKKKKKKKKWWKKK......",
-				".KLLLLLLLLLLKWWK........",
-				".KLKKKKKKKKKKWKK........",
-				".KLKeeeeeeeeKLK.........",
-				".KLKeWWKeWWKeLK.........",
-				".KLKeWKKeWKKeLK.........",
-				".KLKeWWKeWWKeLK.........",
-				".KLKeeeeeeeeKLK.........",
-				".KLKegggggggKLK.........",
-				".KLKeeggggeeKLK.........",
-				".KLKeeeeeeeeKLK.........",
-				".KLKKKKKKKKKKLK.........",
-				".KGGGGGGGGgRGSK.........",
-				"..KKKKKKKKKKKK..........",
-				".....KGGGSK.............",
-				"...KKKKKKKKKK...........",
-				"..KLLLLLLLLLSK..........",
-				".KLGKGKGKGKGSSK.........",
-				".KKKKKKKKKKKKKK.........",
-				"........................",
-			},
-			postLabel: func(m *image.NRGBA, lines []placed) {
-				// Tiny acid-green terminal block cursor beside line 2 ("TEXT 98").
-				if len(lines) < 2 {
-					return
-				}
-				r := lines[1].mask.Rect
-				cx := r.Max.X + 2
-				if cx+3 <= face.Max.X-1 {
-					fillRect(m, image.Rect(cx, r.Min.Y, cx+3, r.Max.Y), stickerPalette['g'])
-				}
-			},
+// stickerDesigns are the four stickers, each redrawn by hand on the lines of a design of April's.
+var stickerDesigns = map[string]stickerDesign{
+	// Chat Buddy, a speech bubble with three dots, from April's Text Badge Collection.
+	"modality-text": {
+		ground: ground{light: color.NRGBA{0x00, 0x6b, 0x3f, 0xff}, dark: color.NRGBA{0x00, 0x45, 0x3a, 0xff}},
+		sprite: []string{
+			"........................",
+			"........................",
+			"....KKKKKKKKKKKKKKKK....",
+			"..KKWWWWWWWWWWWWWWWWKK..",
+			".KWWWWWWWWWWWWWWWWWWWWK.",
+			".KWWWWWWWWWWWWWWWWWWWLK.",
+			"KWWWWWWWWWWWWWWWWWWWWWLK",
+			"KWWWWWWWWWWWWWWWWWWWWWLK",
+			"KWWWKKKWWWKKKWWWKKKWWWLK",
+			"KWWWKKKWWWKKKWWWKKKWWWLK",
+			"KWWWKKKWWWKKKWWWKKKWWWLK",
+			"KWWWWWWWWWWWWWWWWWWWWWLK",
+			"KWWWWWWWWWWWWWWWWWWWWLLK",
+			".KWWWWWWWWWWWWWWWWWWLLK.",
+			".KLWWWWWWWWWWWWWWWLLLLK.",
+			"..KKLLLLLLLLLLLLLLLLKK..",
+			"....KKWWWLKKKKKKKKKK....",
+			"....KWWWLK..............",
+			"...KWWWLK...............",
+			"...KWWLK................",
+			"..KWLKK.................",
+			"..KKK...................",
+			"........................",
+			"........................",
 		},
-		"modality-images": {
-			face:     color.NRGBA{0x5a, 0x1f, 0xa8, 0xff},
-			innerTop: stickerPalette['M'],
-			innerBot: color.NRGBA{0x2b, 0x0a, 0x57, 0xff},
-			line1Col: stickerPalette['Y'],
-			line2Col: stickerPalette['W'],
-			// Unhinged giant rainbow-iris pixel eyeball peeking over a paint-splattered palette + dripping brush.
-			sprite: []string{
-				"..Y..................Y..",
-				".YMY....KKKKKK......YCY.",
-				"..Y...KKWWWWWWKK.....Y..",
-				".....KWWCCCCCCWWK..KK...",
-				"....KWCCBBBBBBCCWKKMMK..",
-				"....KWCBKKKKKKBCWKMMK...",
-				"....KWCBBKWWKBBBWKMK....",
-				"....KWCBKKKKKKBCWKK.....",
-				"....KWCCBBBBBBCCWKcK....",
-				".....KWWCCCCCCWWKcK.....",
-				"......KKWWWWWWKKcK......",
-				"...KKKKKKKccKKKKcK......",
-				"..KcccccccKKcccKcK......",
-				".KccRRccYYccggKcKK......",
-				".KcRRRRcYYcgggKcK.......",
-				".KccRRccccccKKcKK.......",
-				".KccccMMccCCcKKcK.......",
-				".KcccMMMMcCCccccK.......",
-				".KccccMMcccccKKcK.......",
-				"..KcccccccccK..KK.......",
-				"...KKKKKKKKK..g.........",
-				".............g..........",
-				"........Y....M..........",
-				"........................",
-			},
-			decorate: func(m *image.NRGBA) {
-				// 1998 checkerboard dither strip down the left edge of the face.
-				dither := color.NRGBA{0x6f, 0x28, 0xc7, 0xff}
-				for y := face.Min.Y; y < face.Max.Y-2; y++ {
-					for x := face.Min.X; x < face.Min.X+26; x++ {
-						if (x+y)%2 == 0 {
-							m.SetNRGBA(x, y, dither)
-						}
-					}
-				}
-				// Chunky 2px rainbow paint bar along the bottom inside the bevel.
-				bar := []color.NRGBA{
-					stickerPalette['R'], stickerPalette['o'], stickerPalette['Y'],
-					stickerPalette['g'], stickerPalette['C'], stickerPalette['B'], stickerPalette['M'],
-				}
-				for x := face.Min.X; x < face.Max.X; x++ {
-					c := bar[((x-face.Min.X)*len(bar))/face.Dx()]
-					m.SetNRGBA(x, face.Max.Y-2, c)
-					m.SetNRGBA(x, face.Max.Y-1, c)
-				}
-			},
+	},
+	// Pixel Creator, a camera and a spark, from April's Image Badge Collection.
+	"modality-images": {
+		ground: ground{light: color.NRGBA{0x7a, 0x22, 0xb8, 0xff}, dark: color.NRGBA{0x45, 0x12, 0x86, 0xff}},
+		sprite: []string{
+			"...................Y....",
+			"...................Y....",
+			"..................YWY...",
+			"......KKKKKKKK..YYWWWYY.",
+			".....KGGGGGGGGK...YWY...",
+			"..KKKKGWWWWWWGKKKK.Y....",
+			".KGGGGGGGGGGGGGGGGKY....",
+			"KGWWWWWWWWWWWWWWWWGK....",
+			"KGRRGGGGKKKKKKGGGGGK....",
+			"KGRRGGKKSSSSSSKKGGGK....",
+			"KDDDDKSSKKKKKKSSKDDK....",
+			"KDDDDKSKBBBBBBKSKDDK....",
+			"KDDDKSKBCCCBBBBKSKDK....",
+			"KDDDKSKBCWWCBBBKSKDK....",
+			"KDDDKSKBCWCBBBBKSKDK....",
+			"KDDDKSKBBCBBBCBKSKDK....",
+			"KDDDDKSKBBBBCBKSKDDK....",
+			"KDDDDKSSKKKKKKSSKDDK....",
+			"KGGGGGKKSSSSSSKKGGGK....",
+			"KSSSSSSSKKKKKKSSSSSK....",
+			".KKKKKKKKKKKKKKKKKK.....",
+			"........................",
+			"........................",
+			"........................",
 		},
-		"modality-audio": {
-			face:     color.NRGBA{0x00, 0x52, 0x52, 0xff},
-			innerTop: stickerPalette['C'],
-			innerBot: color.NRGBA{0x00, 0x2e, 0x2e, 0xff},
-			line1Col: stickerPalette['W'],
-			line2Col: stickerPalette['h'],
-			// Weird retro cassette tape with wide spinning spool-eyes + jagged neon soundwave zaps!
-			sprite: []string{
-				"........................",
-				"...................g....",
-				".................g..g...",
-				"................Y..g....",
-				".KKKKKKKKKKKKKKK..Y..g..",
-				"KLLLLLLLLLLLLLLLK..Y..g.",
-				"KLRRWWWWWWWWWWWWK...Y.g.",
-				"KLWWKKKKKKKKKKWWK..Y..g.",
-				"KLWKKccccccccKKWK...Y.g.",
-				"KLWKcWWKccKWWcKWK..Y..g.",
-				"KLWKcWKcKKcKWcKWK...Y.g.",
-				"KLWKcWWKccKWWcKWK..Y..g.",
-				"KLWKccccccccccKWK...Y...",
-				"KLWKKbbbbbbbbKKWK..Y....",
-				"KLWWKKKKKKKKKKWWK.......",
-				"KGGGGGGGGGGGGGGGK.......",
-				"KGGKKKKKKKKKKKGGK.......",
-				"KGKDDKDDDDDKDDKGK.......",
-				"KGKDDDDDDDDDDDKGK.......",
-				".KKKKKKKKKKKKKKK........",
-				"........................",
-				"........................",
-				"........................",
-				"........................",
-			},
-			decorate: func(m *image.NRGBA) {
-				// Subtle dark groove lines + glowing retro VU-meter bar along bottom right.
-				stripe := color.NRGBA{0x00, 0x45, 0x45, 0xff}
-				for y := face.Min.Y; y < face.Max.Y; y += 2 {
-					for x := face.Min.X; x < face.Max.X; x++ {
-						m.SetNRGBA(x, y, stripe)
-					}
-				}
-				// VU meter LED ticks at bottom of text area (y=25..27, x=30..81).
-				ledCols := []color.NRGBA{
-					stickerPalette['g'], stickerPalette['g'], stickerPalette['g'], stickerPalette['g'],
-					stickerPalette['g'], stickerPalette['g'], stickerPalette['Y'], stickerPalette['Y'],
-					stickerPalette['Y'], stickerPalette['o'], stickerPalette['R'], stickerPalette['R'],
-				}
-				fillRect(m, image.Rect(29, 25, 82, 28), stickerPalette['K'])
-				for i, c := range ledCols {
-					x0 := 30 + i*4 + 1
-					if x0+3 <= 81 {
-						fillRect(m, image.Rect(x0, 26, x0+3, 27), c)
-					}
-				}
-			},
+	},
+	// Sound Crafter, a pair of headphones, from April's Audio Badge Collection.
+	"modality-audio": {
+		ground: ground{light: color.NRGBA{0x00, 0x62, 0xa8, 0xff}, dark: color.NRGBA{0x00, 0x33, 0x80, 0xff}},
+		sprite: []string{
+			"........................",
+			".......KKKKKKKKKK.......",
+			".....KKWWWWWWWWWWKK.....",
+			"....KWWWGGGGGGGGWWWK....",
+			"...KWWGKKKKKKKKKKGWWK...",
+			"..KWWGK..........KGWWK..",
+			"..KWGK............KGWK..",
+			".KWGK..............KGWK.",
+			".KWGK..............KGWK.",
+			".KWGK..............KGWK.",
+			".KWGK..............KGWK.",
+			"KKKKKKK..........KKKKKKK",
+			"KBCCBKSK........KSKBCCBK",
+			"KBCBBKSK........KSKBBCBK",
+			"KBCBBKSK........KSKBBCBK",
+			"KBCBBKSK........KSKBBCBK",
+			"KBCBBKSK........KSKBBCBK",
+			"KBCBBKSK........KSKBBCBK",
+			"KBCBBKSK........KSKBBCBK",
+			"KBBBBKSK........KSKBBBBK",
+			".KKKKKKK........KKKKKKK.",
+			"........................",
+			"........................",
+			"........................",
 		},
-		"modality-video": {
-			face:     color.NRGBA{0x0c, 0x0c, 0x22, 0xff},
-			scanline: color.NRGBA{0x16, 0x16, 0x36, 0xff},
-			innerTop: stickerPalette['L'],
-			innerBot: stickerPalette['D'],
-			line1Col: stickerPalette['W'],
-			line2Col: stickerPalette['O'],
-			rightPad: 4, // room for vertical SMPTE colour bars on right edge
-			// Clunky 1998 CRT TV / VHS monitor with crooked rabbit-ear antennas, colour-bar glitch screen & red REC LED.
-			sprite: []string{
-				"..Y............Y........",
-				"...L..........L.........",
-				"....L........L..........",
-				".....L......L...........",
-				"......L....L............",
-				".......KKKK.............",
-				"..KKKKKKKKKKKKKKKKKK....",
-				".KLLLLLLLLLLLLLLLLLSK...",
-				".KLKKKKKKKKKKKKGGGLSK...",
-				".KLKWWYYCCggMMKGGGLSK...",
-				".KLKWWYYCCggMMKGRRKSK...",
-				".KLKWWYYCCggMMKGRRKSK...",
-				".KLKWWWWWWWWWWKGGGLSK...",
-				".KLKWWYYCCggMMKGKGLSK...",
-				".KLKWWYYCCggMMKGGGLSK...",
-				".KLKBBKKRRKKBBKGKGLSK...",
-				".KLKBBKKRRKKBBKGGGLSK...",
-				".KLKKKKKKKKKKKKGGGLSK...",
-				".KSSSSSSSSSSSSSSSSSSK...",
-				"..KKKKKKKKKKKKKKKKKK....",
-				"....KKK........KKK......",
-				"........................",
-				"........................",
-				"........................",
-			},
-			decorate: func(m *image.NRGBA) {
-				// Crisp 3px vertical SMPTE colour-bar column tucked inside the right edge.
-				bars := []color.NRGBA{
-					stickerPalette['W'], stickerPalette['Y'], stickerPalette['C'],
-					stickerPalette['g'], stickerPalette['M'], stickerPalette['R'], stickerPalette['B'],
-				}
-				x0 := face.Max.X - 3
-				fillRect(m, image.Rect(x0-1, face.Min.Y, x0, face.Max.Y), stickerPalette['K'])
-				for y := face.Min.Y; y < face.Max.Y; y++ {
-					idx := ((y - face.Min.Y) * len(bars)) / face.Dy()
-					c := bars[idx]
-					for x := x0; x < face.Max.X; x++ {
-						m.SetNRGBA(x, y, c)
-					}
-				}
-			},
-			postLabel: func(m *image.NRGBA, lines []placed) {
-				// Blinking-style red REC dot beside "VHS 98".
-				if len(lines) == 0 {
-					return
-				}
-				r := lines[0].mask.Rect
-				dx := r.Min.X - 6
-				dy := r.Min.Y + (r.Dy()-3)/2
-				if dx >= iconAt.X+iconSize+1 {
-					fillRect(m, image.Rect(dx-1, dy-1, dx+4, dy+4), stickerPalette['K'])
-					fillRect(m, image.Rect(dx, dy, dx+3, dy+3), stickerPalette['R'])
-					m.SetNRGBA(dx, dy, stickerPalette['W']) // tiny specular glint
-				}
-			},
+	},
+	// Film Maker, a reel and its film, from April's Video Badge Collection.
+	"modality-video": {
+		ground: ground{light: color.NRGBA{0xa0, 0x1c, 0x66, 0xff}, dark: color.NRGBA{0x66, 0x0c, 0x4a, 0xff}},
+		sprite: []string{
+			"........................",
+			".......KKKKKK...........",
+			".....KKWWKKWWKK.........",
+			"...KKWWWKDDKWWWKK.......",
+			"..KKWWWWKDDKWWWLKK......",
+			"..KWWWWWWKKWWWLLLK......",
+			".KWKKWWWWWWWWLLKKLK.....",
+			".KKDDKWWWWWWLLKDDKK.....",
+			"KWKDDKWWWWWLLLKDDKLK....",
+			"KWWKKWWWWWLLLLLKKLLK....",
+			"KWWWWWWWWKKLLLLLLLLK....",
+			"KWWWWWWWLKKLLLLLLLLK....",
+			"KWWKKWWLLLLLLLLKKLLK....",
+			"KWKDDKLLLLLLLLKDDKLK....",
+			".KKDDKLLLLLLLLKDDKK.....",
+			".KWKKLLLLKKLLLLKKLK.....",
+			"..KLLLLLKDDKLLLLLK......",
+			"..KKLLLLKDDKLKKKKKKKKKKK",
+			"...KKLLLLKKLLKWKWWKWWKWK",
+			".....KKLLLLLLKBBBBBBBBBK",
+			".......KKKKKKKBCCBBCCBBK",
+			".............KBBBBBBBBBK",
+			".............KWKWWKWWKWK",
+			".............KKKKKKKKKKK",
 		},
+	},
+}
+
+// The sticker's frame: cut corners, a black outline, a bevel and a black line inside it, around the
+// ground.
+const (
+	stickerCut   = 5 // pixels cut from each corner along each side
+	stickerFrame = 3 // rings of the frame
+)
+
+var (
+	stickerIconAt = image.Pt(4, 4)
+	// stickerColumn is where the label stands, clear of the sprite and of the frame.
+	stickerColumn = image.Rect(29, stickerFrame, badgeW-stickerFrame-1, badgeH-stickerFrame)
+	// ditherSteps is the order the pixels of a 4×4 square turn dark in (Bayer's matrix).
+	ditherSteps = [4][4]int{{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}}
+)
+
+// ring is how many pixels (x, y) lies inside the sticker's outline: 0 on the outline, and negative
+// in a cut corner.
+func ring(x, y int) int {
+	dx, dy := min(x, badgeW-1-x), min(y, badgeH-1-y)
+	return min(dx, dy, dx+dy-stickerCut)
+}
+
+// at is the ground's colour at (x, y).
+func (g ground) at(x, y int) color.NRGBA {
+	depth := (y - stickerFrame) * 16 / (badgeH - 2*stickerFrame)
+	if ditherSteps[y%4][x%4] < depth {
+		return g.dark
 	}
+	return g.light
 }
 
-func fillRect(m *image.NRGBA, r image.Rectangle, c color.NRGBA) {
-	r = r.Intersect(m.Rect)
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			m.SetNRGBA(x, y, c)
-		}
-	}
-}
-
-// drawSticker renders one weird 1998 88×31 modality sticker at 1x.
+// drawSticker draws one modality sticker at 1x: the frame and ground, the sprite at the left, and
+// the label in bold white with a black shadow. The labels on April's sheets also slant; at seven
+// pixels tall a slant turns C and B into G, so these stand upright.
 func (in *inputs) drawSticker(s sticker) (*image.NRGBA, error) {
-	specs := stickerSpecs()
-	spec, ok := specs[s.ID]
+	design, ok := stickerDesigns[s.ID]
 	if !ok {
 		return nil, fmt.Errorf("%s: no sticker design defined", s.ID)
 	}
 	if len(s.Lines) < 1 || len(s.Lines) > 2 {
 		return nil, fmt.Errorf("%s: %d lines; a sticker takes one or two", s.ID, len(s.Lines))
 	}
-	if len(spec.sprite) != iconSize {
-		return nil, fmt.Errorf("%s: sprite has %d rows, want %d", s.ID, len(spec.sprite), iconSize)
-	}
 	m := image.NewNRGBA(image.Rect(0, 0, badgeW, badgeH))
-
-	// Outer raised Win98 bevel (white top/left, black bottom/right).
-	fillRect(m, m.Rect, stickerPalette['K'])
-	fillRect(m, image.Rect(0, 0, badgeW-1, badgeH-1), stickerPalette['W'])
-
-	// Inner themed neon/retro bevel ring.
-	innerRing := m.Rect.Inset(1)
-	fillRect(m, innerRing, spec.innerBot)
-	fillRect(m, image.Rect(innerRing.Min.X, innerRing.Min.Y, innerRing.Max.X-1, innerRing.Max.Y-1), spec.innerTop)
-
-	// Face background + optional scanlines + custom decoration.
-	fillRect(m, face, spec.face)
-	if spec.scanline.A != 0 {
-		for y := face.Min.Y; y < face.Max.Y; y += 2 {
-			fillRect(m, image.Rect(face.Min.X, y, face.Max.X, y+1), spec.scanline)
-		}
-	}
-	if spec.decorate != nil {
-		spec.decorate(m)
-	}
-
-	// Draw 24×24 pixel sprite at iconAt (3, 3).
-	for y, row := range spec.sprite {
-		if len(row) != iconSize {
-			return nil, fmt.Errorf("%s: sprite row %d is %d px wide, want %d", s.ID, y, len(row), iconSize)
-		}
-		for x := range iconSize {
-			ch := row[x]
-			if ch == '.' || ch == ' ' {
-				continue
+	for y := range badgeH {
+		for x := range badgeW {
+			switch r := ring(x, y); {
+			case r < 0:
+			case r == 0 || r == 2:
+				m.SetNRGBA(x, y, stickerPalette['K'])
+			case r == 1 && (y == 1 || x == 1 || x+y == stickerCut+1):
+				m.SetNRGBA(x, y, stickerPalette['W'])
+			case r == 1:
+				m.SetNRGBA(x, y, stickerPalette['G'])
+			default:
+				m.SetNRGBA(x, y, design.ground.at(x, y))
 			}
-			c, ok := stickerPalette[ch]
-			if !ok {
-				return nil, fmt.Errorf("%s: sprite (%d,%d) uses unknown colour key %q", s.ID, x, y, ch)
-			}
-			m.SetNRGBA(iconAt.X+x, iconAt.Y+y, c)
 		}
 	}
-
-	// Place crisp Pixelify Sans lines in the right column with 1px black pixel shadow.
-	col := image.Rect(iconAt.X+iconSize+1, face.Min.Y, face.Max.X-1-spec.rightPad, face.Max.Y)
-	ys := baselines[len(s.Lines)]
-	if s.ID == "modality-audio" || s.ID == "modality-images" {
-		// Lift 1px so the bottom VU meter / rainbow paint bar has clean breathing room.
-		ys = []int{11, 21}
+	if err := drawSprite(m, design.sprite); err != nil {
+		return nil, fmt.Errorf("%s: %w", s.ID, err)
 	}
-	placedLines := make([]placed, 0, len(s.Lines))
 	for i, text := range s.Lines {
-		mask, err := in.setLine(text)
+		mask, err := in.setBold(text)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", s.ID, err)
 		}
 		w := mask.Rect.Dx()
-		if w > col.Dx() {
-			return nil, fmt.Errorf("%s: line %q is %d px wide; column holds %d px", s.ID, text, w, col.Dx())
+		if w > stickerColumn.Dx() {
+			return nil, fmt.Errorf("%s: line %q is %d px wide; column holds %d px", s.ID, text, w, stickerColumn.Dx())
 		}
-		// Keep extra left room for the red REC dot on VHS 98 line 1.
-		x := col.Min.X + (col.Dx()-w)/2
-		if s.ID == "modality-video" && i == 0 && x < col.Min.X+6 {
-			x = col.Min.X + 6
-		}
-		mask = at(mask, x, ys[i])
-		if !mask.Rect.In(face) {
-			return nil, fmt.Errorf("%s: line %q at %v leaves face %v", s.ID, text, mask.Rect, face)
-		}
-		placedLines = append(placedLines, placed{text: text, mask: mask})
-	}
-
-	lineCols := []color.NRGBA{spec.line1Col, spec.line2Col}
-	for i, line := range placedLines {
-		r := line.mask.Rect
-		// 1px black drop shadow first.
-		for y := r.Min.Y; y < r.Max.Y; y++ {
-			for x := r.Min.X; x < r.Max.X; x++ {
-				if line.mask.AlphaAt(x, y).A != 0 {
-					p := image.Pt(x+1, y+1)
-					if p.In(face) {
-						m.SetNRGBA(p.X, p.Y, stickerPalette['K'])
-					}
-				}
-			}
-		}
-		// Foreground crisp pixel glyphs.
-		fg := lineCols[i]
-		for y := r.Min.Y; y < r.Max.Y; y++ {
-			for x := r.Min.X; x < r.Max.X; x++ {
-				if line.mask.AlphaAt(x, y).A != 0 {
-					m.SetNRGBA(x, y, fg)
-				}
-			}
-		}
-	}
-
-	if spec.postLabel != nil {
-		spec.postLabel(m, placedLines)
+		mask = at(mask, stickerColumn.Min.X+(stickerColumn.Dx()-w)/2, baselines[len(s.Lines)][i])
+		ink(m, mask, image.Pt(1, 1), stickerPalette['K'])
+		ink(m, mask, image.Pt(0, 0), stickerPalette['W'])
 	}
 	return m, nil
+}
+
+// drawSprite lays a 24×24 sprite on m at stickerIconAt.
+func drawSprite(m *image.NRGBA, sprite []string) error {
+	if len(sprite) != iconSize {
+		return fmt.Errorf("sprite has %d rows, want %d", len(sprite), iconSize)
+	}
+	for y, row := range sprite {
+		if len(row) != iconSize {
+			return fmt.Errorf("sprite row %d is %d px wide, want %d", y, len(row), iconSize)
+		}
+		for x := range iconSize {
+			if row[x] == '.' {
+				continue
+			}
+			c, ok := stickerPalette[row[x]]
+			if !ok {
+				return fmt.Errorf("sprite (%d,%d) uses unknown colour key %q", x, y, row[x])
+			}
+			m.SetNRGBA(stickerIconAt.X+x, stickerIconAt.Y+y, c)
+		}
+	}
+	return nil
+}
+
+// setBold sets a line of text as setLine does with every stroke two pixels wide, the weight of the
+// labels on April's sheets, and the letters still a pixel apart.
+func (in *inputs) setBold(text string) (*image.Alpha, error) {
+	m, err := in.setLineSpaced(text, letterGap+1)
+	if err != nil {
+		return nil, err
+	}
+	r := m.Rect
+	out := image.NewAlpha(image.Rect(r.Min.X, r.Min.Y, r.Max.X+1, r.Max.Y))
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if a := m.AlphaAt(x, y); a.A != 0 {
+				out.SetAlpha(x, y, a)
+				out.SetAlpha(x+1, y, a)
+			}
+		}
+	}
+	return out, nil
+}
+
+// ink draws mask on m in colour c, moved by off.
+func ink(m *image.NRGBA, mask *image.Alpha, off image.Point, c color.NRGBA) {
+	r := mask.Rect
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if mask.AlphaAt(x, y).A != 0 {
+				m.SetNRGBA(x+off.X, y+off.Y, c)
+			}
+		}
+	}
 }

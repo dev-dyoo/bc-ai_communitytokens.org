@@ -26,10 +26,10 @@
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/compute-provider@2x.png" width="88" height="31" alt="Compute Provider"></a>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/gpu-contributor@2x.png" width="88" height="31" alt="GPU Contributor"></a>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/friend-bringer@2x.png" width="88" height="31" alt="Friend Bringer"></a>
-  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-text@2x.png" width="88" height="31" alt="Text"></a>
-  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-images@2x.png" width="88" height="31" alt="Images"></a>
-  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-audio@2x.png" width="88" height="31" alt="Audio"></a>
-  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-video@2x.png" width="88" height="31" alt="Video"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-text@2x.png" width="88" height="31" alt="Text chat"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-images@2x.png" width="88" height="31" alt="Image generation"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-audio@2x.png" width="88" height="31" alt="Audio speech and transcription"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-video@2x.png" width="88" height="31" alt="Video generation"></a>
 </p>
 
 <a href="https://communitytokens.org"><img src="web/img/hero.png" width="760" alt="Community Tokens Vancouver retro pixel banner"></a>
