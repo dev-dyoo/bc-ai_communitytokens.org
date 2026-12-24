@@ -99,7 +99,7 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 | Community Tokens | The system | The pages, the gateway with its database, Caddy, and ct-agent. | `cmd/ct-gateway/main.go:114-133`; `deploy/Caddyfile:38-57`; `cmd/ct-agent/main.go:29-45` |
 | Ollama, LM Studio, vLLM or llama.cpp's llama-server | Outside system, on the producer's computer | The language model engine. ct-agent looks for Ollama at `http://127.0.0.1:11434`, then LM Studio at `http://127.0.0.1:1234`, vLLM at `http://127.0.0.1:8000` and llama.cpp's llama-server at `http://127.0.0.1:8080`. It probes the four ports together; when more than one answers, the producer chooses, and with no terminal the engine that has a model loaded wins (`--engine URL` names one). It names each engine from the server's own replies. | `internal/engine/engine.go:22-40` |
 | OpenAI-compatible client | Outside system, on the consumer's computer | Any program that speaks the OpenAI chat completions API. The landing page shows two, filled in with the new key: a `curl` command and the `openai` Python library. | `web/app.js:509-532`; `internal/gateway/proxy.go:258-262` |
-| AWS | Outside system | For the gateway that runs today, region `ca-central-1` (Canada): one EC2 `t4g.small` server (Ubuntu 24.04, arm64, 20 GB disk), an Elastic IP, a security group, and Route 53 records for `communitytokens.org` and `*.communitytokens.org`. | `deploy/aws/create-infra.sh:3-6`, `:177`, `:202-237`, `:242-267` |
+| AWS | Outside system | For the hub, region `ca-central-1` (Canada): one EC2 `t4g.small` server (Ubuntu 24.04, arm64, 20 GB disk), an Elastic IP, a security group, and Route 53 records for `communitytokens.org` and `*.communitytokens.org`. | `deploy/aws/create-infra.sh:3-6`, `:177`, `:202-237`, `:242-267` |
 | Let's Encrypt | Outside system | The certificate authority Caddy uses, with no account email. | `deploy/Caddyfile:7-8` |
 | GitHub | Outside system | Holds the public repository `economyofwisdom/communitytokens.org`, runs CI on every push and the nightly checks, and hosts the Caddy release the server installs. | `deploy/deploy.sh:59`; `.github/workflows/ci.yml:23-26`; `.github/workflows/nightly.yml:18-22`; `deploy/remote.sh:297` |
 | Ubuntu package mirror | Outside system | The package source the server's Ubuntu image comes set up with; we haven't found apt settings in the repository. | `deploy/remote.sh:320-324` |
@@ -137,7 +137,7 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 
 ## Direction: community gateways
 
-Part of this section is built and part is a plan. Today one gateway runs, on the AWS host described above, and the site shows it as the "Vancouver Community Gateway" (the `gateway_name` setting, [ADR 0009](../adr/0009-operator-settings-in-the-database.md)). It is also the hub: the other gateways enroll with it, and its dashboard lists them ([ADR 0052](../adr/0052-constellation-of-community-gateways.md)). Every producer's agent dials out to the gateway its box enrolled at.
+Part of this section is built and part is a plan. Three gateways run today, in Vancouver, Frankfurt and Singapore. The one on the AWS host described above is shown on the site as the "Vancouver Community Gateway" (the `gateway_name` setting, [ADR 0009](../adr/0009-operator-settings-in-the-database.md)). It is also the hub: the other gateways enroll with it, and its dashboard lists them ([ADR 0052](../adr/0052-constellation-of-community-gateways.md)). Every producer's agent dials out to the gateway its box enrolled at.
 
 ### City gateways
 
@@ -145,9 +145,9 @@ The same scripts deploy each city's gateway ([ADR 0062](../adr/0062-regional-gat
 
 | Gateway | Address | AWS region | Status |
 |---|---|---|---|
-| Vancouver Community Gateway, the hub | `communitytokens.org`; `vancouver.communitytokens.org` sends a page load there and answers the API and the agents directly, from the first deploy that holds ADR 0062 | `ca-central-1` | Running |
-| Frankfurt Community Gateway | `frankfurt.communitytokens.org` | `eu-central-1` | Planned: the scripts are built, the server is not made |
-| Singapore Community Gateway | `singapore.communitytokens.org` | `ap-southeast-1` | Planned: the scripts are built, the server is not made |
+| Vancouver Community Gateway, the hub | `communitytokens.org`; `vancouver.communitytokens.org` sends a page load there and answers the API and the agents directly | `ca-central-1` | Running |
+| Frankfurt Community Gateway | `frankfurt.communitytokens.org` | `eu-central-1` | Running since 24 December 2026 |
+| Singapore Community Gateway | `singapore.communitytokens.org` | `ap-southeast-1` | Running since 24 December 2026 |
 
 ```mermaid
 flowchart LR
@@ -170,10 +170,10 @@ flowchart LR
   sgate -->|"signed heartbeat, counts only"| hub
 
   classDef planned fill:#fff1c7,stroke:#a07800,color:#111111
-  class fgate,sgate,fbox,sbox planned
+  class fbox,sbox planned
 ```
 
-Yellow boxes are planned. Enrollment at the hub, heartbeats and the list of gateways are built. Sending a call from one gateway to another is planned ([#58](https://github.com/economyofwisdom/communitytokens.org/issues/58)).
+Yellow boxes are still to come: both cities opened with no computer enrolled. Enrollment at the hub, heartbeats and the list of gateways are built. Sending a call from one gateway to another is planned ([#58](https://github.com/economyofwisdom/communitytokens.org/issues/58)).
 
 ### Gateways in community centres
 
@@ -207,14 +207,14 @@ flowchart LR
   class fgw,vdc,fdc planned
 ```
 
-Yellow boxes are planned. The Vancouver Community Gateway and the people's computers run today, with the gateway on AWS outside any community centre. The Fraser Valley gateway is the second example named in [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2); its display name is open. The community centres, the small data centres and the links between gateways are planned.
+Yellow boxes are planned. The Vancouver Community Gateway and the people's computers run today, with the gateway on AWS outside any community centre, as the Frankfurt and Singapore gateways are. The Fraser Valley gateway is the second example named in [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2); its display name is open. The community centres, the small data centres and the links between gateways are planned.
 
 | Part of the plan | Status | Tracked in |
 |---|---|---|
 | One gateway per community, each in its community centre, aggregating local compute | Planned | [#55](https://github.com/economyofwisdom/communitytokens.org/issues/55) |
-| Deploy a gateway for a named community | Built for city gateways, first servers planned ([ADR 0062](../adr/0062-regional-gateways-from-one-set-of-scripts.md)) | [#56](https://github.com/economyofwisdom/communitytokens.org/issues/56) |
+| Deploy a gateway for a named community | Built for city gateways: Frankfurt and Singapore run ([ADR 0062](../adr/0062-regional-gateways-from-one-set-of-scripts.md)) | [#56](https://github.com/economyofwisdom/communitytokens.org/issues/56) |
 | A gateway enrolls at the hub, sends signed heartbeats and appears in the hub's list | Built ([ADR 0052](../adr/0052-constellation-of-community-gateways.md)) | [#56](https://github.com/economyofwisdom/communitytokens.org/issues/56) |
-| An AI user or compute provider finds and joins the local gateway | Planned | [#57](https://github.com/economyofwisdom/communitytokens.org/issues/57) |
+| An AI user or compute provider finds and joins the local gateway | Partly built: a compute provider chooses a gateway on the enrollment form or from `ct-agent gateways` ([ADR 0063](../adr/0063-a-person-chooses-the-gateway-and-the-hub-vouches-for-its-address.md)) | [#57](https://github.com/economyofwisdom/communitytokens.org/issues/57) |
 | Community gateways send calls to each other | Planned | [#58](https://github.com/economyofwisdom/communitytokens.org/issues/58) |
 | Who runs a community gateway | Planned | [#59](https://github.com/economyofwisdom/communitytokens.org/issues/59) |
 | A direct encrypted tunnel becomes the default connection, with gateways based in communities | Planned | [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2) |
