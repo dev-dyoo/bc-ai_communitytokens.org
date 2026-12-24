@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/past5/communitytokens.org/internal/badges"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -108,6 +109,9 @@ func TestLeaderboardFounding(t *testing.T) {
 	var held []string
 	for _, b := range v.Founding[1].Badges {
 		held = append(held, b.ID+"="+b.Icon)
+		if b.ShowOrder != badges.ShowOrder(b.ID) {
+			t.Errorf("bravo's %s has place %d, want %d", b.ID, b.ShowOrder, badges.ShowOrder(b.ID))
+		}
 	}
 	want := []string{"genesis-member=/img/icons/laurel-24.png", "network-node=/img/icons/server-stack-24.png",
 		"public-ai-supporter=/img/icons/globe-24.png", "community-builder=/img/icons/tools-24.png"}

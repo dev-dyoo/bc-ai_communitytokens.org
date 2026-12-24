@@ -26,7 +26,8 @@
           "id": "gpu-contributor",
           "image": "/img/badges/gpu-contributor.png",
           "image_2x": "/img/badges/gpu-contributor@2x.png",
-          "label": "GPU Contributor"
+          "label": "GPU Contributor",
+          "show_order": 19
         }
       ],
       "capabilities": [
@@ -127,7 +128,8 @@
               "id": "gpu-contributor",
               "image": "/img/badges/gpu-contributor.png",
               "image_2x": "/img/badges/gpu-contributor@2x.png",
-              "label": "GPU Contributor"
+              "label": "GPU Contributor",
+              "show_order": 19
             }
           ],
           "capabilities": [
@@ -208,7 +210,8 @@
               "id": "gpu-contributor",
               "image": "/img/badges/gpu-contributor.png",
               "image_2x": "/img/badges/gpu-contributor@2x.png",
-              "label": "GPU Contributor"
+              "label": "GPU Contributor",
+              "show_order": 19
             }
           ],
           "capabilities": [

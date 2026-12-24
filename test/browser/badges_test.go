@@ -44,7 +44,7 @@ var badgeViewports = []viewport{
 
 // badgeSite is a gateway over a database with history, as the demo's will hold it: sevslaptop,
 // created on 9 December, has a card that reports a GPU, 25 hours online and 100 consumer calls,
-// and the Foundation granted it both admin badges, so it holds every badge but EoW Member, seven of the eight; studio holds Genesis
+// and the Foundation granted it two badges, so it holds seven; studio holds Genesis
 // Member and Community Builder; garage, created after the Genesis deadline, holds none. The boxes
 // are written straight into the store with fixed creation times, so the awards are the same on
 // any day the test runs.
@@ -94,8 +94,9 @@ func badgeSite(t *testing.T) *site {
 		var out bytes.Buffer
 		must(gateway.Admin(ctx, s.st, args, &out))
 	}
-	if got := awardIDs(t, s, box); len(got) != len(badges.All())-2 {
-		t.Fatalf("%s holds %q, want every badge but EoW Member and Friend Bringer", box, got)
+	want := []string{"genesis-member", "compute-provider", "public-ai-supporter", "network-node", "gpu-contributor", "eow-founder", "community-builder"}
+	if got := awardIDs(t, s, box); !slices.Equal(got, want) {
+		t.Fatalf("%s holds %q, want %q", box, got, want)
 	}
 	return s
 }

@@ -105,6 +105,19 @@ func Get(id string) (Badge, bool) {
 	return Badge{}, false
 }
 
+// showOrder is which badges a page keeps when a box holds more than it has room for, first to last:
+// the Foundation's, Genesis Member, then the hardest to come by. A badge that another on the same
+// count goes beyond, such as the 100th call beside the 1,000th, comes after it.
+var showOrder = []string{
+	"eow-founder", "eow-member", "community-builder", "genesis-member",
+	"growth-ambassador", "network-weaver", "seed-recruiter", "ai-worker",
+	"multi-gpu-operator", "memory-contributor", "video-generator", "image-generator", "voice-generator", "transcribe-bot",
+	"cuda-runner", "public-ai-supporter", "network-node", "friend-bringer", "gpu-contributor", "compute-provider",
+}
+
+// ShowOrder returns the badge's place in showOrder, from 1; 0 for an id it lacks.
+func ShowOrder(id string) int { return slices.Index(showOrder, id) + 1 }
+
 func (b Badge) clone() Badge {
 	b.Lines = slices.Clone(b.Lines)
 	b.Params = maps.Clone(b.Params)

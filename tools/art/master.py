@@ -4,7 +4,9 @@
 Usage: master.py [--sheet OUT.png]
 
 For each icon in prompts.json this reads its large source: web/img/icons/<id>.png for an icon
-gen_icons.py drew, or the site image its "from" names. It writes web/img/icons/<id>-24.png, an
+gen_icons.py drew, or the site image its "from" names. An icon with a "hand" credit has no larger
+drawing: its "redraw" is the art, and its source is written here as the master enlarged HAND_SCALE
+times, PNG and lossless WebP. It writes web/img/icons/<id>-24.png, an
 8-bit RGBA PNG whose pixels are clear or opaque in a colour web/style.css names in :root, then
 web/img/icons/icons.json. --sheet also writes a contact sheet of every master at 1x, 4x and 8x on
 white, grey, cobalt and night, beside its source, for review.
@@ -35,12 +37,15 @@ WEB = HERE.parent.parent / "web"
 ICONS = WEB / "img" / "icons"
 N = 24
 SUPPLIED = "supplied"  # prompt_sha256 of an icon cut from supplied art, which no prompt drew
+HAND = "hand-drawn"  # prompt_sha256 of an icon drawn by hand, which no model drew
+HAND_SCALE = 8
 OUTLINE = 1.5
 INK = 0.5
 # A redraw's letters for the palette names in web/style.css; "." is clear.
 LETTERS = {"K": "black", "W": "white", "G": "grey", "L": "light", "D": "dim", "S": "shade", "R": "dark",
            "M": "muted", "C": "cobalt", "N": "navy", "T": "night", "E": "green", "H": "green-light",
-           "F": "green-dark", "O": "online", "X": "error"}
+           "F": "green-dark", "O": "online", "X": "error", "P": "purple", "J": "teal", "Y": "gold",
+           "V": "silver", "B": "bronze"}
 
 
 def palette():
@@ -171,6 +176,24 @@ def main():
                 "prompt_sha256": SUPPLIED,
             })
             print(f"{ic['id']}: supplied art, made by {ic['supplied']}")
+            continue
+        if ic.get("hand"):
+            im = to_image(centre(drawn(ic["redraw"], names)), pal_rgb)
+            im.save(ICONS / (ic["id"] + "-24.png"))
+            src = ICONS / (ic["id"] + ".png")
+            big = im.resize((N * HAND_SCALE, N * HAND_SCALE), Image.Resampling.NEAREST)
+            big.save(src)
+            big.save(ICONS / (ic["id"] + ".webp"), lossless=True)
+            rows.append((ic["id"], im, None, src))
+            manifest.append({
+                "id": ic["id"],
+                "group": ic["group"],
+                "alt": ic["alt"],
+                "source": "/" + src.relative_to(WEB).as_posix(),
+                "master": "/img/icons/" + ic["id"] + "-24.png",
+                "prompt_sha256": HAND,
+            })
+            print(f"{ic['id']}: drawn by hand after {ic['hand']}")
             continue
         src = ICONS / (ic["id"] + ".png") if is_drawn else WEB.parent / ic["from"]
         sampled = centre(sample(src, names, pal_rgb))

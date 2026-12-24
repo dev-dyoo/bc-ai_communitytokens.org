@@ -13,8 +13,8 @@ import (
 	"testing"
 )
 
-// design is the v1 set from docs/design/2026-12-11-badges-design.md, in its order, with the
-// parameters the rules read.
+// design is the set in docs/design/2026-12-11-badges-design.md, in its order, with the parameters
+// the rules read: the nine first badges, and before the Foundation's the eleven of issue #407.
 var design = []struct {
 	id, label, kind, howEarned string
 	params                     map[string]int
@@ -25,6 +25,17 @@ var design = []struct {
 	{"network-node", "Network Node", KindRule, "The box has been online for 24 hours in total.", map[string]int{"hours": 24}},
 	{"public-ai-supporter", "Public AI Supporter", KindRule, "The box has answered 100 calls.", map[string]int{"calls": 100}},
 	{"friend-bringer", "Friend Bringer", KindRule, "A box enrolled through this box's invite link answered its first call for another key.", map[string]int{"referrals": 1}},
+	{"ai-worker", "AI Worker", KindRule, "The box has answered 1,000 calls made with keys other than its own.", map[string]int{"calls": 1000}},
+	{"image-generator", "Image Generator", KindRule, "The box made a picture for a call made with a key other than its own.", map[string]int{}},
+	{"video-generator", "Video Generator", KindRule, "The box made a video for a call made with a key other than its own.", map[string]int{}},
+	{"voice-generator", "Voice Generator", KindRule, "The box read text aloud for a call made with a key other than its own.", map[string]int{}},
+	{"transcribe-bot", "Transcribe Bot", KindRule, "The box turned a recording into text for a call made with a key other than its own.", map[string]int{}},
+	{"cuda-runner", "CUDA Runner", KindRule, "The box has an NVIDIA graphics card and has answered a call made with a key other than its own.", map[string]int{}},
+	{"multi-gpu-operator", "Multi-GPU Operator", KindRule, "The box has two or more graphics processors and has answered a call made with a key other than its own.", map[string]int{"gpus": 2}},
+	{"memory-contributor", "Memory Contributor", KindRule, "The box is a computer with 64 GB of memory or more and has answered a call made with a key other than its own.", map[string]int{"memory_gb": 64, "linux_memory_gb": 62}},
+	{"seed-recruiter", "Seed Recruiter", KindRule, "Three computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 3}},
+	{"network-weaver", "Network Weaver", KindRule, "Ten computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 10}},
+	{"growth-ambassador", "Growth Ambassador", KindRule, "Fifteen computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 15}},
 	{"eow-founder", "EoW Founder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"eow-member", "EoW Member", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"community-builder", "Community Builder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
@@ -34,7 +45,7 @@ var design = []struct {
 // web/style.css.
 var themes = []string{"cobalt", "purple", "teal", "gold", "black"}
 
-// TestManifest: the manifest holds the design's eight badges in its order, with their labels,
+// TestManifest: the manifest holds the design's badges in its order, with their labels,
 // kinds, how-earned sentences and rule parameters; each draws an icon from the icon library, takes
 // a theme from the mock-ups, and sets its label in one or two lines.
 func TestManifest(t *testing.T) {
@@ -69,6 +80,36 @@ func TestManifest(t *testing.T) {
 		if _, ok := Get(id); ok {
 			t.Errorf("Get(%q) found a badge", id)
 		}
+	}
+}
+
+// TestShowOrder: every badge of the manifest has a place of its own, from 1, in the order the pages
+// keep when a box holds more than they have room for: the Foundation's badges, then Genesis Member,
+// then the hardest to come by. A badge that another on the same count goes beyond, such as the
+// 100th call beside the 1,000th, comes after it. An id the manifest lacks has no place.
+func TestShowOrder(t *testing.T) {
+	at := map[int]string{}
+	for _, b := range All() {
+		n := ShowOrder(b.ID)
+		if n < 1 || n > len(All()) || at[n] != "" {
+			t.Errorf("%s has place %d, beside %q", b.ID, n, at[n])
+		}
+		at[n] = b.ID
+	}
+	for _, chain := range [][]string{
+		{"eow-founder", "eow-member", "community-builder", "genesis-member", "ai-worker"},
+		{"ai-worker", "public-ai-supporter", "compute-provider"},
+		{"growth-ambassador", "network-weaver", "seed-recruiter", "friend-bringer"},
+		{"multi-gpu-operator", "cuda-runner", "gpu-contributor"},
+	} {
+		for i := range len(chain) - 1 {
+			if ShowOrder(chain[i]) >= ShowOrder(chain[i+1]) {
+				t.Errorf("%s (%d) does not come before %s (%d)", chain[i], ShowOrder(chain[i]), chain[i+1], ShowOrder(chain[i+1]))
+			}
+		}
+	}
+	if n := ShowOrder("nope"); n != 0 {
+		t.Errorf("an unknown badge has place %d", n)
 	}
 }
 

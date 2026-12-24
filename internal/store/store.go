@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -158,7 +159,7 @@ var addedColumns = [][3]string{
 	{"enrollments", "location", "TEXT"},                            // the location declared at start; NULL when none was given
 	{"boxes", "location", "TEXT NOT NULL DEFAULT ''"},              // the location its producer declared; "" when none
 	{"boxes", "title", "TEXT NOT NULL DEFAULT ''"},                 // the player class the admin set for the leaderboard; "" when none
-	{"usage", "media_kind", "TEXT NOT NULL DEFAULT ''"},            // image, speech, transcription, or "" for text chat
+	{"usage", "media_kind", "TEXT NOT NULL DEFAULT ''"},            // image, video, speech, transcription, or "" for text chat
 	{"usage", "media_unit", "TEXT NOT NULL DEFAULT ''"},            // image, second, character, or ""
 	{"usage", "media_qty", "REAL"},                                 // factual measured media count or duration; NULL when absent
 	{"usage", "equivalent_tokens", "INTEGER"},                      // disclosed equivalent token count for media rows without engine tokens
@@ -1107,7 +1108,7 @@ type CountedTotal struct {
 	Tokens int64
 }
 
-// CountedTotals returns CountedTotal for every box with a counted call, as CountedCalls counts
+// CountedTotals returns CountedTotal for every box with a counted call, as CountedPage counts
 // them: served (2xx), not test rows, made with a key other than the box's own owner key, and made
 // since the box was created.
 func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, error) {
@@ -1854,73 +1855,101 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 // the whole-second start plus the duration, as far as the records show. events_box_kind_ts finds
 // the box's calls in that order.
 const (
-	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
-WHERE e.box=? AND e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
+	// sqlCountedRow says a usage row u counts for its box b.
+	sqlCountedRow = `u.status BETWEEN 200 AND 299 AND u.test=0
 AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
 AND u.ts>=b.created_at`
-	// sqlCountedEveryBox is sqlCounted for all boxes at once, with no box to bind.
+	// sqlCountedEveryBox is every box's counted calls.
 	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
-WHERE e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
-AND u.ts>=b.created_at`
-	sqlCountedCalls   = `SELECT COUNT(*), MIN(e.ts) ` + sqlCounted
-	sqlNthCountedCall = `SELECT e.ts ` + sqlCounted + ` ORDER BY e.ts, e.id LIMIT 1 OFFSET ?`
+WHERE e.kind='call' AND ` + sqlCountedRow
+	// sqlCountedPage and sqlPageEnd walk one box's calls in the order they finished. INDEXED BY holds
+	// the walk to the box's own index, where the planner can choose every box's calls by time.
+	sqlCountedPage = `SELECT e.id, e.ts, u.media_kind FROM events e INDEXED BY events_box_kind_ts CROSS JOIN usage u ON u.id=e.ref CROSS JOIN boxes b ON b.name=e.box
+WHERE e.box=? AND e.kind='call' AND ` + sqlCountedRow + `
+AND e.ts BETWEEN ? AND ? AND (e.ts,e.id)>(?,?) AND (e.ts,e.id)<=(?,?) AND e.id<=? ORDER BY e.ts, e.id`
+	sqlPageEnd = `SELECT ts, id FROM events WHERE box=? AND kind='call' AND ts>=? AND (ts,id)>(?,?) ORDER BY ts, id LIMIT 1 OFFSET ?`
+	// sqlCountedSince reads the journal by id. NOT INDEXED keeps the planner from the box's own index,
+	// which would walk the box's whole history.
+	sqlCountedSince = `SELECT e.id, e.ts, u.media_kind FROM events e NOT INDEXED CROSS JOIN usage u ON u.id=e.ref CROSS JOIN boxes b ON b.name=e.box
+WHERE e.id>? AND e.id<=? AND e.box=? AND e.kind='call' AND ` + sqlCountedRow + ` ORDER BY e.id`
 )
 
-// CountedCalls counts the calls that count toward box's rule badges, and returns when the n-th and
-// the first of them finished; each is nil when there are not that many.
-func (s *Store) CountedCalls(ctx context.Context, box string, n int) (count int, nth *time.Time, first *time.Time, err error) {
-	var earliest sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, sqlCountedCalls, box).Scan(&count, &earliest); err != nil {
-		return 0, nil, nil, err
-	}
-	if earliest.Valid {
-		t := time.UnixMilli(earliest.Int64).UTC()
-		first = &t
-	}
-	if n < 1 || count < n {
-		return count, nil, first, nil
-	}
-	var ms int64
-	if err := s.db.QueryRowContext(ctx, sqlNthCountedCall, box, n-1).Scan(&ms); err != nil {
-		return 0, nil, nil, err
-	}
-	t := time.UnixMilli(ms).UTC()
-	return count, &t, first, nil
+// CountedCall is a call that counts toward its box's rule badges: when it finished, and its media
+// kind, "" for a chat.
+type CountedCall struct {
+	ID        int64
+	Finished  time.Time
+	MediaKind string
 }
 
-const sqlActivatedReferrals = `SELECT MIN(e.ts) AS first_ts
-FROM boxes r
-JOIN boxes b ON b.referred_by=r.name AND b.name<>r.name AND b.disabled=0 AND substr(b.name,1,5)<>'test-' AND b.created_at>=r.created_at
-JOIN events e ON e.box=b.name AND e.kind='call'
-JOIN usage u ON u.id=e.ref
-WHERE r.name=? AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
-AND u.ts>=b.created_at
-GROUP BY b.name
-ORDER BY first_ts, b.name`
+// JournalPos is a place in a box's calls, in the order they finished. Its zero value is before the
+// first.
+type JournalPos struct{ TS, ID int64 }
 
-// ActivatedReferrals counts the enabled, non-test boxes referred by referrer (created at or after
-// referrer was created, excluding self-referrals) that have answered at least one counted call, and
-// returns when the n-th such box finished its first counted call (nil when fewer than n have).
-func (s *Store) ActivatedReferrals(ctx context.Context, referrer string, n int) (int, *time.Time, error) {
-	var times []time.Time
-	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+func scanCounted(out *[]CountedCall) func(*sql.Rows) error {
+	return func(rows *sql.Rows) error {
+		var c CountedCall
 		var ms int64
-		if err := rows.Scan(&ms); err != nil {
+		if err := rows.Scan(&c.ID, &ms, &c.MediaKind); err != nil {
 			return err
 		}
-		times = append(times, time.UnixMilli(ms).UTC())
+		c.Finished = time.UnixMilli(ms).UTC()
+		*out = append(*out, c)
 		return nil
-	}, sqlActivatedReferrals, referrer)
+	}
+}
+
+// LastEventID is the journal's highest id, 0 when it is empty.
+func (s *Store) LastEventID(ctx context.Context) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&id)
+	return id, err
+}
+
+// CountedPage walks up to limit of box's calls after pos, in the order they finished, and returns
+// those that count and have an id up to upTo, where the page ended, and whether there may be more.
+func (s *Store) CountedPage(ctx context.Context, box string, pos JournalPos, upTo int64, limit int) (calls []CountedCall, end JournalPos, more bool, err error) {
+	end, more = JournalPos{math.MaxInt64, math.MaxInt64}, true
+	err = s.db.QueryRowContext(ctx, sqlPageEnd, box, pos.TS, pos.TS, pos.ID, limit-1).Scan(&end.TS, &end.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		more, err = false, nil // the calls left are fewer than a page
+	}
 	if err != nil {
-		return 0, nil, err
+		return nil, pos, false, err
 	}
-	if n < 1 || len(times) < n {
-		return len(times), nil, nil
-	}
-	t := times[n-1]
-	return len(times), &t, nil
+	err = scanRows(ctx, s.db, scanCounted(&calls), sqlCountedPage, box, pos.TS, end.TS, pos.TS, pos.ID, end.TS, end.ID, upTo)
+	return calls, end, more, err
+}
+
+// CountedSince returns box's counted calls that the journal took after the id after, up to upTo.
+func (s *Store) CountedSince(ctx context.Context, box string, after, upTo int64) ([]CountedCall, error) {
+	var out []CountedCall
+	err := scanRows(ctx, s.db, scanCounted(&out), sqlCountedSince, after, upTo, box)
+	return out, err
+}
+
+// Friend is a box that joined through another's invite link.
+type Friend struct {
+	Name      string
+	CreatedAt time.Time
+}
+
+// Friends returns the boxes referrer brought in: enabled, no test box, and created at or after
+// referrer was, by name. A box never counts as its own friend.
+func (s *Store) Friends(ctx context.Context, referrer string) ([]Friend, error) {
+	var out []Friend
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var f Friend
+		var created int64
+		if err := rows.Scan(&f.Name, &created); err != nil {
+			return err
+		}
+		f.CreatedAt = time.Unix(created, 0).UTC()
+		out = append(out, f)
+		return nil
+	}, `SELECT b.name, b.created_at FROM boxes r JOIN boxes b ON b.referred_by=r.name AND b.name<>r.name AND b.disabled=0
+AND substr(b.name,1,5)<>'test-' AND b.created_at>=r.created_at WHERE r.name=? ORDER BY b.name`, referrer)
+	return out, err
 }
 
 // OnlineSeconds sums box's connection durations, an open connection counted up to now, and returns

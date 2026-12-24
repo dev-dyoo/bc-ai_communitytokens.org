@@ -3,6 +3,8 @@
 Date: 2026-12-11. Status: approved approach (Sev, 2026-12-11); design awaiting Sev's review.
 
 Update 2026-12-11: Sev moved the Genesis Member deadline to the end of 31 December 2026, Vancouver time. The text below keeps the earlier 16 December date as history.
+
+Update 2026-12-23: eleven more rule badges and new art for the modality stickers (#407), after April's badge sheets (#148). See "The first set from April's sheets" below.
 ## Intent
 
 Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-1990s look, reusable across the project, and badges awarded to producers on their cards. Ryan's two mock-ups ("Community Membership Badges" and "Pixel Icon Library") set the look. The badges recognise what a producer has contributed, from data the site records, and the room sees them at the Vancouver AI Meetup on Wednesday 16 December 2026. Badges for every person, consumers included, need a person record first and are issue #27.
@@ -125,6 +127,31 @@ Chosen for the display (plan Task 4, 11 December 2026):
 - **`/badges`.** Two windows. Badges: each entry has its image at 176×62 (the 4x file on dense screens), its label, a "Rule badge" or "Foundation badge" tag, the how-earned sentence, and the embed code with Copy. Icon library: read from `icons.json`, grouped in this design's order, each master at 96 px with its alt text and id. Task 1 drew no skyline banner, so the page has none.
 - **Embed code.** `<a href="<site>/dashboard#<name>"><img src="<site>/img/badges/<id>.png" width="88" height="31" alt="<label>"></a>`, where `<site>` is the page's own origin: `https://communitytokens.org` in production, where www redirects. The link is `/dashboard#<name>`, the card address the agent prints and the dashboard scrolls to. The plan's `#box-<name>` is the card element's own id, which `scrollToCard` leaves to the browser, and the browser looks for it before the cards arrive, so that link opens the dashboard at the top. Without `?box=`, or with a value that is no box name, the code holds YOUR-BOX in its place.
 - **Nav.** The landing page's menu bar and the dashboard's buttons link to `/badges`.
+
+## The first set from April's sheets
+
+Added 23 December 2026 (#407). April designed the sheets, and Sev approved this set and its artwork on 23 December 2026; April's own review is still to come. Each icon is redrawn by hand (`tools/art/README.md`). The nine earlier badges keep their images, labels, ids and rules.
+
+| id | Rule | Reads | On record since |
+|---|---|---|---|
+| ai-worker | 1,000 counted calls | the ledger and the journal | the first call |
+| image-generator, video-generator, voice-generator, transcribe-bot | a counted call of that kind | `usage.media_kind`, which the gateway sets from the answer it relayed | the release that brought media units (13 December 2026); a recording of unknown length, this release (ADR 0014) |
+| cuda-runner | an NVIDIA GPU, and a counted call | the card: `gpu_vendor`; on a card from an older agent, a GPU named on Linux or Windows, where nvidia-smi was the one source | the first enrollment |
+| multi-gpu-operator | two or more GPUs, and a counted call | the card's count, read as the shared totals read it | the first enrollment |
+| memory-contributor | 64 GB of memory or more, and a counted call | the card's figure: 64, or 62 on Linux | the first enrollment |
+| seed-recruiter, network-weaver, growth-ambassador | 3, 10 and 15 activated referrals | `boxes.referred_by`, counted as Friend Bringer counts it | the invite link (13 December 2026) |
+
+- **Dates.** Each badge dates from the moment its rule was first met. A hardware badge needs two facts, so it dates from the later: the Confirm of the first enrollment whose card shows the hardware, or the first counted call. Hardware that arrived with a later card dates from the check that found it. The start sweep awards what the records already show.
+- **Memory.** The Linux kernel keeps some memory back and reports the rest, so a Linux computer with 64 GB fitted shows 62 or 63 GB on its card. It counts from 62; macOS and Windows count from 64.
+- **GPU errors.** nvidia-smi can print an error in place of a list, and agents up to 0.1.21 sent that text as a GPU. CUDA Runner and Multi-GPU Operator count the GPUs left once those texts are out (`proto.NVIDIAError`). From 0.1.22 the agent drops them, and all output of an nvidia-smi that exits with an error. GPU Contributor's rule stays as it was.
+- **Words.** A counted call is one made with a key other than the box's own, the owner key its producer got at enrollment. The sentences say that and no more: a producer who calls their own box with a second key counts too, and the gateway cannot tell.
+- **Recordings.** A transcription counts once the gateway sees a transcript, with or without a length. Two kinds stay off the record: streamed transcripts and JSON answers over 1 MiB, which the gateway cannot check. Rows from before this release with no length carry no kind, and what they were cannot be recovered.
+- **Left out.** Compute Novice has Compute Provider's rule, the first counted call. Compute Pooler needs a record of which calls the pool sent, and the ledger row is the same for a pool call and a direct one. RDNA Runner and Xe Runner need an AMD or Intel GPU the agent detected, and the agent looks for NVIDIA's on Linux and Windows and reads a Mac's by name alone. Performance badges wait for the new score (#392).
+- **Media badges and stickers.** A sticker says what a box can do now and goes when the box stops offering it. A media badge says the box did it, with the day, and stays. Stickers have cut corners, a dithered ground and a bold label, and stand under "Can do"; badges are square and stand under "Badges".
+- **Stickers.** Chat Buddy, Pixel Creator, Sound Crafter and Film Maker replace the four 98 designs. Ids, file names, sizes, labels and meaning stay, so cards, the README and embedded images show the new art.
+- **Reads.** The rules run after every served call on the store's one connection, so the gateway keeps a tally of each box's counted calls in memory (`internal/gateway/tallies.go`): when the earliest 1,000 finished, and the first of each media kind. It walks a box's calls once after it starts, 5,000 at a time, and then reads only the journal rows written since the last check. A check after a call reads one page at most, about 4 ms. The start sweep reads on to the end, and the 10-minute sweep picks up whatever a check missed. The recruiting rules read each friend's tally, and wait while one is still being read, so their dates are right.
+- **Transcribe Bot's B.** The label font's B reads as a G in "Bot". That label sets a B with square corners. The nine earlier badges keep the font's.
+- **Many badges.** A card shows 8 badges and a leaderboard row 6 icons. A box that holds more shows the first by `show_order`, still in award order, then a link, "+4 more", to its hero profile, which shows every badge. The order puts the Foundation's badges first, then Genesis Member, then the hardest to come by; a badge that another on the same count goes beyond comes after it. A player's class on the leaderboard comes from the same badges as before.
 
 ## Calls made for Sev to check
 

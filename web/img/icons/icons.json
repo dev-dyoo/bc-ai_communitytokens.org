@@ -54,5 +54,93 @@
     "source": "/img/icons/eow-logo.png",
     "master": "/img/icons/eow-logo-24.png",
     "prompt_sha256": "supplied"
+  },
+  {
+    "id": "robot",
+    "group": "mascots",
+    "alt": "Pixel robot head with a green smile",
+    "source": "/img/icons/robot.png",
+    "master": "/img/icons/robot-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "picture",
+    "group": "tools",
+    "alt": "Pixel framed picture of a mountain, with a gold spark",
+    "source": "/img/icons/picture.png",
+    "master": "/img/icons/picture-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "film-frame",
+    "group": "tools",
+    "alt": "Pixel strip of film with a play mark",
+    "source": "/img/icons/film-frame.png",
+    "master": "/img/icons/film-frame-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "sound-wave",
+    "group": "tools",
+    "alt": "Pixel sound wave with green tips",
+    "source": "/img/icons/sound-wave.png",
+    "master": "/img/icons/sound-wave-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "transcript",
+    "group": "data",
+    "alt": "Pixel page with a sound wave above lines of writing",
+    "source": "/img/icons/transcript.png",
+    "master": "/img/icons/transcript-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "lightning-bolt",
+    "group": "compute",
+    "alt": "Pixel gold lightning bolt",
+    "source": "/img/icons/lightning-bolt.png",
+    "master": "/img/icons/lightning-bolt-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "gpu-trio",
+    "group": "compute",
+    "alt": "Pixel trio of graphics cards joined by a line",
+    "source": "/img/icons/gpu-trio.png",
+    "master": "/img/icons/gpu-trio-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "memory-module",
+    "group": "compute",
+    "alt": "Pixel memory module with gold contacts",
+    "source": "/img/icons/memory-module.png",
+    "master": "/img/icons/memory-module-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "seedling",
+    "group": "contribution",
+    "alt": "Pixel seedling growing from a mound of earth",
+    "source": "/img/icons/seedling.png",
+    "master": "/img/icons/seedling-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "linked-computers",
+    "group": "network",
+    "alt": "Pixel trio of computers joined by a line",
+    "source": "/img/icons/linked-computers.png",
+    "master": "/img/icons/linked-computers-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "people-star",
+    "group": "people",
+    "alt": "Pixel group of three people, a gold star over the middle one",
+    "source": "/img/icons/people-star.png",
+    "master": "/img/icons/people-star-24.png",
+    "prompt_sha256": "hand-drawn"
   }
 ]

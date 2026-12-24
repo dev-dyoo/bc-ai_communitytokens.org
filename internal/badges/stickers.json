@@ -3,7 +3,7 @@
     "id": "modality-text",
     "modality": "text",
     "label": "Text",
-    "lines": ["TEXT 98", "CHAT NOW"],
+    "lines": ["Chat", "Buddy"],
     "alt": "Text chat",
     "description": "Answers text prompts and chat conversations.",
     "capabilities": ["chat"]
@@ -12,7 +12,7 @@
     "id": "modality-images",
     "modality": "images",
     "label": "Images",
-    "lines": ["PIXELS!", "PAINT 98"],
+    "lines": ["Pixel", "Creator"],
     "alt": "Image generation",
     "description": "Generates pictures from text prompts.",
     "capabilities": ["images"]
@@ -21,7 +21,7 @@
     "id": "modality-audio",
     "modality": "audio",
     "label": "Audio",
-    "lines": ["AUDIO FX", "WAV 98"],
+    "lines": ["Sound", "Crafter"],
     "alt": "Audio speech and transcription",
     "description": "Transcribes recordings and speaks text aloud.",
     "capabilities": ["speech", "transcriptions"]
@@ -30,7 +30,7 @@
     "id": "modality-video",
     "modality": "video",
     "label": "Video",
-    "lines": ["VHS 98", "TAPE REC"],
+    "lines": ["Film", "Maker"],
     "alt": "Video generation",
     "description": "Generates short video clips when a box runs a video engine.",
     "capabilities": ["videos"]

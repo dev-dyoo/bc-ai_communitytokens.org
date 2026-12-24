@@ -1,6 +1,7 @@
 package hw
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"strings"
@@ -119,6 +120,33 @@ func TestParseLinuxMultiGPU(t *testing.T) {
 	// Missing or unparseable VRAM omits the GB suffix without dropping the GPU name.
 	if g := ParseLinux(cpu, mem, "Tesla T4, [N/A]\n"); g.GPU != "Tesla T4" {
 		t.Fatalf("unparseable VRAM: got %q, want %q", g.GPU, "Tesla T4")
+	}
+}
+
+// TestNVIDIAErrors: what nvidia-smi says in place of a list names no GPU, on Linux and on Windows, and
+// its output counts for nothing when it exits with an error. A working GPU beside a lost one stays.
+func TestNVIDIAErrors(t *testing.T) {
+	for _, text := range []string{
+		"No devices were found\n",
+		"NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running.\n",
+		"Failed to initialize NVML: Driver/library version mismatch\nNVML library version: 550.120\n",
+		"Failed to initialize NVML: Unknown Error\r\n",
+		"Unable to determine the device handle for GPU 0000:01:00.0: Unknown Error\n",
+	} {
+		for os, got := range map[string]proto.Hardware{"Linux": ParseLinux("", "", text), "Windows": ParseWindows("", 0, text)} {
+			if got != (proto.Hardware{}) {
+				t.Errorf("%s, %q: %+v, want no GPU", os, text, got)
+			}
+		}
+	}
+	if got := ParseLinux("", "", "NVIDIA GeForce RTX 3090, 24576 MiB\nUnable to determine the device handle for GPU 0000:01:00.0: Unknown Error\n"); got.GPUCount != 1 || got.GPU != "NVIDIA GeForce RTX 3090 (24 GB)" {
+		t.Errorf("one GPU lost: %+v, want the other alone", got)
+	}
+	if got := smiOutput([]byte("NVIDIA GeForce RTX 3090, 24576 MiB\n"), errors.New("exit status 9")); got != "" {
+		t.Errorf("the output of a failed nvidia-smi reads %q", got)
+	}
+	if got := smiOutput([]byte("Tesla T4, 15360 MiB\n"), nil); got != "Tesla T4, 15360 MiB\n" {
+		t.Errorf("the output of nvidia-smi reads %q", got)
 	}
 }
 
