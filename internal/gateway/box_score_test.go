@@ -107,7 +107,8 @@ func TestScore(t *testing.T) {
 	}
 }
 
-// TestSizePart (#408): a chat model's size counts in "auto", read from the card, then from the name.
+// TestSizePart (#408): a chat model's size counts in "auto", read from the card, then from the name,
+// then from the model catalog under the exact name it lists.
 func TestSizePart(t *testing.T) {
 	for _, tc := range []struct {
 		parameters, name string
@@ -115,7 +116,8 @@ func TestSizePart(t *testing.T) {
 	}{
 		{"9.0B", "qwen3.5:9b-q4_K_M", 72}, {"56.8B", "qwen4:35b-a3b", 90}, {"999.89M", "gemma3:1b", 39}, {"", "gemma3:1b", 39},
 		{"", "gemma-4-e4b-it", 59.8}, {"", "qwen4-35b-a3b", 90}, {"", "qwen2.5:7b", 68.2}, {"", "mixtral-8x7b-instruct", 90}, {"", "gemma3:270m", 19.4},
-		{"", "tiny-0.01b", 10}, {"", "Warden", 70}, {"", "meta/muse-glimmer-1.5", 70}, {"8x7B", "house", 70}, {"", "phi-4-4bit", 70},
+		{"", "tiny-0.01b", 10}, {"", "Warden", 70}, {"", "meta/muse-glimmer-1.5", 89.8}, {"", "Muse-Glimmer-1.5:latest", 89.8},
+		{"", "muse-glimmer-1.5-mini", 70}, {"", "my-muse-glimmer-1.5", 70}, {"", "flux-1-schnell", 70}, {"2.0B", "meta/muse-glimmer-1.5", 49.4}, {"8x7B", "house", 70}, {"", "phi-4-4bit", 70},
 	} {
 		if got := sizePart(proto.Model{Name: tc.name, Parameters: tc.parameters}); math.Abs(got-tc.want) > 0.1 {
 			t.Errorf("sizePart(%q, %q) = %.1f, want %.1f", tc.parameters, tc.name, got, tc.want)

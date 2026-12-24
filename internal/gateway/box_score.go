@@ -7,9 +7,13 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
+	"unicode"
 
 	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/recommend"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -25,7 +29,7 @@ const (
 	scoreEvery     = 15 * time.Second
 
 	sizeFull    = 90.0 // the size part that leaves a chat score as it is
-	sizeUnknown = 70.0 // the part of a model whose size neither its card nor its name gives
+	sizeUnknown = 70.0 // the part of a model whose size its card, its name and the catalog do not give
 	sizeLeast   = 10.0
 )
 
@@ -216,21 +220,61 @@ func (b *scoreBook) of(box, model, kind string) boxScore {
 // gemma-4-e4b-it, 8x7b.
 var sizeInName = regexp.MustCompile(`(?i)(?:^|[^a-z0-9.])(?:e|([0-9]+)x)?([0-9]+(?:\.[0-9]+)?)([bm])(?:$|[^a-z0-9])`)
 
+// sizeByName is the parameters of the model catalog's chat models, by each name it lists for one, in
+// the form of plainName.
+var sizeByName = sync.OnceValue(func() map[string]float64 {
+	out := map[string]float64{}
+	cat, err := recommend.DefaultCatalog()
+	if err != nil {
+		return out // the catalog is compiled in, and its own tests read it
+	}
+	for _, m := range cat.Models {
+		if !slices.Contains(m.Modalities, proto.CapChat) || m.ParamsTotalB <= 0 {
+			continue
+		}
+		for _, name := range m.AAMatchNames {
+			out[plainName(name)] = m.ParamsTotalB * 1e9
+		}
+	}
+	return out
+})
+
+// plainName is a model's name in small letters and digits alone, with no publisher ahead of it and no
+// "latest" tag: museglimmer15 for meta/Muse-Glimmer-1.5.
+func plainName(name string) string {
+	name = strings.ToLower(name[strings.LastIndex(name, "/")+1:])
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, strings.TrimSuffix(name, ":latest"))
+}
+
+// parametersOf is a model's number of parameters: from the card, then from the name, then from the
+// catalog when it lists that exact name. ok is false when none gives it.
+func parametersOf(m proto.Model) (n float64, ok bool) {
+	if n, ok = parameterCount(m.Parameters); ok {
+		return n, true
+	}
+	if s := sizeInName.FindStringSubmatch(m.Name); s != nil {
+		if n, ok = parameterCount(s[2] + s[3]); ok {
+			if times, err := strconv.ParseFloat(s[1], 64); err == nil && times > 0 {
+				n *= times
+			}
+			return n, true
+		}
+	}
+	n, ok = sizeByName()[plainName(m.Name)]
+	return n, ok
+}
+
 // sizePart is what a chat model's size is worth in "auto": 39 + 10.4 x log2 of its billions of
-// parameters, from sizeLeast to sizeFull. The size comes from the card, then from the name.
+// parameters, from sizeLeast to sizeFull.
 func sizePart(m proto.Model) float64 {
-	n, ok := parameterCount(m.Parameters)
+	n, ok := parametersOf(m)
 	if !ok {
-		s := sizeInName.FindStringSubmatch(m.Name)
-		if s == nil {
-			return sizeUnknown
-		}
-		if n, ok = parameterCount(s[2] + s[3]); !ok {
-			return sizeUnknown
-		}
-		if times, err := strconv.ParseFloat(s[1], 64); err == nil && times > 0 {
-			n *= times
-		}
+		return sizeUnknown
 	}
 	return min(max(39+10.4*math.Log2(n/1e9), sizeLeast), sizeFull)
 }
