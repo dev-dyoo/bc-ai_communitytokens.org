@@ -44,7 +44,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.22"
+	Version  = "0.1.23"
 	Revision = "dev"
 )
 
@@ -270,6 +270,8 @@ type Env struct {
 	Out        io.Writer                                     // status lines; nil is standard output
 	In         io.Reader                                     // the answer to "Share which model?"; nil takes model 1
 	HTTP       *http.Client                                  // calls to the gateway's API
+	Hub        string                                        // whose list of gateways the agent reads; "" is DefaultServer, and tests alone set another
+	Gateway    string                                        // the id on the hub's list that enroll joins, in place of a server's address
 	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, LM Studio, vLLM or llama-server, in that order, on their usual ports
 	Hardware   func(context.Context) (proto.Hardware, error) // nil is hw.Detect
 	Hostname   func() string                                 // nil is LocalHostName on macOS, os.Hostname elsewhere
@@ -882,6 +884,9 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
+	if env.Gateway != "" && server != "" {
+		return event.WithCode(event.CodeUsage, errors.New("name the gateway with one of --gateway and --server"))
+	}
 	if server == "" {
 		server = DefaultServer
 	}
@@ -899,6 +904,21 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if oldErr != nil && !errors.Is(oldErr, ErrNotEnrolled) {
 		return event.WithCode(event.CodeConfigInvalid,
 			fmt.Errorf("%w: fix the file and enroll again; it holds this computer's box token and producer controls", oldErr))
+	}
+	// The person chose the gateway: say its name and address before anything goes there. The code is
+	// redeemed at that address alone.
+	if env.Gateway != "" {
+		g, err := env.chosenGateway(ctx, env.Gateway)
+		if err != nil {
+			return err
+		}
+		server = g.URL
+		env.printf("Enrolling on %s at %s\n", g.Name, g.URL)
+	}
+	elsewhere := oldErr == nil && old.Server != server
+	if elsewhere {
+		env.printf("%s holds %s on %s. Enrolling on %s replaces it; to keep both, stop here and pass another --config.\n",
+			env.ConfigPath, old.Box, old.Server, server)
 	}
 
 	info, models, err := detectEngine(ctx, env, model)
@@ -984,9 +1004,10 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
 	switch {
+	case elsewhere: // a box token, saved or from the supervisor, goes to the server saved beside it alone
 	case env.Token != "":
 		body["box_token"] = env.Token
-	case oldErr == nil && old.Server == server && old.Token != "":
+	case oldErr == nil && old.Token != "":
 		body["box_token"] = old.Token
 	}
 	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
@@ -1844,7 +1865,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	}
 	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
-	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{
+	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: noRedirect}, HTTPHeader: http.Header{
 		"Authorization": {"Bearer " + r.cfg.Token}, "User-Agent": {"ct-agent/" + Version}}})
 	cancel()
 	if err != nil {

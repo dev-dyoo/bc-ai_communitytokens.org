@@ -240,12 +240,14 @@ func TestRunCommands(t *testing.T) {
 		code        int
 		out, errOut string
 	}{
-		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] [--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]", ""},
+		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL | --gateway ID] [--engine URL] [--model NAME] [--no-save-token] [--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]", ""},
 		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]", ""},
 		{[]string{"update", "--help"}, 0, "Usage: ct-agent update [--server URL] [--check] [--no-restart] [--json] [--config PATH]", ""},
 		{[]string{"recommend", "--help"}, 0, "Usage: ct-agent recommend [--modality NAME] [--json] [--config PATH]", ""},
+		{[]string{"gateways", "--help"}, 0, "Usage: ct-agent gateways [--json] [--config PATH]", ""},
 		{[]string{"help"}, 0, "127.0.0.1", ""},
-		{[]string{"version"}, 0, "ct-agent 0.1.22 (dev)\n", ""},
+		{[]string{"help"}, 0, "ct-agent gateways [--json]", ""},
+		{[]string{"version"}, 0, "ct-agent 0.1.23 (dev)\n", ""},
 		{[]string{}, 2, "", "Usage:"},
 		{[]string{"serve"}, 2, "", `unknown command "serve"`},
 		{[]string{"enroll"}, 2, "", "Usage: ct-agent enroll CODE"},
@@ -253,6 +255,7 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"configure", "extra"}, 2, "", "Usage: ct-agent configure"},
 		{[]string{"update", "extra"}, 2, "", "Usage: ct-agent update"},
 		{[]string{"recommend", "extra"}, 2, "", "Usage: ct-agent recommend"},
+		{[]string{"gateways", "extra"}, 2, "", "Usage: ct-agent gateways"},
 		{[]string{"run", "extra"}, 2, "", "Usage: ct-agent run"},
 		{[]string{"status", "--config", missing}, 1, "Not enrolled: no configuration at " + missing, ""},
 		{[]string{"configure", "--config", missing}, 1, "", "ct-agent: not enrolled: no configuration at " + missing},
