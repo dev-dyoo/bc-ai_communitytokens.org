@@ -34,7 +34,7 @@ const (
 	browserPrefix          = "browser:"
 	wasmPrefix             = "wasm:"
 	headerNodeKind         = "X-CT-Node-Kind"
-	headerExposeList       = "X-CT-Box, X-CT-Model, X-CT-Node-Kind"
+	headerExposeList       = "X-CT-Box, X-CT-Model, X-CT-Node-Kind, Retry-After"
 	unifiedOwnedBy         = "communitytokens"
 	nodeKindAny            = "any"
 	visionFailCooldown     = 2 * time.Minute // cooldown when a replica rejects an image_url chat call with 400/422
@@ -278,7 +278,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 	start := p.now()
 
 	hd := w.Header()
-	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
+	hd.Set("Access-Control-Allow-Origin", "*") // any web app, with a key and no browser credentials (ADR 0065)
 	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-CT-Node-Kind")
 	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 	hd.Set("Access-Control-Expose-Headers", headerExposeList)

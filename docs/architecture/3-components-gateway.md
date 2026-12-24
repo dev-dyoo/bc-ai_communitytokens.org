@@ -218,7 +218,8 @@ Every route the gateway serves. Hosts: **apex** is `communitytokens.org`; **box*
 | any | `/api/` (any other) | apex | none | inline, `internal/gateway/api.go:168` | JSON 404 "not found". |
 | any | `/internal/` and below | apex | none | `http.NotFound`, `internal/gateway/api.go:169` | 404 on the public listener, whatever the site serves. |
 | any | `/` (everything else) | apex | none | `site`, `internal/gateway/api.go:243`, then `web.Handler`, `web/web.go:65` | The landing page, the dashboard and their files; 404 for an unknown path, 405 for a method other than GET or HEAD. |
-| OPTIONS | any | box | none | `Proxy.ServeHTTP`, `internal/gateway/proxy.go:247-250` | CORS preflight: 204 with the CORS headers, before any box check. |
+| OPTIONS | any | box | none | `Proxy.ServeHTTP`, `internal/gateway/proxy.go:247-250` | CORS preflight: 204 with the CORS headers, before any box check. It allows the gateway's own site alone. |
+| OPTIONS | `/v1/` and below | apex and `gateway.<domain>` | none | `serveUnified`, `internal/gateway/unified.go` | CORS preflight: 204. The pool's `/v1` answers any origin, without browser credentials (ADR 0065). |
 | GET | `/` | box | none | `boxPage`, `internal/gateway/messenger.go:38` | The messenger page for this box; 404 "unknown box" for a name with no row. |
 | GET | `/_/status` | box | none | `boxPage`, `internal/gateway/messenger.go:60`, view at `internal/gateway/messenger.go:80` | Status, slots, in flight, queue, the answer cap as `max_tokens` and models, with `Cache-Control: no-store`. |
 | GET | `/_/site` | box | none | `boxPage`, `internal/gateway/messenger.go:70`, then `siteInfo`, `internal/gateway/api.go:1247` | The Donate link and the answer cap; the page cannot ask the apex cross-origin. |

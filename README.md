@@ -106,7 +106,7 @@ flowchart LR
     <td align="center" width="33%" valign="top">
       <img src="web/img/bunny.png" width="76" alt="AI User Bunny"><br>
       <strong>Use Public AI</strong><br><br>
-      Chat in <a href="https://communitytokens.org/messenger">Public AI Messenger</a> (1-on-1, voice, Co-Create rooms) or point any OpenAI SDK at <code>https://&lt;box&gt;.communitytokens.org/v1</code>.<br><br>
+      Chat in <a href="https://communitytokens.org/messenger">Public AI Messenger</a> (1-on-1, voice, Co-Create rooms) or point any OpenAI SDK at <code>https://gateway.communitytokens.org/v1</code>. Building a web app? See <a href="docs/web-apps.md">docs/web-apps.md</a>.<br><br>
       Supports chat, images, speech, transcription, video and MCP (<code>/mcp</code>): seven read-only directory tools for anyone, and approved community tools for a vouched key. Community tools run on Execution Nodes, behind one permission chain.
     </td>
   </tr>
