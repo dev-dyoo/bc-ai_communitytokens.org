@@ -12,7 +12,8 @@ import (
 // a square at 1000 units to the em, with the baseline row starting at -12. Each square is a pixel
 // of the label at 1x, so a glyph's pixels are its outline sampled at the centre of each square,
 // with no antialiasing. TestFontGrid checks that every outline point of the letters the labels use
-// lies within gridSlack units of a grid line, so no sample falls near an edge.
+// lies within gridSlack units of a grid line, so no sample falls near an edge, and holds R and the
+// hyphen, which the font draws off that grid, to the pixels they sample to.
 const (
 	gridPitch    = 92.0
 	gridBaseline = -12.0

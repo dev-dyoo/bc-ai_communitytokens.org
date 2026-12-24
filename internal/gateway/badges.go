@@ -27,7 +27,28 @@ const badgeSweepEvery = 10 * time.Minute
 
 // rule reports whether box b meets a rule badge's rule, given the badge's parameters p, and since
 // when. now is the hub's clock.
-type rule func(ctx context.Context, g *Gateway, b store.Box, p map[string]int, now time.Time) (time.Time, bool, error)
+type rule func(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, now time.Time) (time.Time, bool, error)
+
+// ruleBox is the box one check is about, with its number of counted calls once a rule has read it.
+// Several rules ask for it, and the read walks the box's calls, so a check makes it once.
+type ruleBox struct {
+	store.Box
+	counted int
+	known   bool
+}
+
+// nthCall is when b's n-th counted call finished, nil when it has not answered that many.
+func (b *ruleBox) nthCall(ctx context.Context, g *Gateway, n int) (*time.Time, error) {
+	if b.known && b.counted < n {
+		return nil, nil //nolint:nilnil // nil is the answer: there is no n-th call yet
+	}
+	count, nth, _, err := g.st.CountedCalls(ctx, b.Name, n)
+	if err != nil {
+		return nil, err
+	}
+	b.counted, b.known = count, true
+	return nth, nil
+}
 
 // rules holds the rule of every rule badge in the manifest, by badge id.
 var rules = map[string]rule{
@@ -37,6 +58,17 @@ var rules = map[string]rule{
 	"network-node":        onlineRule,
 	"public-ai-supporter": callsRule,
 	"friend-bringer":      referralRule,
+	"ai-worker":           callsRule,
+	"image-generator":     mediaRule(store.MediaKindImage),
+	"video-generator":     mediaRule(store.MediaKindVideo),
+	"voice-generator":     mediaRule(store.MediaKindSpeech),
+	"transcribe-bot":      mediaRule(store.MediaKindTranscription),
+	"cuda-runner":         hardwareRule(func(h proto.Hardware, _ map[string]int) bool { return hasNVIDIA(h) }),
+	"multi-gpu-operator":  hardwareRule(func(h proto.Hardware, p map[string]int) bool { n, _ := countHardwareGPUs(h); return n >= p["gpus"] }),
+	"memory-contributor":  hardwareRule(func(h proto.Hardware, p map[string]int) bool { return plausibleHardware(h).MemoryGB >= p["memory_gb"] }),
+	"seed-recruiter":      referralRule,
+	"network-weaver":      referralRule,
+	"growth-ambassador":   referralRule,
 }
 
 // checkBadges awards box every rule badge whose rule its records now meet. It skips a badge the box
@@ -72,13 +104,13 @@ func (g *Gateway) awardRules(ctx context.Context, name string) (string, error) {
 	for _, a := range rows {
 		held[a.Badge] = true
 	}
-	now := g.now()
+	now, rb := g.now(), &ruleBox{Box: b}
 	for _, bd := range badges.All() {
 		r := rules[bd.ID]
 		if bd.Kind != badges.KindRule || r == nil || held[bd.ID] {
 			continue
 		}
-		at, met, err := r(ctx, g, b, bd.Params, now)
+		at, met, err := r(ctx, g, rb, bd.Params, now)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", bd.ID, err)
 		}
@@ -98,8 +130,8 @@ func (g *Gateway) awardRules(ctx context.Context, name string) (string, error) {
 
 // callsRule: the box has answered p["calls"] counted calls, since the moment the last of those
 // finished.
-func callsRule(ctx context.Context, g *Gateway, b store.Box, p map[string]int, _ time.Time) (time.Time, bool, error) {
-	_, nth, _, err := g.st.CountedCalls(ctx, b.Name, p["calls"])
+func callsRule(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, _ time.Time) (time.Time, bool, error) {
+	nth, err := b.nthCall(ctx, g, p["calls"])
 	if err != nil || nth == nil {
 		return time.Time{}, false, err
 	}
@@ -108,7 +140,7 @@ func callsRule(ctx context.Context, g *Gateway, b store.Box, p map[string]int, _
 
 // genesisRule: the box was enrolled by the end of the date in p, Vancouver time; since it was
 // enrolled.
-func genesisRule(_ context.Context, _ *Gateway, b store.Box, p map[string]int, _ time.Time) (time.Time, bool, error) {
+func genesisRule(_ context.Context, _ *Gateway, b *ruleBox, p map[string]int, _ time.Time) (time.Time, bool, error) {
 	return b.CreatedAt, b.CreatedAt.Before(dayAfter(p)), nil
 }
 
@@ -118,11 +150,47 @@ func dayAfter(p map[string]int) time.Time {
 	return time.Date(p["year"], time.Month(p["month"]), p["day"]+1, 0, 0, 0, 0, vancouver)
 }
 
-// gpuRule: the box's card reports a GPU, by name or by its cores. It dates from the Confirm of the
-// first enrollment since the box was created whose card reported one; else from now, when the card
-// that reports it arrived.
-func gpuRule(ctx context.Context, g *Gateway, b store.Box, _ map[string]int, now time.Time) (time.Time, bool, error) {
-	if !reportsGPU(b.CardJSON) {
+// mediaRule: the box has answered a counted call of the media kind, as the gateway measured it on
+// the ledger row; since the first of those finished.
+func mediaRule(kind string) rule {
+	return func(ctx context.Context, g *Gateway, b *ruleBox, _ map[string]int, _ time.Time) (time.Time, bool, error) {
+		at, err := g.st.FirstMediaCall(ctx, b.Name, kind)
+		if err != nil || at == nil {
+			return time.Time{}, false, err
+		}
+		return *at, true, nil
+	}
+}
+
+// gpuRule: the box's card reports a GPU, by name or by its cores; since cardSince.
+func gpuRule(ctx context.Context, g *Gateway, b *ruleBox, _ map[string]int, now time.Time) (time.Time, bool, error) {
+	return cardSince(ctx, g, b, now, func(h proto.Hardware) bool { return strings.TrimSpace(h.GPU) != "" || h.GPUCores > 0 })
+}
+
+// hardwareRule: the hardware on the box's card, which the agent detected, passes has, and the box
+// has answered a counted call; since the later of cardSince and the first such call.
+func hardwareRule(has func(proto.Hardware, map[string]int) bool) rule {
+	return func(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, now time.Time) (time.Time, bool, error) {
+		since, met, err := cardSince(ctx, g, b, now, func(h proto.Hardware) bool { return has(h, p) })
+		if err != nil || !met {
+			return time.Time{}, false, err
+		}
+		first, err := b.nthCall(ctx, g, 1)
+		if err != nil || first == nil {
+			return time.Time{}, false, err
+		}
+		if first.After(since) {
+			since = *first
+		}
+		return since, true, nil
+	}
+}
+
+// cardSince reports whether the hardware on b's card passes has, and since when: the Confirm of the
+// first enrollment since the box was created whose card did; else from now, when the card that
+// does arrived or a sweep found it.
+func cardSince(ctx context.Context, g *Gateway, b *ruleBox, now time.Time, has func(proto.Hardware) bool) (time.Time, bool, error) {
+	if !cardHas(b.CardJSON, has) {
 		return time.Time{}, false, nil
 	}
 	es, err := g.st.ConfirmedEnrollments(ctx, b.Name)
@@ -131,24 +199,35 @@ func gpuRule(ctx context.Context, g *Gateway, b store.Box, _ map[string]int, now
 	}
 	for _, e := range es {
 		confirmed := e.ExpiresAt.Add(-enrollTTL) // Confirm opens a box token window of enrollTTL
-		if !confirmed.Before(b.CreatedAt) && reportsGPU(e.MachineJSON) {
+		if !confirmed.Before(b.CreatedAt) && cardHas(e.MachineJSON, has) {
 			return confirmed, true, nil
 		}
 	}
 	return now, true, nil
 }
 
-func reportsGPU(cardJSON string) bool {
+func cardHas(cardJSON string, has func(proto.Hardware) bool) bool {
 	var c proto.Card
-	if cardJSON == "" || json.Unmarshal([]byte(cardJSON), &c) != nil {
+	return cardJSON != "" && json.Unmarshal([]byte(cardJSON), &c) == nil && has(c.Hardware)
+}
+
+// hasNVIDIA reports whether the agent detected an NVIDIA GPU. Agents from before the card carried
+// gpu_vendor read a GPU on Linux and Windows from nvidia-smi alone, so a name on such a card says
+// NVIDIA; on a Mac it says nothing of the kind.
+func hasNVIDIA(h proto.Hardware) bool {
+	if strings.TrimSpace(h.GPU) == "" {
 		return false
 	}
-	return strings.TrimSpace(c.Hardware.GPU) != "" || c.Hardware.GPUCores > 0
+	if v := strings.TrimSpace(h.GPUVendor); v != "" {
+		return strings.EqualFold(v, "nvidia")
+	}
+	os := osFamily(h.OS)
+	return os == "Linux" || os == "Windows"
 }
 
 // onlineRule: the box's connections add up to p["hours"], an open one counted up to now; since the
 // moment the total reached it.
-func onlineRule(ctx context.Context, g *Gateway, b store.Box, p map[string]int, now time.Time) (time.Time, bool, error) {
+func onlineRule(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, now time.Time) (time.Time, bool, error) {
 	_, at, err := g.st.OnlineSeconds(ctx, b.Name, time.Duration(p["hours"])*time.Hour, now)
 	if err != nil || at == nil {
 		return time.Time{}, false, err
@@ -158,7 +237,7 @@ func onlineRule(ctx context.Context, g *Gateway, b store.Box, p map[string]int, 
 
 // referralRule: at least p["referrals"] boxes enrolled through b's invite link have answered a
 // counted call, since the moment the p["referrals"]-th such box finished its first counted call.
-func referralRule(ctx context.Context, g *Gateway, b store.Box, p map[string]int, _ time.Time) (time.Time, bool, error) {
+func referralRule(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, _ time.Time) (time.Time, bool, error) {
 	_, nth, err := g.st.ActivatedReferrals(ctx, b.Name, p["referrals"])
 	if err != nil || nth == nil {
 		return time.Time{}, false, err

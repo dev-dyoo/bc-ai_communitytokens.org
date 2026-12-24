@@ -60,6 +60,116 @@
     "params": {"referrals": 1}
   },
   {
+    "id": "ai-worker",
+    "label": "AI Worker",
+    "lines": ["AI", "Worker"],
+    "icon": "robot",
+    "theme": "cobalt",
+    "kind": "rule",
+    "how_earned": "The box has answered 1,000 calls from other people.",
+    "params": {"calls": 1000}
+  },
+  {
+    "id": "image-generator",
+    "label": "Image Generator",
+    "lines": ["Image", "Generator"],
+    "icon": "picture",
+    "theme": "teal",
+    "kind": "rule",
+    "how_earned": "The box made its first picture for someone else.",
+    "params": {}
+  },
+  {
+    "id": "video-generator",
+    "label": "Video Generator",
+    "lines": ["Video", "Generator"],
+    "icon": "film-frame",
+    "theme": "purple",
+    "kind": "rule",
+    "how_earned": "The box made its first video for someone else.",
+    "params": {}
+  },
+  {
+    "id": "voice-generator",
+    "label": "Voice Generator",
+    "lines": ["Voice", "Generator"],
+    "icon": "sound-wave",
+    "theme": "purple",
+    "kind": "rule",
+    "how_earned": "The box read text aloud for someone else for the first time.",
+    "params": {}
+  },
+  {
+    "id": "transcribe-bot",
+    "label": "Transcribe Bot",
+    "lines": ["Transcribe", "Bot"],
+    "icon": "transcript",
+    "theme": "cobalt",
+    "kind": "rule",
+    "how_earned": "The box turned a recording into text for someone else for the first time.",
+    "params": {}
+  },
+  {
+    "id": "cuda-runner",
+    "label": "CUDA Runner",
+    "lines": ["CUDA", "Runner"],
+    "icon": "lightning-bolt",
+    "theme": "purple",
+    "kind": "rule",
+    "how_earned": "The box has an NVIDIA graphics card and has answered a call from someone else.",
+    "params": {}
+  },
+  {
+    "id": "multi-gpu-operator",
+    "label": "Multi-GPU Operator",
+    "lines": ["Multi-GPU", "Operator"],
+    "icon": "gpu-trio",
+    "theme": "cobalt",
+    "kind": "rule",
+    "how_earned": "The box has two or more graphics processors and has answered a call from someone else.",
+    "params": {"gpus": 2}
+  },
+  {
+    "id": "memory-contributor",
+    "label": "Memory Contributor",
+    "lines": ["Memory", "Contributor"],
+    "icon": "memory-module",
+    "theme": "purple",
+    "kind": "rule",
+    "how_earned": "The box's card shows 64 GB of memory or more, and the box has answered a call from someone else.",
+    "params": {"memory_gb": 64}
+  },
+  {
+    "id": "seed-recruiter",
+    "label": "Seed Recruiter",
+    "lines": ["Seed", "Recruiter"],
+    "icon": "seedling",
+    "theme": "teal",
+    "kind": "rule",
+    "how_earned": "Three computers that joined through this box's invite link have each answered a call from someone else.",
+    "params": {"referrals": 3}
+  },
+  {
+    "id": "network-weaver",
+    "label": "Network Weaver",
+    "lines": ["Network", "Weaver"],
+    "icon": "linked-computers",
+    "theme": "purple",
+    "kind": "rule",
+    "how_earned": "Ten computers that joined through this box's invite link have each answered a call from someone else.",
+    "params": {"referrals": 10}
+  },
+  {
+    "id": "growth-ambassador",
+    "label": "Growth Ambassador",
+    "lines": ["Growth", "Ambassador"],
+    "icon": "people-star",
+    "theme": "cobalt",
+    "kind": "rule",
+    "how_earned": "Fifteen computers that joined through this box's invite link have each answered a call from someone else.",
+    "params": {"referrals": 15}
+  },
+  {
     "id": "eow-founder",
     "label": "EoW Founder",
     "lines": ["EoW", "Founder"],
