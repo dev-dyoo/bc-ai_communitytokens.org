@@ -316,28 +316,37 @@ put_copy() { # put_copy DIR: install the parts DIR holds, and start the timer th
 	fi
 }
 
-install_copy() { # install_copy DIR: the uploaded parts, or the earlier ones again when one is bad
-	local dir=$1 f dest
+replace_copy() { # replace_copy DIR: put the parts DIR holds, or the earlier ones again when one is bad
+	local dir=$1 f dest any=0
+	for f in ${COPY_FILES}; do
+		if [[ -f "${dir}/${f}" ]]; then any=1; fi
+	done
+	if [[ "${any}" = 0 ]]; then return 0; fi # a release from before the nightly copy: the installed one stays
+	if [[ -f "${dir}/ct-backup.sh" ]] && ! bash -n "${dir}/ct-backup.sh"; then
+		say "ct-backup.sh does not parse"
+		return 1
+	fi
+	install -d -m 0700 -o root -g root "${job_dir}/before-copy" || return 1
+	for f in ${COPY_FILES} backup.env; do
+		dest=$(copy_dest "${f}")
+		if [[ -f "${dest}" ]]; then install -m 0644 -o root -g root "${dest}" "${job_dir}/before-copy/${f}" || return 1; fi
+	done
+	if put_copy "${dir}"; then return 0; fi
+	say "putting back the nightly copy's earlier files"
+	put_copy "${job_dir}/before-copy" || say "could not put all of them back"
+	return 1
+}
+
+install_copy() { # install_copy DIR: the uploaded parts, which must all be there
+	local dir=$1 f
 	for f in ${COPY_FILES} backup.env; do
 		if [[ ! -s "${dir}/${f}" ]]; then
 			say "the upload has no ${f}"
 			return 1
 		fi
 	done
-	if ! bash -n "${dir}/ct-backup.sh"; then
-		say "ct-backup.sh does not parse"
-		return 1
-	fi
 	install -d -m 0755 -o root -g root "${CT_ETC}" || return 1
-	install -d -m 0700 -o root -g root "${dir}/before-copy" || return 1
-	for f in ${COPY_FILES} backup.env; do
-		dest=$(copy_dest "${f}")
-		if [[ -f "${dest}" ]]; then install -m 0644 -o root -g root "${dest}" "${dir}/before-copy/${f}" || return 1; fi
-	done
-	if put_copy "${dir}"; then return 0; fi
-	say "putting back the nightly copy's earlier files"
-	put_copy "${dir}/before-copy" || say "could not put all of them back"
-	return 1
+	replace_copy "${dir}"
 }
 
 as_caddy() {
@@ -624,7 +633,7 @@ rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to
 	restore_config "${previous}/config"
 	restart_gateway
 	healthy "${previous}" || die "the previous release ${previous} is not healthy either"
-	(put_copy "${previous}/config") ||
+	(replace_copy "${previous}/config") ||
 		say "WARNING: the nightly copy to S3 was not put back (the reason is above); see remote.sh status"
 	say "rolled back to ${previous}; ${current} is now the previous release, so a second rollback returns to it"
 }

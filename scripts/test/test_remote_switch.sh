@@ -455,6 +455,10 @@ FAIL_SYSTEMCTL=ct-backup.timer on_host "${h}" "" job 20261224T000104Z-rollback r
 got=$(verdict "${h}" 20261224T000104Z-rollback)
 current=$(readlink "${h}/opt/ct")
 check "a rollback succeeds when the nightly copy cannot be put back" "0 ${live}" "${got} ${current}"
+printf 'broken\n' >"${back}/config/ct-backup.service"
+mkdir -p "${h}/jobs/20261224T000105Z-rollback"
+on_host "${h}" "" job 20261224T000105Z-rollback rollback "${live}" || true
+expect_copy "a rollback to a release with a broken copy job keeps the one installed" "${h}" "eeeeeee eeeeeee eeeeeee fffffff" eeeeeee
 
 # What status says about the last copy.
 says() { # says NAME TEXT [ENV=VALUE...]: status prints TEXT
