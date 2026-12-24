@@ -28,17 +28,20 @@ heartbeat gives a city as free text and no position.
   as it was.
 - **The dashboard's `connect-src` names the opted-in peers**: enabled ones, the
   first 20 by id. Other pages keep their policy. A peer's address is a scheme, a
-  host of letters, digits, hyphens and dots, and a port, checked at enrollment,
-  at each heartbeat and again when the header is written. A peer that joins
+  host of letters, digits, hyphens and dots, and a port, checked at enrollment
+  and again when the header is written. It is the address the hub's steward
+  approved: a heartbeat that names another is refused, and `admin gateway-url`
+  alone moves a peer (ADR 0063). A peer that joins or moves
   after the page opened is on the map within 15 seconds, and its boxes can be
   read after a reload.
 - **A gateway declares its place in degrees.** `ct-gateway beacon enroll` takes
   `--lat` and `--lon`; the beacon's config keeps them and the signed heartbeat
   carries them as optional numbers. An older beacon leaves them out, and an
   older hub ignores them. The hub's own place is a setting,
-  `admin gateway-place "PLACE" LAT LON`. A latitude outside -90 to 90, a
-  longitude outside -180 to 180, or one without the other is refused, and a
-  heartbeat that holds such a place is refused whole.
+  `admin gateway-place "PLACE" LAT LON`. Its text is also the place of the
+  gateway's own entry on the enrollment form and in `ct-agent gateways`. A
+  latitude outside -90 to 90, a longitude outside -180 to 180, or one without the
+  other is refused, and a heartbeat that holds such a place is refused whole.
 - **A place is never worked out from its text.** A gateway that declares none is
   drawn in a strip beside the map.
 - **A peer is untrusted.** The page takes at most 1 MiB from it, waits at most 5
@@ -76,8 +79,8 @@ heartbeat gives a city as free text and no position.
   route its own dashboard polls.
 - A peer on an older version has no open list. Its cluster shows the totals and
   says its boxes could not be read.
-- An opted-in peer decides which address the page reads. The policy bounds that
-  to its own declared origin, and `admin disable-gateway` removes it.
+- The page reads a peer at its approved address alone. A steward who approves a
+  wrong address points the page at it, and `admin disable-gateway` removes it.
 - Two gateways in one city are drawn apart so that each has room for its boxes.
   On the world the shift is a few pixels, and a line joins a mark that moved to
   its place.

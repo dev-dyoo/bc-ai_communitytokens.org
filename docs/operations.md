@@ -544,24 +544,35 @@ new release stays in place, and the log says which check failed. See that the
 address leads to the server and that ports 80 and 443 are open, then deploy
 again. `deploy/deploy.sh --target NAME --status` shows the state of the server.
 
-### 6. Enroll at the hub
+### 6. Set the places and enroll at the hub
 
-This lists the gateway on the hub's dashboard. The first command makes a
-one-time invite at the hub, tied to that id and that address together, and the
-pipe hands it over without showing it. The hub holds the cities' ids, so an
-invite without `--id` cannot enroll one:
+First each gateway declares its own place: a text, degrees north and degrees
+east. Its own dashboard and enrollment form show it on their next read, and
+`ct-agent gateways` shows the hub's:
+
+```sh
+deploy/admin.sh gateway-place "Vancouver, BC" 49.28 -123.12
+deploy/admin.sh --target frankfurt gateway-place "Frankfurt, Germany" 50.11 8.68
+deploy/admin.sh --target singapore gateway-place "Singapore" 1.35 103.82
+```
+
+Then enroll the two cities, which lists them on the hub. The first command of
+each pair makes a one-time invite at the hub, tied to that id and that address
+together, and the pipe hands it over without showing it. The hub holds the
+cities' ids, so an invite without `--id` cannot enroll one. `--location`, `--lat`
+and `--lon` are the place the heartbeat carries to the hub, the same as above:
 
 ```sh
 deploy/admin.sh gateway-invite "Frankfurt Community Gateway" \
   --id frankfurt --url https://frankfurt.communitytokens.org |
   deploy/admin.sh --target frankfurt beacon enroll --invite-stdin --opt-in-dashboard \
     --id frankfurt --name "Frankfurt Community Gateway" \
-    --url https://frankfurt.communitytokens.org --location "Frankfurt, Germany"
+    --url https://frankfurt.communitytokens.org --location "Frankfurt, Germany" --lat 50.11 --lon 8.68
 deploy/admin.sh gateway-invite "Singapore Community Gateway" \
   --id singapore --url https://singapore.communitytokens.org |
   deploy/admin.sh --target singapore beacon enroll --invite-stdin --opt-in-dashboard \
     --id singapore --name "Singapore Community Gateway" \
-    --url https://singapore.communitytokens.org --location "Singapore"
+    --url https://singapore.communitytokens.org --location "Singapore" --lat 1.35 --lon 103.82
 deploy/admin.sh gateways
 deploy/admin.sh gateway-invites
 ```
@@ -577,7 +588,10 @@ deploy restarts it. `deploy/admin.sh --target NAME beacon leave` takes the
 gateway off the dashboard. The config with its key is
 `/var/lib/ct-beacon/constellation-beacon.json` on the server, and it is outside
 the nightly copy: on a new server, remove the gateway at the hub with
-`deploy/admin.sh remove-gateway NAME` and enroll again.
+`deploy/admin.sh remove-gateway NAME` and enroll again. An enrolled gateway's
+place at the hub is `location`, `lat` and `lon` in that config, and the next
+heartbeat carries a change. A gateway with no `lat` and `lon` is drawn beside
+the map.
 
 ### 7. Check it
 
@@ -592,11 +606,15 @@ the nightly copy: on a new server, remove the gateway at the hub with
 
 2. `deploy/deploy.sh --target NAME --status` shows the last copy, and
    `heartbeat to hub: active`.
-3. Make a producer invite with `deploy/admin.sh --target NAME invite "NOTE"`,
+3. `ct-agent gateways` lists the three gateways, each with its place. On
+   `https://communitytokens.org/dashboard` zoom out to see them on the map, then
+   go to Frankfurt and to Singapore: the page reads their boxes from the address
+   the hub approved.
+4. Make a producer invite with `deploy/admin.sh --target NAME invite "NOTE"`,
    and enroll a computer at the gateway's address. The command on the page
    names that gateway in `CT_SERVER`. An invite works at the gateway that made
    it.
-4. Mark the gateway as running in `docs/architecture/1-system-context.md` and
+5. Mark the gateway as running in `docs/architecture/1-system-context.md` and
    `docs/architecture/4-deployment.md`.
 
 ### Another city

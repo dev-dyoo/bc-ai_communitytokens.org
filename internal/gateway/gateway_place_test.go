@@ -293,6 +293,40 @@ func TestDashboardPolicy(t *testing.T) {
 	check("a stored address that is refused", append(twenty[1:], "https://peer-21.example.org")...)
 }
 
+// TestDashboardReadsTheApprovedAddress: the address the page may read a peer's boxes from is the one
+// the hub's steward approved, and the one the list gives the page. A heartbeat that names another is
+// refused and changes neither, and after gateway-url both are the new address alone.
+func TestDashboardReadsTheApprovedAddress(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	p := enrollPlacePeer(t, e, "frankfurt", "https://frankfurt.example.org")
+	beat := func(origin string) apiResp {
+		t.Helper()
+		return p.beat(t, fmt.Sprintf(`{"gateway_id":"frankfurt","name":"Frankfurt","public_url":%q,"opt_in_dashboard":true,"timestamp":%d}`, origin, fc.Now().Unix()))
+	}
+	check := func(what, want string) {
+		t.Helper()
+		fc.Advance(2 * time.Second)
+		var v ConstellationView
+		e.do("GET", "/api/constellation", nil).want(t, 200).decode(t, &v)
+		_, policy, _ := strings.Cut(e.do("GET", "/dashboard", nil).hdr.Get("Content-Security-Policy"), "connect-src ")
+		policy, _, _ = strings.Cut(policy, ";")
+		if v.Gateways[1].PublicURL != want || policy != "'self' https://*.communitytokens.org "+want {
+			t.Errorf("%s: the list gives %s and the page may read %s, want %s", what, v.Gateways[1].PublicURL, policy, want)
+		}
+	}
+	beat("https://frankfurt.example.org").want(t, 200)
+	check("the address the invite was made for", "https://frankfurt.example.org")
+	beat("https://elsewhere.example.org").wantError(t, http.StatusForbidden, "gateway-url")
+	check("after a heartbeat that names another", "https://frankfurt.example.org")
+	e.mustAdmin("gateway-url", "frankfurt", "https://new.example.org")
+	check("after the steward's move", "https://new.example.org")
+	beat("https://frankfurt.example.org").wantError(t, http.StatusForbidden, "gateway-url")
+	check("after a heartbeat from the old address", "https://new.example.org")
+	beat("https://new.example.org").want(t, 200)
+	check("after one from the new address", "https://new.example.org")
+}
+
 // TestConstellationURLHost: a public address is a plain host name: letters, digits, hyphens and dots.
 func TestConstellationURLHost(t *testing.T) {
 	for _, c := range [][2]string{
