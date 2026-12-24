@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Amended by ADR 0063: the hub's steward approves each gateway's address, and a heartbeat cannot change it.
 
 ## Context
 

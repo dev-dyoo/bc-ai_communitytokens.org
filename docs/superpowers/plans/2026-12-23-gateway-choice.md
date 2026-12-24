@@ -19,7 +19,7 @@
 
 ## Tasks
 
-- [ ] **1. The hub ties addresses.** `internal/store/constellation.go` (an added column with a default), `internal/gateway/constellation.go`, `admin.go`, `deploy/admin.sh` usage. Tests first: matching, other host, other port, other scheme, an old invite, a heartbeat that changes the address, a steward's move.
-- [ ] **2. The agent lists and enrolls.** A new `internal/agent/gateways.go`, `cmd/ct-agent/main.go`, `Version` to 0.1.23 with its test. Tests first: unknown id, offline gateway, http entry, entry with a path or user, redirect from the hub and from the gateway, oversized answer, hostile names, both flags together, the token staying with its server.
-- [ ] **3. The page.** The enrollment form in `web/`, with browser tests for one gateway, three gateways and a failed list.
-- [ ] **4. Docs.** ADR 0063 with the threats considered, `README.md`, `docs/architecture/5-*` or the page that covers enrollment.
+- [x] **1. The hub ties addresses.** `internal/store/constellation.go` (an added column with a default), `internal/gateway/constellation.go`, `admin.go`, `deploy/admin.sh` usage. Tests first: matching, other host, other port, other scheme, an old invite, a heartbeat that changes the address, a steward's move.
+- [x] **2. The agent lists and enrolls.** A new `internal/agent/gateways.go`, `cmd/ct-agent/main.go`, `Version` to 0.1.23 with its test. Tests first: unknown id, offline gateway, http entry, entry with a path or user, redirect from the hub and from the gateway, oversized answer, hostile names, both flags together, the token staying with its server.
+- [x] **3. The page.** The enrollment form in `web/`, with browser tests for one gateway, three gateways and a failed list.
+- [x] **4. Docs.** ADR 0063 with the threats considered, `README.md`, `docs/architecture/5-*` or the page that covers enrollment.
