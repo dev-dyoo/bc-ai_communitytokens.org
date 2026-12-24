@@ -891,7 +891,6 @@ a.gateway-option .gateway-name {
 
 .gateway-host {
   font-family: var(--mono);
-  font-size: 0.9rem;
 }
 
 .gateway-chosen {
