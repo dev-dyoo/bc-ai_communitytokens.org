@@ -14,7 +14,7 @@ import (
 )
 
 // design is the set in docs/design/2026-12-11-badges-design.md, in its order, with the parameters
-// the rules read: the nine first badges, and before the Foundation's the eleven of issue #407.
+// the rules read: the nine first badges, and before the Foundation's the eleven of issue #407 and the three of #392.
 var design = []struct {
 	id, label, kind, howEarned string
 	params                     map[string]int
@@ -36,6 +36,9 @@ var design = []struct {
 	{"seed-recruiter", "Seed Recruiter", KindRule, "Three computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 3}},
 	{"network-weaver", "Network Weaver", KindRule, "Ten computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 10}},
 	{"growth-ambassador", "Growth Ambassador", KindRule, "Fifteen computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 15}},
+	{"speed-tuner", "Speed Tuner", KindRule, "Of the box's last 100 answered chats with a token count, at least 90 took 10 seconds or less for a standard answer of 300 tokens. The chats came from at least three keys other than its own.", map[string]int{"calls": 100, "quick": 90, "keys": 3, "seconds": 10}},
+	{"clean-streak", "Clean Streak", KindRule, "The box answered 100 calls in a row with no failure of its own between them. The calls came from at least three keys other than its own.", map[string]int{"calls": 100, "keys": 3}},
+	{"uptime-hero", "Uptime Hero", KindRule, "The box was connected for at least 95% of the time over 7 days in a row.", map[string]int{"days": 7, "percent": 95}},
 	{"eow-founder", "EoW Founder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"eow-member", "EoW Member", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"community-builder", "Community Builder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
@@ -101,6 +104,8 @@ func TestShowOrder(t *testing.T) {
 		{"ai-worker", "public-ai-supporter", "compute-provider"},
 		{"growth-ambassador", "network-weaver", "seed-recruiter", "friend-bringer"},
 		{"multi-gpu-operator", "cuda-runner", "gpu-contributor"},
+		{"clean-streak", "public-ai-supporter"},
+		{"uptime-hero", "network-node"},
 	} {
 		for i := range len(chain) - 1 {
 			if ShowOrder(chain[i]) >= ShowOrder(chain[i+1]) {

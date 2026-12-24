@@ -170,6 +170,36 @@
     "params": {"referrals": 15}
   },
   {
+    "id": "speed-tuner",
+    "label": "Speed Tuner",
+    "lines": ["Speed", "Tuner"],
+    "icon": "speed-gauge",
+    "theme": "teal",
+    "kind": "rule",
+    "how_earned": "Of the box's last 100 answered chats with a token count, at least 90 took 10 seconds or less for a standard answer of 300 tokens. The chats came from at least three keys other than its own.",
+    "params": {"calls": 100, "quick": 90, "keys": 3, "seconds": 10}
+  },
+  {
+    "id": "clean-streak",
+    "label": "Clean Streak",
+    "lines": ["Clean", "Streak"],
+    "icon": "shield-check",
+    "theme": "cobalt",
+    "kind": "rule",
+    "how_earned": "The box answered 100 calls in a row with no failure of its own between them. The calls came from at least three keys other than its own.",
+    "params": {"calls": 100, "keys": 3}
+  },
+  {
+    "id": "uptime-hero",
+    "label": "Uptime Hero",
+    "lines": ["Uptime", "Hero"],
+    "icon": "heartbeat-monitor",
+    "theme": "purple",
+    "kind": "rule",
+    "how_earned": "The box was connected for at least 95% of the time over 7 days in a row.",
+    "params": {"days": 7, "percent": 95}
+  },
+  {
     "id": "eow-founder",
     "label": "EoW Founder",
     "lines": ["EoW", "Founder"],

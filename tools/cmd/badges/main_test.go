@@ -38,7 +38,7 @@ func TestComposeDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(in.badges) != 20 || len(in.stickers) != 4 || len(first) != 3*(len(in.badges)+len(in.stickers)) {
+	if len(in.badges) != 23 || len(in.stickers) != 4 || len(first) != 3*(len(in.badges)+len(in.stickers)) {
 		t.Fatalf("composed %d files for %d badges and %d stickers", len(first), len(in.badges), len(in.stickers))
 	}
 	committed := map[string]bool{}
@@ -445,6 +445,10 @@ var sheet = map[string]struct{ face, ring string }{
 	"seed-recruiter":     {face: "teal"},
 	"network-weaver":     {face: "purple"},
 	"growth-ambassador":  {face: "cobalt"},
+	// The performance badges of issue #392.
+	"speed-tuner":  {face: "teal"},
+	"clean-streak": {face: "cobalt"},
+	"uptime-hero":  {face: "purple"},
 }
 
 // The sheet's gold: the gold pixels of EoW Founder's frame average (217,172,36), hue 45 degrees
@@ -549,7 +553,7 @@ func hueLight(c color.NRGBA) (hue, light float64) {
 	return math.Mod(60*hue+360, 360), light
 }
 
-// TestRun: the command writes the 72 files (20 badges and 4 modality stickers) under the root it is
+// TestRun: the command writes the 81 files (23 badges and 4 modality stickers) under the root it is
 // given, and fails with a message when the root lacks the manifest.
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
@@ -581,7 +585,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("%s: written %d bytes (%v), want the %d composed", name, len(got), err, len(body))
 		}
 	}
-	if !strings.Contains(out.String(), "72 files") {
+	if !strings.Contains(out.String(), "81 files") {
 		t.Errorf("run said %q", out.String())
 	}
 	errs.Reset()
