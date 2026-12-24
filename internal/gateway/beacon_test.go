@@ -33,7 +33,7 @@ func TestConstellationTwoGatewaysBeaconEndToEnd(t *testing.T) {
 
 	// 1. Hub steward issues a gateway invite.
 	var out bytes.Buffer
-	if err := runAdmin(t.Context(), hub.st, []string{"gateway-invite", "Fraser Valley"}, &out, fc.Now); err != nil {
+	if err := runAdmin(t.Context(), hub.st, []string{"gateway-invite", "Fraser Valley", "--id", "fraser-valley", "--url", "https://fraser.example.org"}, &out, fc.Now); err != nil {
 		t.Fatal(err)
 	}
 	invite := strings.TrimSpace(out.String())

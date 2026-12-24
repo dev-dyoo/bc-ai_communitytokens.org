@@ -30,7 +30,7 @@ func joinHub(t *testing.T, s *chatSite, id, name, place, origin string, online b
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := gateway.Admin(t.Context(), s.st, []string{"gateway-invite", id}, &out); err != nil {
+	if err := gateway.Admin(t.Context(), s.st, []string{"gateway-invite", id, "--id", id, "--url", origin}, &out); err != nil {
 		t.Fatal(err)
 	}
 	post := func(path, token string, body any) []byte {

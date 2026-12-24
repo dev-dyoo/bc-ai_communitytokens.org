@@ -157,7 +157,7 @@ func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.Pr
 		hub.Close()
 		return nil, nil, nil, err
 	}
-	if err := gw.RecordOrigin(ctx); err != nil {
+	if err := gw.RecordSite(ctx); err != nil {
 		hub.Close()
 		return nil, nil, nil, err
 	}
@@ -250,7 +250,8 @@ func newServer(h http.Handler) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 }
 
-// admin runs one admin command. out takes its result, and note says where a new invite works.
+// admin runs one admin command. out takes its result, and note says where a new invite
+// works, or which gateway it enrolls.
 func admin(ctx context.Context, args []string, out, note io.Writer) error {
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	db := fs.String("db", defaultDB, "SQLite database the gateway serves from")
@@ -269,12 +270,18 @@ func admin(ctx context.Context, args []string, out, note io.Writer) error {
 	if err := gateway.Admin(ctx, st, fs.Args(), out); err != nil {
 		return err
 	}
-	if fs.Arg(0) == "invite" {
-		line, err := gateway.InviteNote(ctx, st)
-		if err != nil {
-			return fmt.Errorf("the invite is made and works; reading this gateway's name and address failed: %w", err)
-		}
-		_, _ = fmt.Fprintln(note, line)
+	var line string
+	switch fs.Arg(0) {
+	case "invite":
+		line, err = gateway.InviteNote(ctx, st)
+	case "gateway-invite":
+		line, err = gateway.GatewayInviteNote(ctx, st, fs.Args()[1:])
+	default:
+		return nil
 	}
+	if err != nil {
+		return fmt.Errorf("the invite is made and works; reading what to say about it failed: %w", err)
+	}
+	_, _ = fmt.Fprintln(note, line)
 	return nil
 }

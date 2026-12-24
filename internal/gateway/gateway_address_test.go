@@ -45,13 +45,13 @@ func signedHeartbeat(priv ed25519.PrivateKey, hb ConstellationHeartbeat) Constel
 	return ConstellationHeartbeatReq{Payload: string(raw), Signature: SignConstellationPayload(priv, raw)}
 }
 
-// TestGatewayInviteURL: gateway-invite --url ties the invite to one origin. Enrolling another host,
+// TestGatewayInviteURL: gateway-invite --id --url ties the invite to one origin. Enrolling another host,
 // port or scheme is refused and leaves the invite unused; the approved origin, however it is
-// spelled, enrolls. An invite made without --url takes the address it is used with.
+// spelled, enrolls. An invite made with --untied takes the address it is used with.
 func TestGatewayInviteURL(t *testing.T) {
 	e := newGatewayEnv(t, newFakeClock())
 	_, _, pub := genConstellationKey(t)
-	invite := adminOut(t, e, "gateway-invite", "Frankfurt steward", "--url", "https://Frankfurt.example.org:443/")
+	invite := adminOut(t, e, "gateway-invite", "Frankfurt steward", "--id", "frankfurt", "--url", "https://Frankfurt.example.org:443/")
 	if !strings.HasPrefix(invite, prefixGatewayInvite) || strings.ContainsAny(invite, " \n") {
 		t.Fatalf("gateway-invite printed %q, want the invite alone", invite)
 	}
@@ -61,7 +61,7 @@ func TestGatewayInviteURL(t *testing.T) {
 	enrollGateway(t, e, invite, "frankfurt", "http://frankfurt.example.org", pub).wantError(t, http.StatusBadRequest, "https://")
 	enrollGateway(t, e, invite, "frankfurt", "https://frankfurt.example.org/", pub).want(t, http.StatusCreated)
 
-	open := adminOut(t, e, "gateway-invite", "Fraser steward")
+	open := adminOut(t, e, "gateway-invite", "Fraser steward", "--untied")
 	enrollGateway(t, e, open, "fraser", "https://fraser.example.org", pub).want(t, http.StatusCreated)
 
 	invites, err := e.st.ListGatewayInvites(t.Context())
@@ -80,15 +80,15 @@ func TestGatewayInviteURL(t *testing.T) {
 func TestGatewayInviteURLRefused(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	for _, args := range [][]string{
-		{"gateway-invite", "--url", "https://frankfurt.example.org"},
-		{"gateway-invite", "Frankfurt", "--url"},
-		{"gateway-invite", "Frankfurt", "--url", ""},
-		{"gateway-invite", "Frankfurt", "--url", "http://frankfurt.example.org"},
-		{"gateway-invite", "Frankfurt", "--url", "https://frankfurt.example.org/enroll"},
-		{"gateway-invite", "Frankfurt", "--url", "https://me@frankfurt.example.org"},
-		{"gateway-invite", "Frankfurt", "--url", "https://127.0.0.1"},
-		{"gateway-invite", "Frankfurt", "--url", "https://a.example.org", "--url", "https://b.example.org"},
-		{"gateway-invite", "Frankfurt", "--uri", "https://a.example.org"},
+		{"gateway-invite", "--id", "frankfurt", "--url", "https://frankfurt.example.org"},
+		{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url"},
+		{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", ""},
+		{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", "http://frankfurt.example.org"},
+		{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", "https://frankfurt.example.org/enroll"},
+		{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", "https://me@frankfurt.example.org"},
+		{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", "https://127.0.0.1"},
+		{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", "https://a.example.org", "--url", "https://b.example.org"},
+		{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--uri", "https://a.example.org"},
 	} {
 		var out bytes.Buffer
 		if err := runAdmin(t.Context(), e.st, args, &out, time.Now); err == nil || out.Len() > 0 {
@@ -108,14 +108,14 @@ func TestHeartbeatKeepsTheAddress(t *testing.T) {
 		fc := newFakeClock()
 		e := newGatewayEnv(t, fc)
 		_, priv, pub := genConstellationKey(t)
-		args := []string{"gateway-invite", "Frankfurt"}
+		id, args := "fraser", []string{"gateway-invite", "Frankfurt", "--untied"}
 		if tied {
-			args = append(args, "--url=https://frankfurt.example.org")
+			id, args = "frankfurt", []string{"gateway-invite", "Frankfurt", "--id=frankfurt", "--url=https://frankfurt.example.org"}
 		}
 		var enrolled ConstellationEnrollResp
-		enrollGateway(t, e, adminOut(t, e, args...), "frankfurt", "https://frankfurt.example.org", pub).want(t, http.StatusCreated).decode(t, &enrolled)
+		enrollGateway(t, e, adminOut(t, e, args...), id, "https://frankfurt.example.org", pub).want(t, http.StatusCreated).decode(t, &enrolled)
 		beat := func(url, name string) apiResp {
-			return constellationPost(t, e, "/api/constellation/heartbeat", signedHeartbeat(priv, ConstellationHeartbeat{GatewayID: "frankfurt",
+			return constellationPost(t, e, "/api/constellation/heartbeat", signedHeartbeat(priv, ConstellationHeartbeat{GatewayID: id,
 				Name: name, PublicURL: url, OptInDashboard: true, OnlineBoxes: 2, TotalBoxes: 2, Timestamp: fc.Now().Unix()}), enrolled.Token)
 		}
 		listed := func() ConstellationGatewayView {
@@ -137,7 +137,7 @@ func TestHeartbeatKeepsTheAddress(t *testing.T) {
 		}
 		beat("", "Frankfurt").want(t, http.StatusOK) // a heartbeat that names none keeps the approved one
 
-		if got := adminOut(t, e, "gateway-url", "frankfurt", "https://new.example.org/"); !strings.Contains(got, "https://new.example.org") {
+		if got := adminOut(t, e, "gateway-url", id, "https://new.example.org/"); !strings.Contains(got, "https://new.example.org") {
 			t.Errorf("gateway-url printed %q", got)
 		}
 		if v := listed(); v.PublicURL != "https://new.example.org" {
@@ -152,7 +152,7 @@ func TestHeartbeatKeepsTheAddress(t *testing.T) {
 func TestGatewayURLRefused(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	_, _, pub := genConstellationKey(t)
-	enrollGateway(t, e, adminOut(t, e, "gateway-invite", "F"), "frankfurt", "https://frankfurt.example.org", pub).want(t, http.StatusCreated)
+	enrollGateway(t, e, adminOut(t, e, "gateway-invite", "F", "--id", "frankfurt", "--url", "https://frankfurt.example.org"), "frankfurt", "https://frankfurt.example.org", pub).want(t, http.StatusCreated)
 	for _, args := range [][]string{{"frankfurt"}, {"missing", "https://a.example.org"}, {"frankfurt", "http://a.example.org"},
 		{"frankfurt", "https://a.example.org/x"}, {"frankfurt", "https://localhost"}} {
 		if err := runAdmin(t.Context(), e.st, append([]string{"gateway-url"}, args...), &bytes.Buffer{}, time.Now); err == nil {
@@ -172,10 +172,10 @@ func TestAdminHTTPAddressOnALocalHub(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if err := e.gw.RecordOrigin(t.Context()); err != nil {
+	if err := e.gw.RecordSite(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	adminOut(t, e, "gateway-invite", "local", "--url", "http://127.0.0.1:18080")
+	adminOut(t, e, "gateway-invite", "local", "--id", "local", "--url", "http://127.0.0.1:18080")
 }
 
 // TestInviteNamesItsGateway: the note printed beside a new invite names the gateway and its address,
@@ -189,7 +189,7 @@ func TestInviteNamesItsGateway(t *testing.T) {
 	if err != nil || !strings.Contains(note, "Frankfurt Community Gateway") || strings.Contains(note, "https://") {
 		t.Errorf("before serve recorded its address: %q, %v", note, err)
 	}
-	if err := e.gw.RecordOrigin(t.Context()); err != nil {
+	if err := e.gw.RecordSite(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	note, err = InviteNote(t.Context(), e.st)

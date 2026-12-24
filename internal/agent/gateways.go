@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/past5/communitytokens.org/internal/agent/event"
+	"github.com/past5/communitytokens.org/internal/proto"
 )
 
 // The hub at DefaultServer lists the community gateways (ADR 0063). The person picks one, with
@@ -31,12 +31,7 @@ const (
 	gatewayTimingAtOne = 8               // timing requests in flight at a time
 )
 
-var (
-	gatewayIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$`)
-	// publicHostRE is a host name of ASCII labels whose last one starts with a letter, so the short
-	// and the numeric spellings of an IP address fail it, and so does a letter of another script.
-	publicHostRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
-)
+var gatewayIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$`)
 
 // Gateways lists the community gateways the hub knows, with the time one HTTPS request to each
 // online one takes from here. It chooses none of them and reads no configuration.
@@ -220,7 +215,7 @@ func listedAddress(raw string, localHub bool) (string, error) {
 	if localHub && loopbackHost(host) {
 		return u.String(), nil
 	}
-	if !publicHostRE.MatchString(host) || net.ParseIP(host) != nil || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
+	if !proto.PublicHost(host) {
 		return "", errors.New("its address must name a public host")
 	}
 	return u.String(), nil

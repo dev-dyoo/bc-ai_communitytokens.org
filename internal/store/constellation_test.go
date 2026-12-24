@@ -22,26 +22,26 @@ func TestConstellationStoreLifecycle(t *testing.T) {
 		OptInDashboard: true,
 		OpenToMembers:  true,
 	}
-	if err := st.EnrollConstellationGateway(ctx, "missing", gw, now); !errors.Is(err, ErrNoRows) {
+	if err := st.EnrollConstellationGateway(ctx, "missing", gw, false, now); !errors.Is(err, ErrNoRows) {
 		t.Fatalf("EnrollConstellationGateway(missing) = %v, want ErrNoRows", err)
 	}
 
 	// Issue invite, enroll, and confirm single-use consumption.
-	if err := st.AddGatewayInvite(ctx, "inv_hash_1", "Fraser steward", "", now); err != nil {
+	if err := st.AddGatewayInvite(ctx, GatewayInvite{Code: "inv_hash_1", Note: "Fraser steward", CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.EnrollConstellationGateway(ctx, "inv_hash_1", gw, now); err != nil {
+	if err := st.EnrollConstellationGateway(ctx, "inv_hash_1", gw, false, now); err != nil {
 		t.Fatalf("EnrollConstellationGateway: %v", err)
 	}
-	if err := st.EnrollConstellationGateway(ctx, "inv_hash_1", gw, now); !errors.Is(err, ErrGatewayInviteUsed) {
+	if err := st.EnrollConstellationGateway(ctx, "inv_hash_1", gw, false, now); !errors.Is(err, ErrGatewayInviteUsed) {
 		t.Fatalf("second use of invite = %v, want ErrGatewayInviteUsed", err)
 	}
 
 	// Second invite cannot reuse the same gateway id.
-	if err := st.AddGatewayInvite(ctx, "inv_hash_2", "Duplicate", "", now.Add(time.Second)); err != nil {
+	if err := st.AddGatewayInvite(ctx, GatewayInvite{Code: "inv_hash_2", Note: "Duplicate", CreatedAt: now.Add(time.Second)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.EnrollConstellationGateway(ctx, "inv_hash_2", gw, now.Add(time.Second)); !errors.Is(err, ErrGatewayTaken) {
+	if err := st.EnrollConstellationGateway(ctx, "inv_hash_2", gw, false, now.Add(time.Second)); !errors.Is(err, ErrGatewayTaken) {
 		t.Fatalf("duplicate gateway id = %v, want ErrGatewayTaken", err)
 	}
 
@@ -92,10 +92,10 @@ func TestGatewayInviteHoldsItsAddress(t *testing.T) {
 	st, _ := openTest(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
-	if err := st.AddGatewayInvite(ctx, "tied", "Frankfurt", "https://frankfurt.example.org", now); err != nil {
+	if err := st.AddGatewayInvite(ctx, GatewayInvite{Code: "tied", Note: "Frankfurt", PublicURL: "https://frankfurt.example.org", CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddGatewayInvite(ctx, "open", "Older", "", now); err != nil {
+	if err := st.AddGatewayInvite(ctx, GatewayInvite{Code: "open", Note: "Older", CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	invites, err := st.ListGatewayInvites(ctx)
@@ -109,18 +109,18 @@ func TestGatewayInviteHoldsItsAddress(t *testing.T) {
 	}
 
 	gw := ConstellationGateway{ID: "frankfurt", Name: "Frankfurt", PublicURL: "https://other.example.org", TokenHash: "h1"}
-	if err := st.EnrollConstellationGateway(ctx, "tied", gw, now); !errors.Is(err, ErrGatewayAddress) {
+	if err := st.EnrollConstellationGateway(ctx, "tied", gw, false, now); !errors.Is(err, ErrGatewayAddress) {
 		t.Fatalf("enrolling another address = %v, want ErrGatewayAddress", err)
 	}
 	if _, err := st.GetConstellationGateway(ctx, "frankfurt"); !errors.Is(err, ErrNoRows) {
 		t.Fatalf("a refused enrollment left a gateway: %v", err)
 	}
 	gw.PublicURL = "https://frankfurt.example.org"
-	if err := st.EnrollConstellationGateway(ctx, "tied", gw, now); err != nil {
+	if err := st.EnrollConstellationGateway(ctx, "tied", gw, false, now); err != nil {
 		t.Fatalf("enrolling the invite's address: %v", err)
 	}
 	old := ConstellationGateway{ID: "older", Name: "Older", PublicURL: "https://older.example.org", TokenHash: "h2"}
-	if err := st.EnrollConstellationGateway(ctx, "open", old, now); err != nil {
+	if err := st.EnrollConstellationGateway(ctx, "open", old, false, now); err != nil {
 		t.Fatalf("an invite without an address: %v", err)
 	}
 }
@@ -131,11 +131,11 @@ func TestHeartbeatNeverMovesAGateway(t *testing.T) {
 	st, _ := openTest(t)
 	ctx := t.Context()
 	now := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
-	if err := st.AddGatewayInvite(ctx, "inv", "Frankfurt", "", now); err != nil {
+	if err := st.AddGatewayInvite(ctx, GatewayInvite{Code: "inv", Note: "Frankfurt", CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	gw := ConstellationGateway{ID: "frankfurt", Name: "Frankfurt", PublicURL: "https://old.example.org", TokenHash: "h1"}
-	if err := st.EnrollConstellationGateway(ctx, "inv", gw, now); err != nil {
+	if err := st.EnrollConstellationGateway(ctx, "inv", gw, false, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetConstellationURL(ctx, "frankfurt", "https://new.example.org"); err != nil {
@@ -159,5 +159,62 @@ func TestHeartbeatNeverMovesAGateway(t *testing.T) {
 	}
 	if err := st.UpdateConstellationHeartbeat(ctx, "frankfurt", "Renamed", "https://new.example.org", "", true, true, "{}", "s", now); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestGatewayInviteHoldsItsIDInTheStore: an invite made for one id enrolls that id alone, an invite
+// made for none is refused for a held id, and a refused try leaves either unused.
+func TestGatewayInviteHoldsItsIDInTheStore(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
+	const origin = "https://frankfurt.example.org"
+	for _, inv := range []GatewayInvite{{Code: "tied", ApprovedID: "frankfurt", PublicURL: origin, CreatedAt: now}, {Code: "untied", CreatedAt: now}} {
+		if err := st.AddGatewayInvite(ctx, inv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gw := func(id string) ConstellationGateway {
+		return ConstellationGateway{ID: id, Name: id, PublicURL: origin, TokenHash: "h-" + id}
+	}
+	if err := st.EnrollConstellationGateway(ctx, "tied", gw("fraser"), false, now); !errors.Is(err, ErrGatewayID) {
+		t.Fatalf("enrolling another id = %v, want ErrGatewayID", err)
+	}
+	if err := st.EnrollConstellationGateway(ctx, "untied", gw("frankfurt"), true, now); !errors.Is(err, ErrGatewayHeld) {
+		t.Fatalf("a held id on an untied invite = %v, want ErrGatewayHeld", err)
+	}
+	if err := st.EnrollConstellationGateway(ctx, "tied", gw("frankfurt"), true, now); err != nil {
+		t.Fatalf("a held id on its own invite: %v", err)
+	}
+	if err := st.EnrollConstellationGateway(ctx, "untied", gw("fraser"), false, now); err != nil {
+		t.Fatalf("an untied invite: %v", err)
+	}
+}
+
+// TestWithdrawGatewayInvite: an unused invite is deleted. A used one stays as the record of who came
+// in on it, and it is ErrNoRows as an unknown one is.
+func TestWithdrawGatewayInvite(t *testing.T) {
+	st, _ := openTest(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
+	for _, code := range []string{"used", "unused"} {
+		if err := st.AddGatewayInvite(ctx, GatewayInvite{Code: code, CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gw := ConstellationGateway{ID: "fraser", Name: "Fraser", PublicURL: "https://fraser.example.org", TokenHash: "h"}
+	if err := st.EnrollConstellationGateway(ctx, "used", gw, false, now); err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[string]error{"used": ErrNoRows, "missing": ErrNoRows, "unused": nil} {
+		if err := st.WithdrawGatewayInvite(ctx, code); !errors.Is(err, want) {
+			t.Errorf("withdrawing %s = %v, want %v", code, err, want)
+		}
+	}
+	if left, err := st.ListGatewayInvites(ctx); err != nil || len(left) != 1 || left[0].Code != "used" || left[0].GatewayID != "fraser" {
+		t.Errorf("left %+v, %v", left, err)
+	}
+	if err := st.EnrollConstellationGateway(ctx, "unused", gw, false, now); !errors.Is(err, ErrNoRows) {
+		t.Errorf("enrolling on a withdrawn invite = %v, want ErrNoRows", err)
 	}
 }

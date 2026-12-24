@@ -56,7 +56,8 @@ const (
 	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
 	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.orderPool)
 	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
-	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordOrigin) for the admin command to name
+	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordSite) for the admin command to name
+	settingServedName     = "served_gateway_name"   // serve's --gateway-name, "" when it has none, recorded beside the site's URL (Gateway.RecordSite)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
@@ -316,9 +317,12 @@ func (g *Gateway) SetOrigin(origin string) error {
 	return nil
 }
 
-// RecordOrigin stores the site's public URL in the settings table. The admin command is another
-// process, which has the database and none of serve's flags.
-func (g *Gateway) RecordOrigin(ctx context.Context) error {
+// RecordSite stores the site's public URL and serve's --gateway-name, "" included, in the settings
+// table. The admin command is another process, which has the database and none of serve's flags.
+func (g *Gateway) RecordSite(ctx context.Context) error {
+	if err := g.st.SetSetting(ctx, settingServedName, g.defaultName); err != nil {
+		return err
+	}
 	return g.st.SetSetting(ctx, settingSiteOrigin, g.baseURL())
 }
 

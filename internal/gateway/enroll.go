@@ -44,8 +44,10 @@ import (
 // Confirm accepts it only for that same box. The card proves nothing: every value in it is
 // reported by the agent and most are public.
 
-var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true,
-	"vancouver": true, "frankfurt": true, "singapore": true} // the gateways' own addresses (ADR 0062)
+var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true}
+
+// reservedName reports whether no box can take name: reservedNames and the gateways' own cityNames.
+func reservedName(name string) bool { return reservedNames[name] || cityNames[name] }
 
 // Confirmation codes: six characters of Crockford base32 (30 random bits), shown in the terminal
 // as XXX-XXX and typed on the page.
@@ -96,7 +98,7 @@ func boxNameRule(name string) string {
 		return "box name must be 3 to 32 characters"
 	case !boxNameRE.MatchString(name):
 		return "box name must use only lowercase letters, digits and hyphens, and start and end with a letter or digit"
-	case reservedNames[name]:
+	case reservedName(name):
 		return "box name is reserved"
 	}
 	return ""

@@ -30,7 +30,7 @@ func TestDashboardConstellationLive(t *testing.T) {
 
 	// 1. Hub steward mints a one-time gateway invite via Admin CLI.
 	var out bytes.Buffer
-	if err := gateway.Admin(t.Context(), s.st, []string{"gateway-invite", "Fraser Valley Steward"}, &out); err != nil {
+	if err := gateway.Admin(t.Context(), s.st, []string{"gateway-invite", "Fraser Valley Steward", "--untied"}, &out); err != nil {
 		t.Fatalf("gateway-invite: %v", err)
 	}
 	invite := strings.TrimSpace(out.String())
