@@ -313,7 +313,8 @@ deploy/admin.sh health-order on
 time and then over the last 7 days. Boxes that serve chat come first, and
 boxes that serve images, audio or video alone rank apart. An owner sees their
 own box's line, with a figure for each model, in `PerformanceRanking.exe` on
-the hero profile. Nobody but you sees the others (ADR 0056).
+the hero profile. The other boxes' lines are for the
+operator alone (ADR 0056).
 
 - `RANK` goes by `RELIABLE`, then by `WITHIN 3 S`, each to a tenth of a
   percent. Equal boxes share a rank. An owner sees a position once 3 boxes on

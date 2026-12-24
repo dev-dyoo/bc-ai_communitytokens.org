@@ -103,12 +103,13 @@ func TestPerformanceBatchIsBounded(t *testing.T) {
 	s, _ := openTest(t)
 	must(t, s.InsertBox(t.Context(), Box{Name: "sev", TokenHash: "sev", CreatedAt: time.Unix(1, 0)}))
 	n := perfBatch + 1
+	const upTo = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) `
 	seed := func(query string) {
-		_, err := s.db.ExecContext(t.Context(), `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) `+query, n)
+		_, err := s.db.ExecContext(t.Context(), query, n)
 		must(t, err)
 	}
-	seed(`INSERT INTO usage(id,ts,box,key_id,model,status,box_fault) SELECT 'u'||i, 100, 'sev', 'k', 'm', 200, 0 FROM n`)
-	seed(`INSERT INTO events(ts,kind,box,ref) SELECT 100000, 'call', 'sev', 'u'||i FROM n`)
+	seed(upTo + `INSERT INTO usage(id,ts,box,key_id,model,status,box_fault) SELECT 'u'||i, 100, 'sev', 'k', 'm', 200, 0 FROM n`)
+	seed(upTo + `INSERT INTO events(ts,kind,box,ref) SELECT 100000, 'call', 'sev', 'u'||i FROM n`)
 	first, _, more, err := s.PerformanceBatch(t.Context(), PerfCursor{})
 	must(t, err)
 	if len(first) != perfBatch || !more {
