@@ -305,6 +305,8 @@ func (g *Gateway) enrollConstellation(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "unknown gateway invite")
 		case errors.Is(err, store.ErrGatewayInviteUsed):
 			writeError(w, http.StatusConflict, "gateway invite was already used")
+		case errors.Is(err, store.ErrGatewayAddress):
+			writeError(w, http.StatusForbidden, "this gateway invite is for another address than "+pubURL+": ask the hub's steward which address it was made for")
 		case errors.Is(err, store.ErrGatewayTaken):
 			writeError(w, http.StatusConflict, "gateway id is already enrolled")
 		default:
@@ -380,14 +382,21 @@ func (g *Gateway) heartbeatConstellation(w http.ResponseWriter, r *http.Request)
 	if name == "" {
 		name = gw.Name
 	}
-	pubURL := gw.PublicURL
+	// The hub's steward approved the address, so a heartbeat may repeat it and never change it.
+	moved := func() {
+		writeError(w, http.StatusForbidden, "heartbeat public_url is not the address this hub approved for "+gw.ID+
+			": the hub's steward moves a gateway with ct-gateway admin gateway-url")
+	}
 	if strings.TrimSpace(hb.PublicURL) != "" {
 		validated, err := validConstellationURL(hb.PublicURL, g.allowHTTPConstellation())
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		pubURL = validated
+		if validated != gw.PublicURL {
+			moved()
+			return
+		}
 	}
 	if hb.OnlineBoxes < 0 {
 		hb.OnlineBoxes = 0
@@ -402,7 +411,7 @@ func (g *Gateway) heartbeatConstellation(w http.ResponseWriter, r *http.Request)
 		hb.Tokens24h = 0
 	}
 	hb.Name = name
-	hb.PublicURL = pubURL
+	hb.PublicURL = gw.PublicURL
 	hb.Location = clip(hb.Location)
 	hb.Version = clip(hb.Version)
 	hb.Capabilities = sanitizeCapabilities(hb.Capabilities)
@@ -413,7 +422,10 @@ func (g *Gateway) heartbeatConstellation(w http.ResponseWriter, r *http.Request)
 	if err := g.st.UpdateConstellationHeartbeat(
 		sctx, gw.ID, hb.Name, hb.PublicURL, hb.Location, hb.OptInDashboard, hb.OpenToMembers,
 		string(cleanJSON), req.Signature, now,
-	); err != nil {
+	); errors.Is(err, store.ErrGatewayAddress) { // the steward moved the gateway since authConstellation read it
+		moved()
+		return
+	} else if err != nil {
 		internalError(w, "update constellation heartbeat", err)
 		return
 	}

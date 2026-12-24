@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -52,7 +53,7 @@ func main() {
 	case "serve":
 		err = serve(ctx, os.Args[2:])
 	case "admin":
-		err = admin(ctx, os.Args[2:])
+		err = admin(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "beacon":
 		err = beacon(ctx, os.Args[2:])
 	case "version", "--version":
@@ -139,6 +140,10 @@ func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.Pr
 		return nil, nil, nil, err
 	}
 	if err := gw.SetDonateURL(c.donate); err != nil {
+		hub.Close()
+		return nil, nil, nil, err
+	}
+	if err := gw.RecordOrigin(ctx); err != nil {
 		hub.Close()
 		return nil, nil, nil, err
 	}
@@ -231,7 +236,8 @@ func newServer(h http.Handler) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 }
 
-func admin(ctx context.Context, args []string) error {
+// admin runs one admin command. out takes its result, and note says where a new invite works.
+func admin(ctx context.Context, args []string, out, note io.Writer) error {
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	db := fs.String("db", defaultDB, "SQLite database the gateway serves from")
 	fs.Usage = func() { _, _ = fmt.Fprintln(fs.Output(), gateway.AdminUsage) }
@@ -246,5 +252,15 @@ func admin(ctx context.Context, args []string) error {
 		return err
 	}
 	defer func() { _ = st.Close() }()
-	return gateway.Admin(ctx, st, fs.Args(), os.Stdout)
+	if err := gateway.Admin(ctx, st, fs.Args(), out); err != nil {
+		return err
+	}
+	if fs.Arg(0) == "invite" {
+		line, err := gateway.InviteNote(ctx, st)
+		if err != nil {
+			return fmt.Errorf("the invite is made and works; reading this gateway's name and address failed: %w", err)
+		}
+		_, _ = fmt.Fprintln(note, line)
+	}
+	return nil
 }

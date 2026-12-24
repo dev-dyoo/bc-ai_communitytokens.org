@@ -279,3 +279,45 @@ func TestVersionLine(t *testing.T) {
 		t.Errorf("stamped versionLine() = %q", got)
 	}
 }
+
+// TestAdminInviteSaysWhereItWorks: admin invite prints the invite alone on standard output, where
+// scripts read it, and beside it on standard error the gateway's name and the address serve was
+// given. Another command prints no such note.
+func TestAdminInviteSaysWhereItWorks(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "ct.db")
+	cfg, err := parseServe([]string{"--db", db, "--domain", "frankfurt.communitytokens.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub, nodes, _, err := newSite(t.Context(), st, cfg, testKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.Close()
+	nodes.Close()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (string, string) {
+		var out, note bytes.Buffer
+		if err := admin(t.Context(), append([]string{"--db", db}, args...), &out, &note); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		return out.String(), note.String()
+	}
+	if _, note := run("gateway-name", "Frankfurt Community Gateway"); note != "" {
+		t.Errorf("gateway-name noted %q", note)
+	}
+	out, note := run("invite", "a producer")
+	if !strings.HasPrefix(out, "cti_") || strings.Count(out, "\n") != 1 || strings.Contains(out, " ") {
+		t.Errorf("standard output holds %q, want the invite alone", out)
+	}
+	if !strings.Contains(note, "Frankfurt Community Gateway") || !strings.Contains(note, "https://frankfurt.communitytokens.org") ||
+		strings.Contains(note, strings.TrimSpace(out)) {
+		t.Errorf("note %q", note)
+	}
+}

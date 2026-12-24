@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
 # against the live database. Changes apply at once, the token limits, the per-key rate limit, the donate link and the
-# gateway name within 2 seconds, health-order and box-health-reset within 15; the gateway needs no restart. An invite prints here once: only its hash is stored.
+# gateway name within 2 seconds, health-order and box-health-reset within 15; the gateway needs no restart. An invite prints here once, with the gateway it works on: only its hash is stored.
 #
 # Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   deploy/admin.sh invite "Sev's laptop"
@@ -34,7 +34,8 @@
 #   deploy/admin.sh tool-calls [DAYS]             (plugin tool calls by tool, node and status; 7 days by default)
 #   deploy/admin.sh tool-refusals                 (refusals by key label and step, with the boxes that vouched for each key)
 #   deploy/admin.sh vouch node NODE [BY]          (vouch and revoke-vouch take box, key or node)
-#   deploy/admin.sh gateway-invite NOTE           (one-time invite for an external community gateway to enroll in the Constellation)
+#   deploy/admin.sh gateway-invite NOTE --url https://HOST   (one-time invite for an external community gateway to enroll in the Constellation from that one address; without --url the address given at enrollment is the one approved)
+#   deploy/admin.sh gateway-url ID https://HOST   (moves an enrolled gateway to another address; its heartbeats are refused until its beacon names that address)
 #   deploy/admin.sh gateways | disable-gateway ID | enable-gateway ID | remove-gateway ID
 #
 # SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from deploy/aws/infra.env, the key

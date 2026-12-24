@@ -128,7 +128,8 @@ CREATE TABLE IF NOT EXISTS gateway_invites (
   note TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   used_at INTEGER,
-  gateway_id TEXT NOT NULL DEFAULT '');
+  gateway_id TEXT NOT NULL DEFAULT '',
+  public_url TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS constellation_gateways (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -180,12 +181,13 @@ var addedColumns = [][3]string{
 	{"usage", "agent_engine_first_byte_ms", "INTEGER"}, // the engine's first answer byte reached the agent
 	{"usage", "box_fault", "INTEGER"},                  // 1 when the call failed through the box, 0 when not; NULL on older rows (health.go)
 	// The rest of a box's health record (health.go), beside box_fault.
-	{"usage", "abandoned", "INTEGER NOT NULL DEFAULT 0"},    // 1 when the caller left a chat after a long wait with no answer
-	{"boxes", "health_since", "INTEGER NOT NULL DEFAULT 0"}, // Unix seconds of the last box-health-reset; later calls alone count
-	{"usage", "work", "TEXT"},                               // the kind of work the call asked for, by its endpoint: chat, images, speech, transcriptions or videos; NULL on older rows
-	{"relay_failures", "work", "TEXT"},                      // the same for a covered failure
-	{"relay_failures", "after_event", "INTEGER"},            // the journal's newest id when the failure was noted: its place among the calls (performance.go)
-	{"keys", "expires_at", "INTEGER"},                       // Unix seconds when a session key expires; NULL for permanent keys
+	{"usage", "abandoned", "INTEGER NOT NULL DEFAULT 0"},          // 1 when the caller left a chat after a long wait with no answer
+	{"boxes", "health_since", "INTEGER NOT NULL DEFAULT 0"},       // Unix seconds of the last box-health-reset; later calls alone count
+	{"usage", "work", "TEXT"},                                     // the kind of work the call asked for, by its endpoint: chat, images, speech, transcriptions or videos; NULL on older rows
+	{"relay_failures", "work", "TEXT"},                            // the same for a covered failure
+	{"relay_failures", "after_event", "INTEGER"},                  // the journal's newest id when the failure was noted: its place among the calls (performance.go)
+	{"keys", "expires_at", "INTEGER"},                             // Unix seconds when a session key expires; NULL for permanent keys
+	{"gateway_invites", "public_url", "TEXT NOT NULL DEFAULT ''"}, // the one origin the invite enrolls; "" takes the address it is used with
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.

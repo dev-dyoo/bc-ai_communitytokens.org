@@ -212,6 +212,13 @@ func locationOf(raw json.RawMessage) (*string, bool) {
 	return &l, ok
 }
 
+// unknownInvite answers an invite this gateway does not hold. Each gateway keeps its own invites, so
+// one from another gateway and a mistyped one look the same here and get the same words.
+func unknownInvite(gatewayName string) string {
+	return "invalid invite: " + gatewayName + " does not know this code. An invite works only on the gateway that made it: " +
+		"check the code, and which gateway sent it"
+}
+
 // normInvite forgives an invite typed by hand: spaces around it and capitals.
 func normInvite(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
@@ -246,7 +253,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		in, err := g.st.GetInvite(sctx, hashSecret(invite))
 		switch {
 		case errors.Is(err, store.ErrNoRows):
-			writeError(w, http.StatusForbidden, "invalid invite")
+			writeError(w, http.StatusForbidden, unknownInvite(g.gatewayNameNow(sctx)))
 			return
 		case err != nil:
 			internalError(w, "enroll start", err)

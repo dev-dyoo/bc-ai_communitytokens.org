@@ -12,16 +12,20 @@ var (
 	ErrGatewayTaken = errors.New("gateway id is already enrolled")
 	// ErrGatewayInviteUsed is returned when a constellation gateway invite code was already redeemed.
 	ErrGatewayInviteUsed = errors.New("gateway invite was already used")
+	// ErrGatewayAddress is returned when a gateway names another address than the one approved for it.
+	ErrGatewayAddress = errors.New("gateway address is not the approved one")
 )
 
 // GatewayInvite is a one-time steward invite allowing an external community gateway to join the
-// hub's Constellation directory. Code holds the SHA-256 hex digest of the invite secret.
+// hub's Constellation directory. Code holds the SHA-256 hex digest of the invite secret. PublicURL
+// is the one origin it enrolls, or "" when it takes the address it is used with.
 type GatewayInvite struct {
 	Code      string
 	Note      string
 	CreatedAt time.Time
 	UsedAt    *time.Time
 	GatewayID string
+	PublicURL string
 }
 
 // ConstellationGateway is a community gateway enrolled at this hub via invite.
@@ -72,11 +76,12 @@ func scanConstellationGateway(row interface{ Scan(...any) error }) (Constellatio
 	return g, nil
 }
 
-// AddGatewayInvite records the SHA-256 hash of a one-time constellation gateway invite.
-func (s *Store) AddGatewayInvite(ctx context.Context, codeHash, note string, at time.Time) error {
+// AddGatewayInvite records the SHA-256 hash of a one-time constellation gateway invite. publicURL
+// is the normalized origin it is for, or "" to take the address it is used with.
+func (s *Store) AddGatewayInvite(ctx context.Context, codeHash, note, publicURL string, at time.Time) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO gateway_invites(code, note, created_at) VALUES(?,?,?)`,
-		codeHash, note, at.UTC().Unix())
+		`INSERT INTO gateway_invites(code, note, public_url, created_at) VALUES(?,?,?,?)`,
+		codeHash, note, publicURL, at.UTC().Unix())
 	return err
 }
 
@@ -87,7 +92,7 @@ func (s *Store) ListGatewayInvites(ctx context.Context) ([]GatewayInvite, error)
 		var inv GatewayInvite
 		var created int64
 		var used sql.NullInt64
-		if err := rows.Scan(&inv.Code, &inv.Note, &created, &used, &inv.GatewayID); err != nil {
+		if err := rows.Scan(&inv.Code, &inv.Note, &created, &used, &inv.GatewayID, &inv.PublicURL); err != nil {
 			return err
 		}
 		inv.CreatedAt = time.Unix(created, 0).UTC()
@@ -97,13 +102,14 @@ func (s *Store) ListGatewayInvites(ctx context.Context) ([]GatewayInvite, error)
 		}
 		out = append(out, inv)
 		return nil
-	}, `SELECT code, note, created_at, used_at, gateway_id FROM gateway_invites ORDER BY created_at DESC, code`)
+	}, `SELECT code, note, created_at, used_at, gateway_id, public_url FROM gateway_invites ORDER BY created_at DESC, code`)
 	return out, err
 }
 
 // EnrollConstellationGateway atomically consumes an unused gateway invite and registers gw.
-// Returns ErrNoRows for an unknown invite, ErrGatewayInviteUsed when already consumed, and
-// ErrGatewayTaken when gw.ID is already registered.
+// Returns ErrNoRows for an unknown invite, ErrGatewayInviteUsed when already consumed,
+// ErrGatewayAddress when the invite is for another address than gw.PublicURL, and ErrGatewayTaken
+// when gw.ID is already registered. A refused enrollment leaves the invite as it was.
 func (s *Store) EnrollConstellationGateway(ctx context.Context, inviteHash string, gw ConstellationGateway, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -112,7 +118,8 @@ func (s *Store) EnrollConstellationGateway(ctx context.Context, inviteHash strin
 	defer func() { _ = tx.Rollback() }()
 
 	var usedAt sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT used_at FROM gateway_invites WHERE code=?`, inviteHash).Scan(&usedAt)
+	var approved string
+	err = tx.QueryRowContext(ctx, `SELECT used_at, public_url FROM gateway_invites WHERE code=?`, inviteHash).Scan(&usedAt, &approved)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoRows
 	}
@@ -121,6 +128,9 @@ func (s *Store) EnrollConstellationGateway(ctx context.Context, inviteHash strin
 	}
 	if usedAt.Valid {
 		return ErrGatewayInviteUsed
+	}
+	if approved != "" && approved != gw.PublicURL {
+		return ErrGatewayAddress
 	}
 
 	var existing string
@@ -174,13 +184,35 @@ func (s *Store) ListConstellationGateways(ctx context.Context) ([]ConstellationG
 	return out, err
 }
 
-// UpdateConstellationHeartbeat stores the latest verified signed heartbeat and declared metadata.
+// UpdateConstellationHeartbeat stores the latest verified signed heartbeat and declared metadata of
+// the gateway id, which stands at publicURL. A heartbeat never writes the address, which
+// SetConstellationURL alone changes: when the gateway stands at another one, the update changes
+// nothing and returns ErrGatewayAddress. It returns ErrNoRows when there is no such gateway.
 func (s *Store) UpdateConstellationHeartbeat(ctx context.Context, id, name, publicURL, location string, optIn, openToMembers bool, hbJSON, hbSig string, at time.Time) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE constellation_gateways
-		 SET name=?, public_url=?, location=?, opt_in_dashboard=?, open_to_members=?, last_heartbeat_at=?, heartbeat_json=?, heartbeat_sig=?
-		 WHERE id=?`,
-		name, publicURL, location, boolToInt(optIn), boolToInt(openToMembers), at.UTC().Unix(), hbJSON, hbSig, id)
+		 SET name=?, location=?, opt_in_dashboard=?, open_to_members=?, last_heartbeat_at=?, heartbeat_json=?, heartbeat_sig=?
+		 WHERE id=? AND public_url=?`,
+		name, location, boolToInt(optIn), boolToInt(openToMembers), at.UTC().Unix(), hbJSON, hbSig, id, publicURL)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	if _, err := s.GetConstellationGateway(ctx, id); err != nil {
+		return err
+	}
+	return ErrGatewayAddress
+}
+
+// SetConstellationURL moves an enrolled gateway to another origin, on the hub steward's word.
+func (s *Store) SetConstellationURL(ctx context.Context, id, publicURL string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE constellation_gateways SET public_url=? WHERE id=?`, publicURL, id)
 	if err != nil {
 		return err
 	}

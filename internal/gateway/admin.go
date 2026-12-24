@@ -71,7 +71,10 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS UTC days, today included (default 7)
   tool-refusals            count refusals by key label and step, with every box that vouched for each key
-  gateway-invite NOTE      make a one-time invite for another community gateway to enroll in the Constellation
+  gateway-invite NOTE [--url https://HOST]
+                           make a one-time invite for another community gateway to enroll in the Constellation; --url ties it
+                           to that one address, and without it the address given at enrollment is the one approved
+  gateway-url ID URL       move an enrolled Constellation gateway to another address; its heartbeats must name the approved one
   gateways                 list enrolled Constellation gateways with opt-in, status, and URL
   disable-gateway ID       disable an enrolled Constellation gateway (hides it and refuses heartbeats)
   enable-gateway ID        re-enable a disabled Constellation gateway
@@ -91,6 +94,63 @@ func tokens(n int) string {
 // nothing else secret.
 func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
 	return runAdmin(ctx, st, args, out, time.Now)
+}
+
+// InviteNote says where an invite from this database works: the gateway's name, and the address serve
+// recorded (Gateway.RecordOrigin). The admin command prints it on standard error beside a new
+// invite, so standard output still holds the invite alone for a script to read.
+func InviteNote(ctx context.Context, st *store.Store) (string, error) {
+	name, err := st.Setting(ctx, settingGatewayName)
+	if err != nil {
+		return "", err
+	}
+	origin, err := st.Setting(ctx, settingSiteOrigin)
+	if err != nil {
+		return "", err
+	}
+	if origin == "" {
+		return "This invite works on " + shownGatewayName(name) + " alone. Its address shows here once ct-gateway serve has started.", nil
+	}
+	return "This invite works on " + shownGatewayName(name) + " alone. Use it at " + origin, nil
+}
+
+// stewardURL checks an address the hub's steward typed, as enrollment checks a gateway's own. http
+// passes only when serve recorded an http origin, as a local run does.
+func stewardURL(ctx context.Context, st *store.Store, raw string) (string, error) {
+	origin, err := st.Setting(ctx, settingSiteOrigin)
+	if err != nil {
+		return "", err
+	}
+	return validConstellationURL(raw, strings.HasPrefix(origin, "http://"))
+}
+
+// gatewayInviteArgs splits gateway-invite's arguments into the note and the --url value, "" when
+// the flag is absent.
+func gatewayInviteArgs(rest []string) (note, rawURL string, err error) {
+	var words []string
+	seen := false
+	for i := 0; i < len(rest); i++ {
+		v, joined := strings.CutPrefix(rest[i], "--url=")
+		switch {
+		case joined:
+		case rest[i] == "--url" && i+1 < len(rest):
+			i++
+			v = rest[i]
+		case strings.HasPrefix(rest[i], "--"):
+			return "", "", fmt.Errorf("gateway-invite takes NOTE and one --url https://HOST, and got %s", rest[i])
+		default:
+			words = append(words, rest[i])
+			continue
+		}
+		if seen || strings.TrimSpace(v) == "" {
+			return "", "", errors.New("gateway-invite takes one --url https://HOST")
+		}
+		rawURL, seen = v, true
+	}
+	if note = strings.TrimSpace(strings.Join(words, " ")); note == "" {
+		return "", "", errors.New("gateway-invite needs NOTE")
+	}
+	return note, rawURL, nil
 }
 
 // runAdmin is Admin with now as the clock that dates awards and revokes.
@@ -577,7 +637,7 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		return adminTimings(ctx, st, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
 		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals",
-		"gateway-invite", "gateways", "disable-gateway", "enable-gateway", "remove-gateway":
+		"gateway-invite", "gateway-url", "gateways", "disable-gateway", "enable-gateway", "remove-gateway":
 		return adminTools(ctx, st, cmd, rest, out, now)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
@@ -824,15 +884,36 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 			}
 		}
 	case "gateway-invite":
-		note := strings.TrimSpace(strings.Join(rest, " "))
-		if note == "" {
-			return fmt.Errorf("gateway-invite needs NOTE\n%s", AdminUsage)
+		note, rawURL, err := gatewayInviteArgs(rest)
+		if err != nil {
+			return fmt.Errorf("%w\n%s", err, AdminUsage)
+		}
+		approved := ""
+		if rawURL != "" {
+			if approved, err = stewardURL(ctx, st, rawURL); err != nil {
+				return fmt.Errorf("gateway-invite --url: %w", err)
+			}
 		}
 		code := newSecret(prefixGatewayInvite)
-		if err := st.AddGatewayInvite(ctx, hashSecret(code), clip(note), now()); err != nil {
+		if err := st.AddGatewayInvite(ctx, hashSecret(code), clip(note), approved, now()); err != nil {
 			return err
 		}
 		return done("%s\n", code)
+	case "gateway-url":
+		a, err := args(2, "ID and URL")
+		if err != nil {
+			return err
+		}
+		approved, err := stewardURL(ctx, st, a[1])
+		if err != nil {
+			return fmt.Errorf("gateway-url: %w", err)
+		}
+		if err := st.SetConstellationURL(ctx, a[0], approved); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", a[0])
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s moved to %s; its heartbeats are refused until its beacon names that address\n", a[0], approved)
 	case "gateways":
 		if err := noArgs(); err != nil {
 			return err

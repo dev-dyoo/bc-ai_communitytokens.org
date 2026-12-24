@@ -56,6 +56,7 @@ const (
 	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
 	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.orderPool)
 	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
+	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordOrigin) for the admin command to name
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
@@ -308,6 +309,12 @@ func (g *Gateway) SetOrigin(origin string) error {
 	g.scheme, g.port = scheme, port
 	g.proxy.AllowOrigin = g.baseURL()
 	return nil
+}
+
+// RecordOrigin stores the site's public URL in the settings table. The admin command is another
+// process, which has the database and none of serve's flags.
+func (g *Gateway) RecordOrigin(ctx context.Context) error {
+	return g.st.SetSetting(ctx, settingSiteOrigin, g.baseURL())
 }
 
 // hostURL is scheme://host[:port] on the site's scheme and port.
@@ -1373,8 +1380,14 @@ func (g *Gateway) gatewayNameNow(ctx context.Context) string {
 		}
 		g.nameSet, g.nameAt = v, now
 	}
-	if g.nameSet != "" && checkGatewayName(g.nameSet) == nil {
-		return g.nameSet
+	return shownGatewayName(g.nameSet)
+}
+
+// shownGatewayName is the name a gateway_name setting shows: DefaultGatewayName when it is empty or
+// holds a name the checks refuse.
+func shownGatewayName(set string) string {
+	if set != "" && checkGatewayName(set) == nil {
+		return set
 	}
 	return DefaultGatewayName
 }
