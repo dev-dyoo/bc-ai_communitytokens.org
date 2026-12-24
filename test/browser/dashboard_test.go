@@ -256,12 +256,21 @@ func callEvents(boxes []standIn) []map[string]any {
 // computer, the gateway or its label may overlap another, every one stays inside the drawing, and
 // every declared place shows: on its label, or in the line under the drawing, or counted there as
 // on the cards below. The drawing keeps its height through a layout at an odd width, and on a
-// phone stays under 600 px high.
+// phone stays under 600 px high. The map's controls cost the labels nothing: no layout leaves more
+// places off its labels, or runs more links through them, than the drawing did before it became a map.
 func TestNetworkLabels(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
 	}
 	f := startFakeAPI(t)
+	// Places left off the labels and links through the labels, measured on the drawing with no map
+	// (b2c454b), for 3, 5 and 8 boxes with the longest names and then with typical ones.
+	before := map[string][6][2]int{
+		"network-1920x1080": {{0, 0}, {2, 0}, {5, 0}, {0, 0}, {0, 0}, {3, 0}},
+		"network-1512x860":  {{0, 0}, {0, 0}, {1, 1}, {0, 0}, {0, 0}, {0, 0}},
+		"network-390x844":   {{1, 0}, {3, 0}, {5, 4}, {0, 0}, {1, 0}, {4, 4}},
+		"network-412x915":   {{0, 0}, {2, 0}, {4, 3}, {0, 0}, {0, 0}, {4, 3}},
+	}
 	for _, vp := range []viewport{
 		{name: "network-1920x1080", width: 1920, height: 1080, scale: 1},
 		{name: "network-1512x860", width: 1512, height: 860, scale: 1},
@@ -271,11 +280,11 @@ func TestNetworkLabels(t *testing.T) {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
 			p.name = "dash" // screenshots network-<size>-dash-NN-<step>.png
-			for _, set := range []struct {
+			for i, set := range []struct {
 				name  string
 				boxes []standIn
 			}{{"longest", longest}, {"typical", typical}} {
-				for _, n := range []int{3, 5, 8} {
+				for j, n := range []int{3, 5, 8} {
 					boxes := set.boxes[:n]
 					f.set(boxes, callEvents(boxes))
 					p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
@@ -285,6 +294,10 @@ func TestNetworkLabels(t *testing.T) {
 					pause(t.Context(), 300*time.Millisecond) // the lists fit their windows on the next frame
 					checkSqueeze(t, p, n)
 					checkNetwork(t, p, boxes)
+					off, through := clutter(p, boxes)
+					if was := before[vp.name][3*i+j]; off > was[0] || through > was[1] {
+						t.Errorf("%s, %d %s boxes: %d places left off the labels and %d links through them, want at most %d and %d", vp.name, n, set.name, off, through, was[0], was[1])
+					}
 					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "qwen2.5:0.5b (494.03M, Q4_K_M, context 32,768, served)") {
 						t.Errorf("card %q lacks the served context", txt)
 					}
@@ -326,6 +339,34 @@ func checkSqueeze(t *testing.T, p *tab, n int) {
 	if len(got) != 2 || got[1] < got[0]-1 || got[1] > got[0]+1 {
 		t.Errorf("%dx%d, %d boxes: the drawing was %v px high, then after a layout 65 px wide %v px", p.vp.width, p.vp.height, n, got[0], got[1])
 	}
+}
+
+// clutter counts the declared places left off the labels of the home cluster, and the links drawn
+// through a box's label.
+func clutter(p *tab, boxes []standIn) (off, through int) {
+	p.t.Helper()
+	labels := eval[map[string]string](p, "the labels", `Object.fromEntries([...document.querySelectorAll("#net-svg .node")].map((g) => [g.dataset.box, g.querySelector("text").textContent]))`)
+	for _, b := range boxes {
+		if b.place != "" && !netLabel(b.name, b.place).MatchString(labels[b.name]) {
+			off++
+		}
+	}
+	return off, eval[int](p, "links through labels", `(() => {
+		const d = document.querySelector("#net-svg").getBoundingClientRect();
+		const labels = [...document.querySelectorAll("#net-svg .node text")].filter((t) => t.textContent).map((t) => t.getBoundingClientRect());
+		let count = 0;
+		for (const l of document.querySelectorAll("#net-svg .link")) {
+			const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map((k) => Number(l.getAttribute(k)));
+			count += labels.filter((r) => {
+				for (let i = 0; i <= 1000; i++) {
+					const x = d.left + x1 + (x2 - x1) * i / 1000, y = d.top + y1 + (y2 - y1) * i / 1000;
+					if (x > r.left && x < r.right && y > r.top && y < r.bottom) return true;
+				}
+				return false;
+			}).length;
+		}
+		return count;
+	})()`)
 }
 
 // checkNetwork checks the drawing's geometry and that every declared place shows somewhere.

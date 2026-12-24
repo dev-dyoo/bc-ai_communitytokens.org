@@ -43,8 +43,11 @@ heartbeat gives a city as free text and no position.
   drawn in a strip beside the map.
 - **A peer is untrusted.** The page takes at most 1 MiB from it, waits at most 5
   seconds, follows no redirect and sends no key, cookie or referrer. It keeps
-  valid box names, cuts texts to 64 characters, drops control characters and the
-  ones that turn the direction of text, and writes them through `textContent`.
+  valid box names, cuts texts to 64 characters, drops control characters, the
+  ones that turn the direction of text and the ones a reader cannot see, keeps at
+  most four accents in a row, and writes them through `textContent`. A name with
+  no visible character gives way to the gateway's id. The joiners that Persian,
+  the Indic scripts and emoji need stay between the characters they join.
   It draws at most 16 of a peer's boxes and gives them no Try it.
 - **What the map shows.** The opening view is the serving gateway's cluster at
   full size. Below 0.6 of that size each gateway is a picture with its name, its
@@ -56,6 +59,10 @@ heartbeat gives a city as free text and no position.
   over Web Mercator. Moves follow the path of van Wijk and Nuij, and only under
   `prefers-reduced-motion: no-preference`. The land is a 120-column mask of
   cells kept in `web/network-map.js`.
+- **The controls stand under the drawing**, so the opening view keeps the layout
+  it had before the map. At 1700 pixels and wider they share the row of the keys
+  and the window keeps its height; on a narrower screen they take a row of their
+  own.
 - **The page scrolls as before.** A plain wheel and one finger belong to the
   page. Ctrl or Command with the wheel, two fingers, a drag, a double-click, the
   keys, the buttons and the list move the map. Over the maximized window the

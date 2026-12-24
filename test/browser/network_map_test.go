@@ -22,9 +22,12 @@ import (
 	"testing"
 	"time"
 
+	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/past5/communitytokens.org/internal/gateway"
 )
@@ -37,7 +40,9 @@ type mapPeer struct {
 	status  int    // the answer's status
 	body    string // its body
 	noCORS  bool   // leaves Access-Control-Allow-Origin out, as an older gateway does
+	slow    string // "hold" never answers; "trickle" sends a byte of its body every 100 ms
 	hits    int
+	dropped []time.Duration // how long each slow read lasted before the page gave it up
 	headers []http.Header
 }
 
@@ -52,12 +57,16 @@ func startMapPeer(t *testing.T, id string, boxes []standIn) *mapPeer {
 		p.mu.Lock()
 		p.hits++
 		p.headers = append(p.headers, r.Header.Clone())
-		status, body, noCORS := p.status, p.body, p.noCORS
+		status, body, noCORS, slow := p.status, p.body, p.noCORS, p.slow
 		p.mu.Unlock()
 		if !noCORS {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if slow != "" {
+			p.stall(w, r, slow)
+			return
+		}
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	}))
@@ -73,10 +82,39 @@ func startMapPeer(t *testing.T, id string, boxes []standIn) *mapPeer {
 	return p
 }
 
+// stall answers nothing, or a list with no end a byte at a time, until the page drops the request.
+func (p *mapPeer) stall(w http.ResponseWriter, r *http.Request, slow string) {
+	begun := time.Now()
+	for sent := 0; r.Context().Err() == nil; sent++ {
+		if slow == "trickle" {
+			_, _ = io.WriteString(w, map[bool]string{true: "[", false: " "}[sent == 0])
+			_ = http.NewResponseController(w).Flush()
+		}
+		pause(r.Context(), 100*time.Millisecond)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.dropped = append(p.dropped, time.Since(begun))
+}
+
 func (p *mapPeer) answer(status int, body string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.status, p.body = status, body
+}
+
+// stallFrom makes the answers from here on hold or trickle, or "" come at once, and forgets the reads
+// dropped so far.
+func (p *mapPeer) stallFrom(slow string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.slow, p.dropped = slow, nil
+}
+
+func (p *mapPeer) drops() []time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.dropped)
 }
 
 func (p *mapPeer) hit() int {
@@ -454,6 +492,9 @@ func TestNetworkMapCrowd(t *testing.T) {
 			if got := p.text("#net-places"); !strings.Contains(got, "5 more gateways are listed below") {
 				t.Errorf("the line under the world reads %q", got)
 			}
+			if over := eval[int](p, "the line under a crowd", `(() => { const l = document.querySelector("#net-places"); return l.scrollWidth - l.clientWidth; })()`); over > 0 {
+				t.Errorf("the line under the world is cut %d px short: %q", over, p.text("#net-places"))
+			}
 			if n := eval[int](p, "the dots", `[...document.querySelectorAll("#net-svg .dot")].filter((d) => d.getClientRects().length > 0).length`); n != 21 {
 				t.Errorf("%d dots, want one for each of the 21 gateways", n)
 			}
@@ -809,6 +850,296 @@ func TestNetworkMapMotion(t *testing.T) {
 			if moves != slices.Contains(frames, "world") || frames[len(frames)-1] != "gateway there" {
 				t.Errorf("with prefers-reduced-motion %s the map goes through %q", motion, frames)
 			}
+			p.finishMap(f, frankfurt)
+		})
+	}
+}
+
+// TestNetworkMapSteady: with motion allowed, a move that keeps a peer in view leaves its computers
+// drawn on every frame, and a move that leaves the peer behind ends its reads.
+func TestNetworkMapSteady(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startFakeAPI(t)
+	f.set(typical[:3], callEvents(typical[:3]))
+	frankfurt := startMapPeer(t, "frankfurt", frankfurtBoxes)
+	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", frankfurt.origin, 50.11, 8.68, 2, 3))
+	p := newTab(t, viewport{name: "map-steady-1920x1080", width: 1920, height: 1080, scale: 1})
+	p.name = "steady"
+	p.do("motion", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error { return setMotion(ctx, tg, "no-preference") }))
+	openMap(t, p, f, 3, 2)
+	peer := fmt.Sprintf(clusterOf, "frankfurt")
+	key := func(k string) string {
+		return `document.querySelector("#net").dispatchEvent(new KeyboardEvent("keydown", { key: ` + jsString(k) + `, bubbles: true, cancelable: true }))`
+	}
+	for _, c := range []struct{ name, act string }{
+		{"the + button", `document.querySelector("#net-in").click()`},
+		{"the - key", key("-")}, // back from where + ended
+		{"an arrow key", key("ArrowRight")},
+		{"a double-click", `{ const s = document.querySelector("#net-svg"), r = s.getBoundingClientRect();
+			s.dispatchEvent(new MouseEvent("dblclick", { clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true })); }`},
+	} {
+		if c.name != "the - key" {
+			p.goTo("frankfurt")
+		}
+		p.wait("Frankfurt's boxes before "+c.name, peer+`?.querySelectorAll(".node").length === 3 && document.querySelector("#net-go").value === "frankfurt"`, 10*time.Second)
+		pause(t.Context(), 1200*time.Millisecond) // past the last move
+		got := run(p, "the frames of "+c.name, chromedp.Evaluate[struct {
+			Views, Fewest int
+			Notes         []string
+		}](`new Promise((done) => {
+			const g = `+peer+`, views = new Set(), notes = new Set();
+			let fewest = 99;
+			const t0 = performance.now();
+			`+c.act+`;
+			const look = () => {
+				views.add(g.getAttribute("transform"));
+				fewest = Math.min(fewest, g.querySelectorAll(".node").length);
+				notes.add(g.querySelector(".gateway .place").textContent);
+				if (performance.now() - t0 < 1200) requestAnimationFrame(look); else done({ Views: views.size, Fewest: fewest, Notes: [...notes] });
+			};
+			requestAnimationFrame(look);
+		})`, chromedp.EvalAwaitPromise))
+		if got.Views < 4 {
+			t.Errorf("%s: %d views on the way, want an animated move", c.name, got.Views)
+		}
+		if got.Fewest != 3 || !slices.Equal(got.Notes, []string{""}) {
+			t.Errorf("%s: the peer's computers fall to %d of 3 on the way, with the notes %q", c.name, got.Fewest, got.Notes)
+		}
+	}
+	p.goTo("self")
+	p.wait("home", mapView+` === "gateway" && document.querySelector("#net-go").value === "self"`, 5*time.Second)
+	pause(t.Context(), 300*time.Millisecond)
+	reads := frankfurt.hit()
+	pause(t.Context(), 2500*time.Millisecond)
+	if d := frankfurt.hit() - reads; d != 0 {
+		t.Errorf("%d reads of the peer after leaving it", d)
+	}
+	p.finishMap(f, frankfurt)
+}
+
+// TestNetworkMapSlowPeer: a peer that never answers, or whose answer never ends, is given up after 5
+// seconds: the request is dropped, and the map says its boxes could not be read.
+func TestNetworkMapSlowPeer(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startFakeAPI(t)
+	f.set(typical[:3], callEvents(typical[:3]))
+	peer := startMapPeer(t, "frankfurt", frankfurtBoxes)
+	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", peer.origin, 50.11, 8.68, 2, 3))
+	words := `[...` + fmt.Sprintf(clusterOf, "frankfurt") + `.querySelectorAll(".gateway tspan")].map((e) => e.textContent).join(" ")`
+	for _, slow := range []string{"hold", "trickle"} {
+		t.Run(slow, func(t *testing.T) {
+			p := newTab(t, viewport{name: "map-slow-1920x1080", width: 1920, height: 1080, scale: 1})
+			p.name = slow
+			openMap(t, p, f, 3, 2)
+			peer.stallFrom(slow)
+			p.goTo("frankfurt")
+			begun := time.Now()
+			p.wait("the read under way", words+`.includes("Reading its boxes.")`, 2*time.Second)
+			p.wait("the read given up", words+`.includes("could not be read")`, 10*time.Second)
+			if d := time.Since(begun); d < 4*time.Second || d > 7*time.Second {
+				t.Errorf("the map gives up after %.1f s, want about 5", d.Seconds())
+			}
+			for i := 0; i < 20 && len(peer.drops()) == 0; i++ {
+				pause(t.Context(), 100*time.Millisecond)
+			}
+			if d := peer.drops(); len(d) != 1 || d[0] > 7*time.Second {
+				t.Errorf("the peer saw its requests dropped after %v, want one after about 5 s", d)
+			}
+			checkMap(t, p, slow)
+			// The peer recovers, and its boxes come back.
+			peer.stallFrom("")
+			p.wait("its boxes again", fmt.Sprintf(clusterOf, "frankfurt")+`.querySelectorAll(".node").length === 3`, 15*time.Second)
+			p.finishMap(f, peer)
+		})
+	}
+}
+
+// TestNetworkMapHiddenTab: while the tab is hidden the page reads no peer, and it goes on when the tab
+// shows again.
+func TestNetworkMapHiddenTab(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startFakeAPI(t)
+	f.set(typical[:3], callEvents(typical[:3]))
+	peer := startMapPeer(t, "frankfurt", frankfurtBoxes)
+	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", peer.origin, 50.11, 8.68, 2, 3))
+	p := newTab(t, viewport{name: "map-hidden-1920x1080", width: 1920, height: 1080, scale: 1})
+	p.name = "hidden"
+	openMap(t, p, f, 3, 2)
+	p.goTo("frankfurt")
+	p.wait("Frankfurt's boxes", fmt.Sprintf(clusterOf, "frankfurt")+`.querySelectorAll(".node").length === 3`, 8*time.Second)
+	window := func(state cdpbrowser.WindowState) {
+		t.Helper()
+		p.do("set the window "+string(state), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+			w, err := cdp.Call(ctx, tg, cdpbrowser.GetWindowForTarget, cdpbrowser.GetWindowForTargetParams{})
+			if err != nil {
+				return err
+			}
+			_, err = cdp.Call(ctx, tg, cdpbrowser.SetWindowBounds, cdpbrowser.SetWindowBoundsParams{WindowID: w.WindowID, Bounds: &cdpbrowser.Bounds{WindowState: state}})
+			return err
+		}))
+	}
+	// setUp keeps every tab visible; this one hides when its window is minimized, as a person's does.
+	p.do("let the tab hide", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: false})
+		return err
+	}))
+	window(cdpbrowser.WindowStateMinimized)
+	p.wait("the tab hidden", `document.visibilityState === "hidden"`, 5*time.Second)
+	pause(t.Context(), 300*time.Millisecond)
+	reads := peer.hit()
+	pause(t.Context(), 5*time.Second)
+	if d := peer.hit() - reads; d != 0 {
+		t.Errorf("%d reads of the peer in 5 s while the tab is hidden", d)
+	}
+	window(cdpbrowser.WindowStateNormal)
+	p.wait("the tab shown", `document.visibilityState === "visible"`, 5*time.Second)
+	pause(t.Context(), 3*time.Second)
+	if peer.hit() == reads {
+		t.Error("the peer is not read again once the tab shows")
+	}
+	p.finishMap(f, peer)
+}
+
+// TestNetworkMapNames: a peer's name with no visible character gives way to its id, invisible
+// characters and piles of accents are dropped, and the joiners that scripts and emoji need stay.
+func TestNetworkMapNames(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startFakeAPI(t)
+	f.set(typical[:3], callEvents(typical[:3]))
+	gws := []map[string]any{vancouver()}
+	names := []struct{ id, name, want string }{
+		{"zero-width", "\u200b\u200b", "zero-width"},
+		{"joiners", "\u200d\u200c \u2060", "joiners"},
+		{"filler", "\u3164\u115f\u2800", "filler"},
+		{"tags", "\U000e0041\U000e0042", "tags"},
+		{"accents-alone", "\u0301\u0301", "accents-alone"},
+		{"hidden-inside", "Ber\u200blin\u00ad \u2066Hub\ufeff", "Berlin Hub"},
+		{"joined", "a\u200d\u200d\u200d b\u200d", "a b"},
+		{"pile", "Z" + strings.Repeat("\u0301", 80) + "urich", "Z" + strings.Repeat("\u0301", 4) + "urich"},
+		{"joined-pile", "Z" + strings.Repeat("\u0301\u200d", 30), "Z" + strings.Repeat("\u0301", 4)},
+		{"persian", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"},
+		{"sinhala", "\u0dc1\u0dca\u200d\u0dbb\u0dd3", "\u0dc1\u0dca\u200d\u0dbb\u0dd3"},
+		{"bengali", "\u09b0\u200d\u09cd\u09af\u09be", "\u09b0\u200d\u09cd\u09af\u09be"},
+		{"emoji", "\U0001f469\u200d\U0001f467 \u2764\ufe0f\u200d\U0001f525", "\U0001f469\u200d\U0001f467 \u2764\ufe0f\u200d\U0001f525"},
+	}
+	for i, c := range names {
+		gws = append(gws, gatewayEntry(c.id, c.name, c.name, "https://"+c.id+".example.org", 50.0-80*float64(i%2), -150+22*float64(i), 1, 2))
+	}
+	f.setGateways(gws...)
+	p := newTab(t, viewport{name: "map-names-1920x1080", width: 1920, height: 1080, scale: 1})
+	p.name = "names"
+	openMap(t, p, f, 3, len(gws))
+	p.goTo("world")
+	p.wait("the world", mapView+` === "world"`, 5*time.Second)
+	for _, c := range names {
+		if got := eval[string](p, "the name of "+c.id, `document.querySelector('#net-go option[value="`+c.id+`"]').textContent.replace(/[\u2068\u2069]/g, "")`); got != c.want {
+			t.Errorf("%s is listed as %+q, want %+q", c.id, got, c.want)
+		}
+		tip := eval[string](p, "the tip of "+c.id, fmt.Sprintf(markOf, c.id)+`.querySelector("title").textContent.replace(/[\u2068\u2069]/g, "")`)
+		if c.want == c.id && tip != c.id+" · 1 of 2 boxes online" {
+			t.Errorf("%s, whose place cannot be seen either, has the tip %+q", c.id, tip)
+		}
+	}
+	checkMap(t, p, "names")
+	p.snap("world", "#network-window")
+	p.finish(&site{port: f.port})
+}
+
+// checkList checks that the list of gateways has room for the first word of the name it shows, or on
+// the narrowest phone most of it, and ends a longer name with dots.
+func checkList(t *testing.T, p *tab, where string) {
+	t.Helper()
+	if got := eval[string](p, "the list", `(() => {
+		const s = document.querySelector("#net-go"), c = getComputedStyle(s), x = document.createElement("canvas").getContext("2d");
+		x.font = c.fontWeight + " " + c.fontSize + " " + c.fontFamily;
+		const word = s.selectedOptions[0].textContent.replace(/[\u2068\u2069]/g, "").split(" ")[0];
+		const room = s.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) - 18; // the arrow
+		const need = x.measureText((innerWidth < 360 ? word.slice(0, 5) : word) + "…").width;
+		return need <= room && c.textOverflow === "ellipsis" ? "" : c.textOverflow + ", " + Math.round(room) + " px of room for " + Math.round(need);
+	})()`); got != "" {
+		t.Errorf("the list cuts its name %s: %s", where, got)
+	}
+}
+
+// TestNetworkMapControls: the controls stand clear of the drawing and take no height from it on the
+// projector, on this gateway and on a peer. Tab goes through them, each shows the focus, and the list
+// shows a readable name.
+func TestNetworkMapControls(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startFakeAPI(t)
+	f.set(typical[:5], callEvents(typical[:5]))
+	frankfurt := startMapPeer(t, "frankfurt", frankfurtBoxes)
+	f.setGateways(vancouver(), gatewayEntry("frankfurt", "Frankfurt Community Gateway", "Frankfurt, Germany", frankfurt.origin, 50.11, 8.68, 2, 3))
+	const height = `document.querySelector("#net-svg").getBoundingClientRect().height`
+	for _, vp := range append(mapViewports("controls"),
+		viewport{name: "map-controls-1700x1080", width: 1700, height: 1080, scale: 1},
+		viewport{name: "map-controls-1280x860", width: 1280, height: 860, scale: 1},
+		viewport{name: "map-controls-320x640", width: 320, height: 640, scale: 2, mobile: true}) {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.name = "controls"
+			openMap(t, p, f, 5, 2)
+			checkList(t, p, "at home")
+			before := eval[float64](p, "the drawing's height", height)
+			if vp.width >= 1700 {
+				p.do("hide the controls", chromedp.Evaluate[chromedp.Void](`void (document.querySelector("#net-controls").hidden = true)`))
+				if got := eval[float64](p, "its height with no controls", height); got != before {
+					t.Errorf("the drawing is %.1f px high, and %.1f with no controls", before, got)
+				}
+				p.do("show the controls", chromedp.Evaluate[chromedp.Void](`void (document.querySelector("#net-controls").hidden = false)`))
+			}
+			p.goTo("frankfurt")
+			p.wait("Frankfurt's boxes", fmt.Sprintf(clusterOf, "frankfurt")+`.querySelectorAll(".node").length === 3`, 8*time.Second)
+			if got := eval[float64](p, "the drawing's height on a peer", height); got != before {
+				t.Errorf("the drawing is %.1f px high at home and %.1f on a peer", before, got)
+			}
+			// The map, then every control, the link to the peer among them: its box, and what the focus draws.
+			p.do("focus the map", chromedp.Evaluate[chromedp.Void](`document.querySelector("#net").focus({ preventScroll: true })`))
+			var order []string
+			for range 6 {
+				p.do("a key", chromedp.KeyEvent(kb.Shift)) // the last thing a person used is the keyboard
+				c := eval[struct {
+					ID              string
+					Contrast, W, H  float64
+					Inside, Covered bool
+				}](p, "the focus", `(() => {
+					const el = document.activeElement, s = getComputedStyle(el), r = el.getBoundingClientRect();
+					const d = document.querySelector("#net").getBoundingClientRect(), w = document.querySelector("#network-window .window-body").getBoundingClientRect();
+					const light = (c) => {
+						const [a, b, e] = c.match(/[\d.]+/g).slice(0, 3).map((v) => v / 255).map((v) => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+						return 0.2126 * a + 0.7152 * b + 0.0722 * e;
+					};
+					let under = el.parentElement;
+					while (getComputedStyle(under).backgroundColor === "rgba(0, 0, 0, 0)") under = under.parentElement;
+					const [lo, hi] = [light(s.outlineColor), light(getComputedStyle(under).backgroundColor)].sort((a, b) => a - b);
+					return { ID: el.id, W: r.width, H: r.height, Contrast: s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 ? (hi + 0.05) / (lo + 0.05) : 0,
+						Inside: r.left >= w.left && r.right <= w.right + 0.5 && r.top >= w.top && r.bottom <= w.bottom + 0.5,
+						Covered: el.id !== "net" && r.left < d.right && d.left < r.right && r.top < d.bottom && d.top < r.bottom };
+				})()`)
+				order = append(order, c.ID)
+				if c.Contrast < 3 {
+					t.Errorf("the focus on #%s is drawn at a contrast of %.1f to 1, want 3", c.ID, c.Contrast)
+				}
+				least := 24.0
+				if vp.mobile {
+					least = 36
+				}
+				if c.W < least || c.H < least {
+					t.Errorf("#%s is %.0f x %.0f px, want at least %.0f each way", c.ID, c.W, c.H, least)
+				}
+				if !c.Inside || c.Covered {
+					t.Errorf("#%s: inside its window %v, over the drawing %v", c.ID, c.Inside, c.Covered)
+				}
+				p.do("the next control", chromedp.KeyEvent(kb.Tab))
+			}
+			if want := []string{"net", "net-in", "net-out", "net-home", "net-go", "net-visit"}; !slices.Equal(order, want) {
+				t.Errorf("Tab goes through %q, want %q", order, want)
+			}
+			checkList(t, p, "on a peer")
+
+			p.snap("peer", "#network-window")
+			checkPage(t, p)
+			checkFits(t, p)
 			p.finishMap(f, frankfurt)
 		})
 	}

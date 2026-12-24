@@ -99,11 +99,25 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
   const DASH = "–";
   const n = (v) => (finite(v) ? num(v) : DASH);
 
-  // clean cuts a peer's text to max characters and drops its control characters and the ones that
-  // turn the direction of the text round them.
+  // What a reader cannot see: control characters, the ones that turn the direction of the text round
+  // them, zero-width ones and fillers. The joiners and the variation selectors have rules of their own.
+  const UNSEEN = /(?![\u200c\u200d\ufe00-\ufe0f])[\p{Cc}\p{Default_Ignorable_Code_Point}\u2028\u2029\ufff9-\ufffb]/gu;
+  const JOINERS = /([\p{L}\p{M}\p{Extended_Pictographic}\u{1f3fb}-\u{1f3ff}]?)[\u200c\u200d]+(?=([\p{L}\p{M}\p{Extended_Pictographic}]?))/gu;
+  const MARK = /^\p{M}$/u;
+  const PILE = /(\p{M}{4})\p{M}+/gu;
+  const SEEN = /[^\p{Z}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+  // clean cuts a peer's text to max characters and drops the ones a reader cannot see. Persian, the
+  // Indic scripts and emoji need the joiners, so one stays between two characters it can join. At most
+  // four accents pile on a letter. A text with no character to see is "".
   function clean(text, max) {
-    return typeof text !== "string" ? ""
-      : Array.from(text.slice(0, 4 * max).replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, "")).slice(0, max).join("").trim();
+    if (typeof text !== "string") {
+      return "";
+    }
+    const joined = text.slice(0, 4 * max).replace(UNSEEN, "").replace(JOINERS, (run, before, after) =>
+      before + (before && after && !(MARK.test(before) && MARK.test(after)) ? run[before.length] : ""));
+    const kept = Array.from(joined.replace(PILE, "$1")).slice(0, max).join("").trim();
+    return SEEN.test(kept) ? kept : "";
   }
 
   // ---- The gateways ----
@@ -235,8 +249,6 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     const down = wide ? 0 : strip;
     const mx = Math.min(120, W * 0.15);
     const low = Math.min(60, H * 0.15);
-    const bar = $("net-controls");
-    const up = wide ? Math.max(low, bar.offsetTop + bar.offsetHeight + 28) : low; // the pictures stand clear of the controls
     const mid = (TOP + FOOT) / 2;
     const xs = placed.length ? placed.map((gw) => gw.x) : [SPAN / 2];
     const ys = placed.length ? placed.map((gw) => gw.y) : [mid];
@@ -245,11 +257,11 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     const y1 = Math.min(...ys);
     const y2 = Math.max(...ys);
     const room = (v) => Math.max(10, v); // a drawing can be a sliver while the page settles
-    world.k = Math.min(room(W - across) / SPAN, room(W - across - 2 * mx) / Math.max(1, x2 - x1), room(H - down - up - low) / Math.max(1, y2 - y1));
+    world.k = Math.min(room(W - across) / SPAN, room(W - across - 2 * mx) / Math.max(1, x2 - x1), room(H - down - 2 * low) / Math.max(1, y2 - y1));
     // The middle of the map when every gateway fits round it, else as near to it as they allow.
     const kx = (v) => v / world.k;
     world.cx = clamp(SPAN / 2, x2 + kx(mx - (W - across) / 2), x1 - kx(mx - (W - across) / 2)) + kx(across / 2);
-    world.cy = clamp(mid, y2 + kx(low - (H - down) / 2), y1 - kx(up - (H - down) / 2)) + kx(down / 2);
+    world.cy = clamp(mid, y2 + kx(low - (H - down) / 2), y1 - kx(low - (H - down) / 2)) + kx(down / 2);
     world.beside = strip ? {
       x1: world.cx + kx(wide ? W / 2 - strip : -W / 2), y1: world.cy + kx(wide ? -H / 2 : H / 2 - strip),
       x2: world.cx + kx(W / 2), y2: world.cy + kx(H / 2),
@@ -512,25 +524,24 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     const gw = aimed();
     svg.dataset.view = near ? "gateway" : "world";
     controls(near, gw);
-    const over = overlays();
     layer.world.setAttribute("display", near ? "none" : "inline");
     layer.clusters.setAttribute("display", near ? "inline" : "none");
     for (const o of gateways) {
       if (inView(o)) {
-        drawCluster(o, W, H, over);
+        drawCluster(o, W, H);
       } else if (o.cluster) {
         o.cluster.g.setAttribute("display", "none");
       }
     }
     if (!near) {
-      drawWorld(W, H, over);
+      drawWorld(W, H);
     }
     underLine(near, gw);
     for (const o of gateways) {
-      if (!flight && !o.self && o.online && o.origin && inView(o)) {
-        startReading(o);
-      } else {
+      if (o.self || !o.online || !o.origin || !inView(o)) {
         stopReading(o);
+      } else if (!flight) { // a move that passes a peer starts no read of it, and one that stays by it ends none
+        startReading(o);
       }
     }
   }
@@ -550,14 +561,6 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     if (!flight) {
       list.value = near ? gw.id : view.k <= world.k * 1.001 ? "world" : "";
     }
-  }
-
-  // overlays is where the controls sit over the drawing, as a list of taken boxes: the layouts keep
-  // clear of it.
-  function overlays() {
-    const d = svg.getBoundingClientRect();
-    const r = $("net-controls").getBoundingClientRect();
-    return [{ x1: r.left - d.left, y1: r.top - d.top, x2: r.right - d.left, y2: r.bottom - d.top }];
   }
 
   // fillList lists the gateways to go to. The list changes only with their names, so it stays open
@@ -633,7 +636,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     }));
   }
 
-  function drawWorld(W, H, over) {
+  function drawWorld(W, H) {
     const s = (SPAN / LAND_COLS) * view.k;
     layer.land.setAttribute("transform", "translate(" + view.x.toFixed(2) + " " + (view.y + view.k * TOP).toFixed(2) + ") scale(" + s.toFixed(4) + ")");
     const b = world.beside;
@@ -676,7 +679,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     }
     let best = null;
     for (const turn of turns) {
-      const plan = placeMarks(turn, pic, over, beside, W, H);
+      const plan = placeMarks(turn, pic, beside, W, H);
       if (!best || plan.cost < best.cost) {
         best = plan;
       }
@@ -705,10 +708,10 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
 
   // placeMarks gives each mark of a turn its place. A mark keeps to its own side of the strip beside
   // the map, and clear of the others' dots when it can.
-  function placeMarks(turn, pic, over, beside, W, H) {
+  function placeMarks(turn, pic, beside, W, H) {
     const drawing = { x1: NET_PAD, y1: NET_PAD, x2: W - NET_PAD, y2: H - NET_PAD };
     const strip = beside && { x1: Math.max(drawing.x1, beside.x1 + NET_PAD), y1: Math.max(drawing.y1, beside.y1 + NET_PAD), x2: Math.min(drawing.x2, beside.x2 - NET_PAD), y2: Math.min(drawing.y2, beside.y2 - NET_PAD) };
-    const taken = over.slice();
+    const taken = [];
     const spots = new Map();
     let cost = 0;
     for (const { gw, mark } of turn) {
@@ -903,7 +906,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     return [countText(gw), "Reading its boxes."];
   }
 
-  function drawCluster(gw, W, H, over) {
+  function drawCluster(gw, W, H) {
     const cl = gw.cluster || (gw.cluster = makeCluster(gw));
     cl.g.setAttribute("display", "inline"); // first: a drawing that is hidden cannot be measured
     cl.g.setAttribute("transform", "translate(" + (view.x + view.k * gw.x - (view.k * W) / 2).toFixed(2) + " " +
@@ -913,7 +916,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     const shown = all.slice(0, NET_MAX).sort(byName);
     const hidden = (gw.self ? cards.length : all.length) - shown.length;
     const note = noteOf(gw, W < 600 ? 28 : 50);
-    const key = JSON.stringify([W, H, gw.name, note, over.map((o) => Object.values(o).map(Math.round)), hidden,
+    const key = JSON.stringify([W, H, gw.name, note, hidden,
       shown.map((c) => [c.name, c.location || "", !!c.isBrowserNode])]); // bidi: a layout key, never shown
     if (key !== cl.key) {
       cl.key = key;
@@ -923,7 +926,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
       }
       writeLines(cl.gateway.note, note);
       cl.more.textContent = hidden > 0 ? "and " + plural(hidden, "more box", "more boxes") + (gw.self ? " on the cards below" : " on its dashboard") : "";
-      layoutNetwork(cl, shown, W, H, over);
+      layoutNetwork(cl, shown, W, H);
     }
     for (const c of shown) {
       const node = cl.nodes.get(c.name);
@@ -963,13 +966,13 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
   // layoutNetwork places the computers and their labels by trying layouts and checking each. A
   // layout is a ring round the gateway, or arcs or columns on its two sides, at several widths and
   // heights; with large computers, then smaller ones; with the gateway at its full size, then
-  // smaller. No computer may touch the gateway, its label, a control over the drawing or another
-  // computer, or leave the drawing. Each label then takes the fullest text that fits in one of its
+  // smaller. No computer may touch the gateway, its label or another computer, or leave the
+  // drawing. Each label then takes the fullest text that fits in one of its
   // places (beside its computer, over it, under it) without touching any of those or another label:
   // the place on a second line, then on the same line, then the box name alone (its place goes to
   // the line under the drawing), then the name shortened. Each thing given up has a cost: the first
   // layout that gives up nothing wins, else the cheapest.
-  function layoutNetwork(cl, shown, W, H, over) {
+  function layoutNetwork(cl, shown, W, H) {
     const small = W < 600;
     const cx = W / 2;
     const gw = cl.gateway;
@@ -1014,14 +1017,13 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     cl.moved = [];
     if (noted) {
       // A gateway with a note holds no boxes: the picture, the name and the note, one under the other
-      // in the middle of the room under the controls.
-      const top = Math.max(...over.map((o) => o.y2)) + NET_GAP;
+      // in the middle of the drawing.
       for (const gs of [48, 32]) {
         gateway(gs);
         const foot = gw.note.getBBox();
-        const spare = H - NET_PAD - top - (foot.y + foot.height - (cy - gs / 2));
+        const spare = H - 2 * NET_PAD - (foot.y + foot.height - (cy - gs / 2));
         if (spare >= 0 || gs === 32) {
-          cy = top + Math.max(0, spare / 2) + gs / 2;
+          cy = NET_PAD + Math.max(0, spare / 2) + gs / 2;
           gateway(gs);
           return;
         }
@@ -1050,9 +1052,8 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     // The gateway at its full size, then smaller where the labels need the room.
     (small ? [64, 48] : [92, 64]).forEach((gs, k) => {
       gateway(gs);
-      // What no computer or label may touch: the gateway, its label, the controls, the note on boxes
-      // not drawn.
-      const fixed = [bbox(gw.img), bbox(gw.label)].concat(over);
+      // What no computer or label may touch: the gateway, its label, the note on boxes not drawn.
+      const fixed = [bbox(gw.img), bbox(gw.label)];
       if (cl.more.textContent) {
         fixed.push(bbox(cl.more));
       }
@@ -1360,8 +1361,9 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     } else if (near) {
       setText($("net-places"), "This part of the map is empty. The list goes to a gateway, and Home comes back to this one.");
     } else {
-      setText($("net-places"), (unlisted ? plural(unlisted, "more gateway is", "more gateways are") + " listed below. " : "") +
-        (gateways.length > 1 ? "Dashed lines are heartbeats. " : "") + "Places are as declared.");
+      // One line has room for two sentences, and the count of the gateways left out matters more.
+      setText($("net-places"), (unlisted ? plural(unlisted, "more gateway is", "more gateways are") + " listed below. "
+        : gateways.length > 1 ? "Dashed lines are heartbeats. " : "") + "Places are as declared.");
     }
   }
 

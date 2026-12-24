@@ -105,6 +105,8 @@
   <div class="window-body">
     <div id="net" class="net screen-body" role="group" tabindex="0" aria-label="Map of gateways. Arrow keys move it, plus and minus zoom, 0 goes home.">
       <svg id="net-svg" role="img" aria-labelledby="network-title net-summary"></svg>
+    </div>
+    <div class="legend">
       <div id="net-controls" class="net-controls">
         <button type="button" id="net-in" aria-label="Zoom in" title="Zoom in">+</button>
         <button type="button" id="net-out" aria-label="Zoom out" title="Zoom out">−</button>
@@ -112,9 +114,7 @@
         <select id="net-go" aria-label="Go to a gateway"><option value="">Go to</option></select>
         <a id="net-visit" class="button" target="_blank" rel="noopener noreferrer" hidden>Visit</a>
       </div>
-    </div>
-    <div class="legend">
-      <p><span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span><span><span class="key-dot wasm" aria-hidden="true"></span>Vouched browser tab</span></p>
+      <p class="legend-keys"><span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span><span><span class="key-dot wasm" aria-hidden="true"></span>Vouched browser tab</span></p>
       <p id="net-places">Places are as each producer declared them.</p>
     </div>
     <p id="net-summary" class="visually-hidden"></p>
