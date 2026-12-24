@@ -681,7 +681,8 @@ func TestChatMultimodalCrossBoxPool(t *testing.T) {
 //  1. Mobile 390x844 fits strictly inside 100dvh with zero vertical or horizontal page scroll.
 //  2. Natural-language video prompt routes via chat LLM directive [[GENERATE_VIDEO: ...]] to the
 //     online video box (Warden-style) and renders an inline <video> player with Hero Box credit.
-//  3. Natural-language image prompt rescues a text-model refusal and routes to the online image box.
+//  3. A plain image request goes straight to the online image box, and one the page is unsure of
+//     rescues a text-model refusal and routes there after it.
 //  4. One-tap Image button mode (#mode-image) generates an image without typing /image.
 func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
@@ -800,22 +801,24 @@ func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 	checkChatPage(t, p)
 
 	// 2. Natural-language video prompt -> LLM emits [[GENERATE_VIDEO: ...]] -> auto-dispatches to box-video.
-	p.send("Create a short video of waves in Vancouver", true)
+	p.send("Turn the waves in Vancouver into a short film", true)
 	p.wait("auto-routed video rendered", `(() => {
 		const vid = document.querySelector(".convo:not([hidden]) .media-video");
 		const cap = vid && vid.closest(".media-figure") && vid.closest(".media-figure").querySelector("figcaption.media-credit");
 		return !!vid && vid.src.startsWith("blob:") && !!cap && cap.textContent.includes("box-video");
 	})()`, 15*time.Second)
 
-	// 3. Casual voice-style image prompt ("Hello, can you create an image of...") -> rescues text-model
-	//    refusal -> auto-dispatches to box-image.
-	p.send("Hello, can you create an image of a cedar forest?", true)
+	// 3. A plain image request goes straight to box-image. One in the middle of a sentence goes to the
+	//    text model first, whose refusal is replaced by the image from box-image.
+	p.send("Hello, can you create an image of a cedar grove?", true)
+	p.wait("direct image rendered", `document.querySelectorAll(".convo:not([hidden]) .media-img").length === 1`, 15*time.Second)
+	p.send("My teacher asked me to draw a cedar forest", true)
 	p.wait("rescued image rendered", `(() => {
 		const imgs = document.querySelectorAll(".convo:not([hidden]) .media-img");
-		if (imgs.length < 1) return false;
-		const fig = imgs[0].closest(".media-figure");
+		if (imgs.length < 2) return false;
+		const fig = imgs[1].closest(".media-figure");
 		const cap = fig && fig.querySelector("figcaption.media-credit");
-		return imgs[0].src.startsWith("blob:") && imgs[0].complete && imgs[0].naturalWidth === 1 &&
+		return imgs[1].src.startsWith("blob:") && imgs[1].complete && imgs[1].naturalWidth === 1 &&
 			!!cap && cap.textContent.includes("box-image");
 	})()`, 15*time.Second)
 
@@ -828,7 +831,7 @@ func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 	p.click("#mode-image")
 	p.wait("image mode active", `document.querySelector("#mode-image").getAttribute("aria-pressed") === "true"`, 5*time.Second)
 	p.send("Neon Vancouver skyline", true)
-	p.wait("button-mode image rendered", `document.querySelectorAll(".convo:not([hidden]) .media-img").length === 2 && document.querySelector("#mode-image").getAttribute("aria-pressed") === "false"`, 15*time.Second)
+	p.wait("button-mode image rendered", `document.querySelectorAll(".convo:not([hidden]) .media-img").length === 3 && document.querySelector("#mode-image").getAttribute("aria-pressed") === "false"`, 15*time.Second)
 	checkChatPage(t, p)
 }
 

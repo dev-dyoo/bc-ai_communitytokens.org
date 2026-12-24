@@ -79,6 +79,8 @@ Today a cold qwen4-64k on sev adds 10.2 s; such `/v1` chats took a median 14.3 s
 
 P1 brings a default chat on a warm, fast box under 3 s (the 1.39 s estimate). Dropping default tools widens the pool from 2 boxes to 7, 3 of them slow or answering in one burst (S8), so the p90 needs P2's routing: ship the two close together, or set the speed floor with P1.
 
+Built ahead of its phase (#396, ADR 0055): the deadline half of #286 and the media half of #287. Streaming the consensus and the slower pool poll stay with those issues.
+
 ## Decisions for Sev
 
 1. **Tools by default.** (a) Only on a command or detected intent: unprompted tool use waits for the person to ask. (b) On every chat, carried natively: five schemas raised a 33-token question to 576 tokens (S2), about 0.6 s of prefill on qwen3.5:4b (estimate), and the pool keeps only boxes with tools (T4). (c) Today, with no code: sev turns tool-calling off, so the page sends none (S8, S9) and tool features pause.
