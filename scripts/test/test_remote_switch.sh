@@ -13,6 +13,9 @@
 # deploy that fails before its switch, and after a rollback, in whole deploy and rollback jobs run
 # on a scratch host. The same jobs check that a release's dl/ holds the agent and ct-exec downloads
 # and that an upload whose SHA256SUMS lacks the ct-exec files is refused before the switch.
+# Last, the nightly copy to S3 (ADR 0061): a deploy installs it once its release is healthy, and
+# with a part of it missing or broken the deploy still succeeds, a failed one still switches back,
+# and a rollback still rolls back; and what status says about the last copy.
 #
 # Usage: scripts/test/test_remote_switch.sh
 # bash 3.2 (macOS) or later; python3 does the renames, as rename(2) over a symlink.
@@ -200,6 +203,7 @@ UNITS=${host}/etc/systemd/system
 CADDY_ETC=${host}/etc/caddy
 CADDY_HOME=${host}/var/lib/caddy
 LIBDIR=${host}/usr/local/lib/ct
+CT_ETC=${host}/etc/ct
 STATE=${host}/var/lib/ct
 DB=${STATE}/ct.db
 BACKUPS=${STATE}/backups
@@ -210,9 +214,22 @@ install_caddy() { caddy_changed=0; }
 take_lock() { :; }
 backup() { :; }
 as_caddy() { :; }
-systemd-analyze() { :; }
+flock() { :; }
+ss() { :; }
+systemd-analyze() { # refuses a unit that holds the word broken, as it does a bad one
+	shift
+	if grep -l broken "$@"; then return 1; fi
+}
 sha256sum() { :; }
-systemctl() { printf 'systemctl %s\n' "$*" >>"${host}/calls"; }
+systemctl() { # FAIL_SYSTEMCTL names the unit whose calls fail
+	printf 'systemctl %s\n' "$*" >>"${host}/calls"
+	case $* in
+	"is-active ct-backup.timer") echo "${TIMER:-active}" ;;
+	"is-failed ct-backup.service") echo "${COPY:-inactive}" ;;
+	*) ;;
+	esac
+	[[ -z "${FAIL_SYSTEMCTL:-}" || "$*" != *"${FAIL_SYSTEMCTL}"* ]]
+}
 restart_gateway() { printf 'restart ct-gateway\n' >>"${host}/calls"; }
 healthy() { [[ -z "${bad}" || "$1" != *-"${bad}" ]]; }
 install() { # install without the owner flags, which need root
@@ -261,6 +278,10 @@ upload() {
 	printf 'ExecStart=/opt/ct/ct-gateway --new-flag\n' >"${j}/ct-gateway.service"
 	printf 'caddy unit, new\n' >"${j}/caddy.service"
 	printf 'new site\n' >"${j}/Caddyfile"
+	printf '#!/bin/bash\necho copy %s\n' "${rev}" >"${j}/ct-backup.sh"
+	printf 'copy unit %s\n' "${rev}" >"${j}/ct-backup.service"
+	printf 'copy timer %s\n' "${rev}" >"${j}/ct-backup.timer"
+	printf 'BACKUP_BUCKET=bucket-%s\nBACKUP_STATE=%s\n' "${rev}" "$1/var/lib/ct-backup" >"${j}/backup.env"
 	printf '#!/bin/sh\necho "ct-gateway 0.1.0 (%s)"\n' "${rev}" >"${j}/ct-gateway-linux-arm64"
 	chmod 755 "${j}/ct-gateway-linux-arm64"
 	: >"${j}/SHA256SUMS"
@@ -349,6 +370,120 @@ expect_config "a rollback restores the units and Caddyfile of the release it ret
 on_host "${h}" "" job 20261211T000005Z-rollback rollback "${h}/opt/ct-releases/20261202T000000Z-0000002" || true
 expect_config "a second rollback brings back the new release's units and Caddyfile" \
 	"${h}" "${new_config}" "${live##*/}"
+
+# The nightly copy to S3. copy_parts prints the revision each installed part names, or a dash.
+copy_parts() { # copy_parts HOST
+	local f out='' rev
+	for f in usr/local/lib/ct/ct-backup.sh etc/systemd/system/ct-backup.service etc/systemd/system/ct-backup.timer etc/ct/backup.env; do
+		rev=-
+		if [[ -f "$1/${f}" ]]; then rev=$(grep -o -E '[a-f]{7}' "$1/${f}" | head -n 1 || true); fi
+		out="${out}${rev:-other} "
+	done
+	printf '%s' "${out% }"
+}
+expect_copy() { # expect_copy NAME HOST WANT_PARTS WANT_CURRENT_REV
+	local got current
+	got=$(copy_parts "$2")
+	current=$(readlink "$2/opt/ct")
+	if [[ "${got}" = "$3" && "${current##*-}" = "$4" ]]; then
+		pass "$1"
+	else
+		fail "$1: parts '${got}', current ${current##*-}; want '$3', current $4"
+		sed 's/^/      /' "$2/out"
+	fi
+}
+verdict() { cat "$1/jobs/$2/exit"; }
+
+h=${work}/host-copy
+new_host "${h}"
+upload "${h}" 20261224T000001Z-aaaaaaa aaaaaaa
+on_host "${h}" "" job 20261224T000001Z-aaaaaaa deploy aaaaaaa || true
+expect_copy "a healthy deploy installs the nightly copy" "${h}" "aaaaaaa aaaaaaa aaaaaaa aaaaaaa" aaaaaaa
+if grep -Fxq "systemctl enable --quiet ct-backup.timer" "${h}/calls" && grep -Fxq "systemctl restart ct-backup.timer" "${h}/calls"; then
+	pass "a healthy deploy starts the nightly timer"
+else
+	fail "a healthy deploy starts the nightly timer"
+fi
+if [[ -x "${h}/usr/local/lib/ct/ct-backup.sh" ]]; then pass "the installed ct-backup.sh can run"; else fail "the installed ct-backup.sh can run"; fi
+
+upload "${h}" 20261224T000002Z-bbbbbbb bbbbbbb
+on_host "${h}" bbbbbbb job 20261224T000002Z-bbbbbbb deploy bbbbbbb || true
+expect_copy "a deploy that switches back leaves the nightly copy as it was" "${h}" "aaaaaaa aaaaaaa aaaaaaa aaaaaaa" aaaaaaa
+
+n=3
+for part in ct-backup.sh ct-backup.service ct-backup.timer backup.env; do
+	id=20261224T00000${n}Z-ccccccc
+	upload "${h}" "${id}" ccccccc
+	rm "${h}/jobs/${id}/${part}"
+	on_host "${h}" "" job "${id}" deploy ccccccc || true
+	expect_copy "a deploy without ${part} goes live and keeps the earlier copy job" "${h}" "aaaaaaa aaaaaaa aaaaaaa aaaaaaa" ccccccc
+	got=$(verdict "${h}" "${id}")
+	check "a deploy without ${part} succeeds" 0 "${got}"
+	if grep -Fq "WARNING: the nightly copy to S3" "${h}/out"; then pass "a deploy without ${part} warns"; else fail "a deploy without ${part} warns"; fi
+	n=$((n + 1))
+done
+
+for broken in script unit timer systemctl; do
+	id=20261224T00000${n}Z-ddddddd
+	upload "${h}" "${id}" ddddddd
+	refuse=
+	case ${broken} in
+	script) printf 'if then\n' >"${h}/jobs/${id}/ct-backup.sh" ;;
+	unit) printf 'broken\n' >"${h}/jobs/${id}/ct-backup.service" ;;
+	timer) printf 'broken\n' >"${h}/jobs/${id}/ct-backup.timer" ;;
+	*) refuse=ct-backup.timer ;;
+	esac
+	FAIL_SYSTEMCTL=${refuse} on_host "${h}" "" job "${id}" deploy ddddddd || true
+	expect_copy "a deploy with a broken ${broken} goes live and puts the earlier copy job back" "${h}" "aaaaaaa aaaaaaa aaaaaaa aaaaaaa" ddddddd
+	got=$(verdict "${h}" "${id}")
+	check "a deploy with a broken ${broken} succeeds" 0 "${got}"
+	n=$((n + 1))
+done
+
+# A rollback brings back the copy job of the release it returns to and keeps the host's settings:
+# the bucket belongs to the host, and an older release may name none.
+upload "${h}" 20261224T000101Z-eeeeeee eeeeeee
+on_host "${h}" "" job 20261224T000101Z-eeeeeee deploy eeeeeee || true
+upload "${h}" 20261224T000102Z-fffffff fffffff
+on_host "${h}" "" job 20261224T000102Z-fffffff deploy fffffff || true
+live=$(readlink "${h}/opt/ct")
+mkdir -p "${h}/jobs/20261224T000103Z-rollback" "${h}/jobs/20261224T000104Z-rollback"
+on_host "${h}" "" job 20261224T000103Z-rollback rollback "${live}" || true
+expect_copy "a rollback brings back the release's copy job and keeps the bucket" "${h}" "eeeeeee eeeeeee eeeeeee fffffff" eeeeeee
+back=$(readlink "${h}/opt/ct")
+FAIL_SYSTEMCTL=ct-backup.timer on_host "${h}" "" job 20261224T000104Z-rollback rollback "${back}" || true
+got=$(verdict "${h}" 20261224T000104Z-rollback)
+current=$(readlink "${h}/opt/ct")
+check "a rollback succeeds when the nightly copy cannot be put back" "0 ${live}" "${got} ${current}"
+
+# What status says about the last copy.
+says() { # says NAME TEXT [ENV=VALUE...]: status prints TEXT
+	local name=$1 text=$2
+	shift 2
+	env "$@" bash "${work}/job.sh" "${root}/deploy/remote.sh" "${h}" "" status >"${h}/out" 2>&1 || true
+	if grep -Fq -- "${text}" "${h}/out" && grep -Fxq "listening:" "${h}/out"; then pass "${name}"; else
+		fail "${name}: want '${text}'"
+		sed 's/^/      /' "${h}/out"
+	fi
+}
+mkdir -p "${h}/var/lib/ct-backup"
+last=${h}/var/lib/ct-backup/last-success
+says "status warns when no copy has succeeded" "WARNING: no copy has reached S3 yet"
+now=$(date +%s)
+printf '%s 2026-12-24T09:20:00Z db/2026/12/ct-20261224T092000Z.db.gz 1234\n' "$((now - 7300))" >"${last}"
+says "status gives the last copy" "last copy 2026-12-24T09:20:00Z, 2 hours ago: db/2026/12/ct-20261224T092000Z.db.gz"
+if grep -q WARNING "${h}/out"; then fail "a fresh copy gets no warning"; else pass "a fresh copy gets no warning"; fi
+says "status warns when the last run failed" "WARNING: the last run failed" COPY=failed
+says "status warns when the timer is off" "WARNING: ct-backup.timer is inactive" TIMER=inactive
+printf '%s 2026-12-22T09:20:00Z db/2026/12/ct-20261222T092000Z.db.gz 1234\n' "$((now - 37 * 3600))" >"${last}"
+says "status warns past 36 hours" "WARNING: the last copy is more than 36 hours old"
+printf '%s 2026 x\n' "x[\$(touch ${h}/ran)]" >"${last}"
+says "status refuses a record that is not one" "WARNING: no copy has reached S3 yet"
+if [[ -e "${h}/ran" ]]; then fail "status runs nothing from the record"; else pass "status runs nothing from the record"; fi
+printf 'BACKUP_BUCKET=\n' >"${h}/etc/ct/backup.env"
+says "status says when no bucket is configured" "no bucket is configured"
+rm "${h}/etc/ct/backup.env"
+says "status says when the nightly copy is not installed" "not installed"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]
