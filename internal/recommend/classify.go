@@ -19,6 +19,16 @@ const (
 	TierHighMemory = "high-memory"
 )
 
+// The values of MachineClass.UsableGPUMemoryBasis.
+const (
+	BasisEstimated = "estimated"
+	BasisDetected  = "detected"
+)
+
+// marginGB is the memory kept free on each device, in GiB: llama.cpp's --fit-target default of
+// 1024 MiB.
+const marginGB = 1
+
 // MachineClass is the normalized hardware and OS classification used to select inference backends
 // and models for a compute provider's machine.
 type MachineClass struct {
@@ -33,9 +43,12 @@ type MachineClass struct {
 	GPUCores           int    `json:"gpu_cores,omitempty"`
 	SystemMemoryGB     int    `json:"system_memory_gb"`
 	DiscreteVRAMGB     int    `json:"discrete_vram_gb"`
-	UsableGPUMemoryGB  int    `json:"usable_gpu_memory_gb"` // budget after OS/KV headroom
-	Tier               string `json:"tier"`
-	Summary            string `json:"summary"`
+	UsableGPUMemoryGB  int    `json:"usable_gpu_memory_gb"` // GPU limit less marginGB per device, in whole GiB rounded down
+	// UsableGPUMemoryBasis is set on unified memory: BasisDetected when the profile carries a GPU
+	// limit, BasisEstimated when the limit is a share of memory.
+	UsableGPUMemoryBasis string `json:"usable_gpu_memory_basis,omitempty"`
+	Tier                 string `json:"tier"`
+	Summary              string `json:"summary"`
 }
 
 var (
@@ -51,23 +64,24 @@ func Classify(h proto.Hardware) MachineClass {
 	gpuCount, vramGB := inferGPUStats(h, vendor)
 	memArch := classifyMemoryArchitecture(h.MemoryArchitecture, vendor, vramGB, h.Chip, h.GPU)
 
-	usable := computeUsableGPUMemoryGB(h, memArch, vramGB)
+	usable, basis := computeUsableGPUMemoryGB(h, memArch, vendor, vramGB, gpuCount)
 	tier := classifyTier(memArch, usable, h.MemoryGB)
 
 	c := MachineClass{
-		OSFamily:           osFam,
-		OSVersion:          strings.TrimSpace(h.OS),
-		Arch:               strings.TrimSpace(h.Arch),
-		Chip:               strings.TrimSpace(h.Chip),
-		MemoryArchitecture: memArch,
-		GPUVendor:          vendor,
-		GPU:                strings.TrimSpace(h.GPU),
-		GPUCount:           gpuCount,
-		GPUCores:           h.GPUCores,
-		SystemMemoryGB:     h.MemoryGB,
-		DiscreteVRAMGB:     vramGB,
-		UsableGPUMemoryGB:  usable,
-		Tier:               tier,
+		OSFamily:             osFam,
+		OSVersion:            strings.TrimSpace(h.OS),
+		Arch:                 strings.TrimSpace(h.Arch),
+		Chip:                 strings.TrimSpace(h.Chip),
+		MemoryArchitecture:   memArch,
+		GPUVendor:            vendor,
+		GPU:                  strings.TrimSpace(h.GPU),
+		GPUCount:             gpuCount,
+		GPUCores:             h.GPUCores,
+		SystemMemoryGB:       h.MemoryGB,
+		DiscreteVRAMGB:       vramGB,
+		UsableGPUMemoryGB:    usable,
+		UsableGPUMemoryBasis: basis,
+		Tier:                 tier,
 	}
 	c.Summary = summarizeMachine(c)
 	return c
@@ -173,36 +187,52 @@ func classifyMemoryArchitecture(explicit, vendor string, vramGB int, chip, gpu s
 	return "cpu-only"
 }
 
-func computeUsableGPUMemoryGB(h proto.Hardware, memArch string, vramGB int) int {
+// metalDefaultMiB estimates the GPU memory limit of a Mac whose iogpu.wired_limit_mb is 0: Metal's
+// recommendedMaxWorkingSetSize, two thirds of memory up to 32 GB and three quarters above. Apple
+// publishes no formula; llama.cpp's logs show both shares (ADR 0043).
+func metalDefaultMiB(memoryGB int) int {
+	if memoryGB <= 32 {
+		return memoryGB * 1024 * 2 / 3
+	}
+	return memoryGB * 1024 * 3 / 4
+}
+
+// DropOldMetalGuess clears the GPU limit of an Apple profile when it equals 75% of memory, rounded:
+// agents before 0.1.21 sent that guess as if they had detected it. A limit the owner set to exactly
+// that figure is cleared too, and the estimate stands in for it.
+func DropOldMetalGuess(h proto.Hardware) proto.Hardware {
+	if normalizeVendor(h.GPUVendor, h.Chip, h.GPU, classifyOSFamily(h.OS)) == "apple" &&
+		h.GPUAllocatableGB == int(math.Round(float64(h.MemoryGB)*0.75)) {
+		h.GPUAllocatableGB = 0
+	}
+	return h
+}
+
+// computeUsableGPUMemoryGB is the memory models may take, in whole GiB rounded down, and, on
+// unified memory, whether the limit behind it was detected or estimated.
+func computeUsableGPUMemoryGB(h proto.Hardware, memArch, vendor string, vramGB, gpuCount int) (usable int, basis string) {
 	switch memArch {
 	case "unified":
-		alloc := h.GPUAllocatableGB
-		if alloc <= 0 && h.MemoryGB > 0 {
-			alloc = int(math.Round(float64(h.MemoryGB) * 0.75))
+		if h.GPUAllocatableGB > 0 {
+			return h.GPUAllocatableGB - marginGB, BasisDetected
 		}
-		// Keep modest headroom for OS + KV cache on top of wired GPU limit.
-		if alloc > 6 {
-			return alloc - 2
+		limitMiB := h.MemoryGB * 1024 * 3 / 4
+		if vendor == "apple" {
+			limitMiB = metalDefaultMiB(h.MemoryGB)
 		}
-		return alloc
+		return max(0, limitMiB/1024-marginGB), BasisEstimated
 	case "discrete":
-		budget := h.GPUAllocatableGB
-		if budget <= 0 {
-			budget = vramGB
+		limit := h.GPUAllocatableGB
+		if limit <= 0 {
+			limit = vramGB
 		}
-		if budget > 8 {
-			return budget - 2
-		}
-		if budget > 2 {
-			return budget - 1
-		}
-		return budget
+		return max(0, limit-marginGB*max(gpuCount, 1)), ""
 	default:
 		// CPU-only machines keep half of host RAM available for small GGUF / audio models.
 		if h.MemoryGB > 4 {
-			return h.MemoryGB / 2
+			return h.MemoryGB / 2, ""
 		}
-		return 0
+		return 0, ""
 	}
 }
 
@@ -228,8 +258,8 @@ func classifyTier(memArch string, usableGB, sysMemGB int) string {
 func summarizeMachine(c MachineClass) string {
 	switch c.MemoryArchitecture {
 	case "unified":
-		return fmt.Sprintf("%s %s (%s unified memory: %d GB total, ~%d GB usable for models)",
-			c.OSFamily, c.Tier, c.GPUVendor, c.SystemMemoryGB, c.UsableGPUMemoryGB)
+		return fmt.Sprintf("%s %s (%s unified memory: %d GB total, ~%d GB usable for models, %s)",
+			c.OSFamily, c.Tier, c.GPUVendor, c.SystemMemoryGB, c.UsableGPUMemoryGB, c.UsableGPUMemoryBasis)
 	case "discrete":
 		return fmt.Sprintf("%s %s (%d× %s GPU: %d GB VRAM, ~%d GB usable for models, %d GB system RAM)",
 			c.OSFamily, c.Tier, max(c.GPUCount, 1), c.GPUVendor, c.DiscreteVRAMGB, c.UsableGPUMemoryGB, c.SystemMemoryGB)

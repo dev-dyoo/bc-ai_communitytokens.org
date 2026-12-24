@@ -35,17 +35,32 @@ func TestParseDarwin(t *testing.T) {
 		MemoryArchitecture: "unified",
 		GPUVendor:          "apple",
 		GPUCount:           1,
-		GPUAllocatableGB:   36,
 	}
 	if got != want {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
 }
 
+// TestParseDarwinWithWiredLimit fails when a limit the owner did not set gets a figure, or when
+// one the owner set is lost or rounded up.
 func TestParseDarwinWithWiredLimit(t *testing.T) {
-	got := ParseDarwinWithWiredLimit("Apple M2 Max", "34359738368", read(t, "darwin-spdisplays.json"), "28672\n")
-	if got.MemoryGB != 32 || got.MemoryArchitecture != "unified" || got.GPUVendor != "apple" || got.GPUAllocatableGB != 28 {
-		t.Fatalf("got %+v", got)
+	for _, tc := range []struct {
+		sysctl string
+		want   int
+	}{
+		{"", 0},
+		{"0\n", 0},
+		{"not a number", 0},
+		{"28672\n", 28},
+		{"30000", 29}, // 29.3 GiB
+		{"28000", 27}, // 27.3 GiB
+		{"28500", 27}, // 27.8 GiB
+		{"512", 1},    // set, so it stays apart from unset
+	} {
+		got := ParseDarwinWithWiredLimit("Apple M2 Max", "34359738368", read(t, "darwin-spdisplays.json"), tc.sysctl)
+		if got.MemoryGB != 32 || got.MemoryArchitecture != "unified" || got.GPUVendor != "apple" || got.GPUAllocatableGB != tc.want {
+			t.Errorf("wired limit %q: got %+v, want GPUAllocatableGB %d", tc.sysctl, got, tc.want)
+		}
 	}
 }
 

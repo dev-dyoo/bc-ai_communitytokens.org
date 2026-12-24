@@ -197,8 +197,8 @@ func recommendForModality(class MachineClass, cat Catalog, tiers map[string]int,
 		if class.MemoryArchitecture == "unified" && m.Architecture == "moe" {
 			score += 20
 		}
-		// Prefer compact active parameter counts on entry/mid discrete GPUs to stay within the 3-second TTFT target.
-		if class.MemoryArchitecture == "discrete" && class.UsableGPUMemoryGB <= 14 && m.ParamsActiveB <= 9 {
+		// Prefer compact active parameter counts on discrete GPUs up to 16 GB (15 GB usable) to stay within the 3-second TTFT target.
+		if class.MemoryArchitecture == "discrete" && class.UsableGPUMemoryGB <= 15 && m.ParamsActiveB <= 9 {
 			score += 10
 		}
 
