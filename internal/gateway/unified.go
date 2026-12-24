@@ -729,9 +729,9 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 	// Then a box and model past a health line goes after every ordinary one that fits as well, busy or
 	// free (ADR 0054). It stays a candidate: Pass 1 of the dispatch reaches it while the others are
 	// busy, and Pass 2 queues by queueRank, the order without this rule.
-	goLast := g.goLast(sctx)
+	goLast, _ := g.goLast(sctx)
 	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
-		return cmp.Or(byFit(a, b), trueFirst(!goLast[boxModel{a.box, a.model}], !goLast[boxModel{b.box, b.model}]))
+		return cmp.Or(byFit(a, b), trueFirst(goLast[boxModel{a.box, a.model}] == "", goLast[boxModel{b.box, b.model}] == ""))
 	})
 	return cands, skippedVouched, skippedTools, nil
 }

@@ -36,50 +36,64 @@ type boxModel struct{ box, model string }
 // for it; the calls that arrive during the read order by the copy before it.
 type healthState struct {
 	mu    sync.Mutex
-	at    time.Time         // when the last read began; zero before the first
-	last  map[boxModel]bool // replaced whole by each read, and never changed once stored
-	reads int               // reads so far, for tests
+	at    time.Time           // when the last read began; zero before the first
+	last  map[boxModel]string // why each goes last; replaced whole by each read, and never changed once stored
+	order poolOrder           // what that read found
+	reads int                 // reads so far, for tests
 }
 
-// goLast is the set of boxes and models the pool tries last. It is empty while admin health-order
-// is off, and after a read that failed, which leaves the order to load alone.
-func (g *Gateway) goLast(ctx context.Context) map[boxModel]bool {
+// poolOrder says how the pool orders boxes since the last read of the record.
+type poolOrder int
+
+const (
+	orderUnknown poolOrder = iota // no read has ended yet, or the last one failed
+	orderHealth                   // boxes past a line go last
+	orderPlain                    // admin health-order is off: every box gets normal turns
+)
+
+// goLast is the boxes and models the pool tries last, with the reason for each (pastLine). It is
+// empty while admin health-order is off, and after a read that failed, which leaves the order to
+// load alone; the poolOrder tells the three apart.
+func (g *Gateway) goLast(ctx context.Context) (map[boxModel]string, poolOrder) {
 	h, now := &g.health, g.now()
 	h.mu.Lock()
 	if age := now.Sub(h.at); !h.at.IsZero() && age >= 0 && age < healthEvery {
 		defer h.mu.Unlock()
-		return h.last
+		return h.last, h.order
 	}
 	h.at = now // the calls behind this one take the copy at hand
 	h.reads++
 	h.mu.Unlock()
 
-	last, err := readGoLast(ctx, g.st, now)
+	last, order, err := readGoLast(ctx, g.st, now)
 	if err != nil {
 		g.hub.logf("box health: %v; the pool orders by load alone", err)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.last = last
-	return last
+	h.last, h.order = last, order
+	return last, order
 }
 
-func readGoLast(ctx context.Context, st *store.Store, now time.Time) (map[boxModel]bool, error) {
+func readGoLast(ctx context.Context, st *store.Store, now time.Time) (map[boxModel]string, poolOrder, error) {
 	v, err := st.Setting(ctx, settingHealthOrder)
-	if err != nil || !healthOrderOn(v) {
-		return nil, err
+	if err != nil {
+		return nil, orderUnknown, err
+	}
+	if !healthOrderOn(v) {
+		return nil, orderPlain, nil
 	}
 	tallies, err := st.BoxHealth(ctx, now.Add(-healthWindow))
 	if err != nil {
-		return nil, err
+		return nil, orderUnknown, err
 	}
-	last := map[boxModel]bool{}
+	last := map[boxModel]string{}
 	for _, t := range tallies {
-		if pastLine(t) != "" {
-			last[boxModel{t.Box, t.Model}] = true
+		if why := pastLine(t); why != "" {
+			last[boxModel{t.Box, t.Model}] = why
 		}
 	}
-	return last, nil
+	return last, orderHealth, nil
 }
 
 // healthOrderOn reads a health_order setting: on for anything but "0", unset included.

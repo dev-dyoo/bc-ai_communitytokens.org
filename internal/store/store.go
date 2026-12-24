@@ -1846,6 +1846,10 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 	return out, nil
 }
 
+// sqlOthersKey holds for a row u of box b made with a key other than the box's own: its owner key and
+// the ones that key replaced.
+const sqlOthersKey = `u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)`
+
 // The calls that count toward a box's rule badges: served (2xx), not test rows, made with a key
 // other than the box's own owner key, and made since the box was created, so a released name's
 // calls count for nothing on the box that takes the name next. Each goes by the journal's time for
@@ -1856,12 +1860,12 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 const (
 	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
 WHERE e.box=? AND e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
+AND ` + sqlOthersKey + `
 AND u.ts>=b.created_at`
 	// sqlCountedEveryBox is sqlCounted for all boxes at once, with no box to bind.
 	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
 WHERE e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
+AND ` + sqlOthersKey + `
 AND u.ts>=b.created_at`
 	sqlCountedCalls   = `SELECT COUNT(*), MIN(e.ts) ` + sqlCounted
 	sqlNthCountedCall = `SELECT e.ts ` + sqlCounted + ` ORDER BY e.ts, e.id LIMIT 1 OFFSET ?`
@@ -1895,7 +1899,7 @@ JOIN boxes b ON b.referred_by=r.name AND b.name<>r.name AND b.disabled=0 AND sub
 JOIN events e ON e.box=b.name AND e.kind='call'
 JOIN usage u ON u.id=e.ref
 WHERE r.name=? AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
+AND ` + sqlOthersKey + `
 AND u.ts>=b.created_at
 GROUP BY b.name
 ORDER BY first_ts, b.name`

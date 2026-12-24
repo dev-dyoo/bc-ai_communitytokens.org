@@ -20,12 +20,21 @@ type HealthTally struct {
 	WordMS     []int // per served, streamed chat: ms from its slot on the box to the first answer word, rising
 }
 
-// The outcomes sqlHealthCalls gives a call.
+// The outcomes sqlOutcome gives a call; it calls the rest "other".
 const (
-	outcomeServed    = "served"
-	outcomeFault     = "fault"
-	outcomeAbandoned = "abandoned"
+	OutcomeServed    = "served"
+	OutcomeFault     = "fault"
+	OutcomeAbandoned = "abandoned"
 	outcomeCancel    = "cancel"
+)
+
+// sqlOutcome is a ledger row u's outcome, and sqlWordMS the ms from its slot on the box to the first
+// answer word, NULL when it is no served, streamed chat with that mark. The pool's ordering, admin
+// box-health and the performance figures (performance.go) all read these two.
+const (
+	sqlOutcome = `CASE WHEN u.status BETWEEN 200 AND 299 THEN 'served' WHEN COALESCE(u.box_fault, u.status>=500) THEN 'fault'
+  WHEN u.abandoned THEN 'abandoned' WHEN u.status=499 THEN 'cancel' ELSE 'other' END`
+	sqlWordMS = `CASE WHEN u.status BETWEEN 200 AND 299 AND u.streamed=1 AND u.media_kind='' THEN u.first_content_ms-u.queue_ms END`
 )
 
 // sqlHealthCalls counts the calls that arrived at or after a time by box, model, outcome and time
@@ -34,11 +43,7 @@ const (
 // reached no engine: its box was offline. The word's time leaves out the wait for a slot, and with
 // it any box the pool tried earlier. INDEXED BY and CROSS JOIN hold the plan to a search of
 // usage_ts from the window's start, however long the ledger grows.
-const sqlHealthCalls = `SELECT u.box, u.model,
-CASE WHEN u.status BETWEEN 200 AND 299 THEN 'served' WHEN COALESCE(u.box_fault, u.status>=500) THEN 'fault'
-  WHEN u.abandoned THEN 'abandoned' WHEN u.status=499 THEN 'cancel' ELSE 'other' END,
-CASE WHEN u.status BETWEEN 200 AND 299 AND u.streamed=1 AND u.media_kind='' THEN u.first_content_ms-u.queue_ms END,
-COUNT(*)
+const sqlHealthCalls = `SELECT u.box, u.model, ` + sqlOutcome + `, ` + sqlWordMS + `, COUNT(*)
 FROM usage u INDEXED BY usage_ts CROSS JOIN boxes b ON b.name=u.box
 WHERE u.ts>=? AND u.ts>=b.created_at AND u.ts>b.health_since AND u.test=0 AND u.model<>'' GROUP BY 1,2,3,4 ORDER BY 1,2,3,4`
 
@@ -86,14 +91,14 @@ func (s *Store) BoxHealth(ctx context.Context, since time.Time) ([]HealthTally, 
 		}
 		h := tally(box, model)
 		switch outcome {
-		case outcomeServed:
+		case OutcomeServed:
 			h.Served += n
 			if word.Valid {
 				h.WordMS = append(h.WordMS, slices.Repeat([]int{int(word.Int64)}, n)...)
 			}
-		case outcomeFault:
+		case OutcomeFault:
 			h.Faults += n
-		case outcomeAbandoned:
+		case OutcomeAbandoned:
 			h.Abandoned += n
 		case outcomeCancel:
 			h.Cancels += n

@@ -103,6 +103,7 @@ type Gateway struct {
 	browserNodes      browserNodeState   // ephemeral vouched WebAssembly browser workers, in memory only
 	replicaHealth     replicaHealthState // ephemeral per-(box, model) failover cooldowns, in memory only
 	health            healthState        // the boxes the pool tries last, read from the ledger now and then (box_health.go)
+	performance       perfState          // the owners' performance figures, read from the ledger now and then (performance.go)
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts per client address
 }
@@ -135,6 +136,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/boxes", g.listCards)
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
 	m.HandleFunc("GET /api/boxes/{name}/recommendations", g.boxRecommendations)
+	m.HandleFunc("GET /api/boxes/{name}/performance", g.boxPerformance)
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
 	m.HandleFunc("GET /api/ledger", g.ledger)

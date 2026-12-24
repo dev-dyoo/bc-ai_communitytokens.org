@@ -49,6 +49,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS UTC days, today included (default 7)
   timings [HOURS]          per box and model, the p50 and p90 of each per-hop time of the 2xx calls in the last HOURS hours (default 24),
                            and the share whose first content came within 3 s; for the operator, served on no public route
+  performance              every box in rank order, all time and over the last 7 days: reliability, then the share of first answer words within
+                           3 s, with the figures each owner sees for their own box; for the operator alone
   box-health [HOURS]       per box and model over the last HOURS hours (default 24): calls, those that failed through the box, chats
                            callers abandoned, other cancels, p50 and p90 to the first answer word, and why the pool tries the box last;
                            for the operator alone
@@ -568,6 +570,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		}
 	case "box-health":
 		return adminBoxHealth(ctx, st, rest, out, now())
+	case "performance":
+		return adminPerformance(ctx, st, rest, out, now())
 	case "timings":
 		return adminTimings(ctx, st, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
