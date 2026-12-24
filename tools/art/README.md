@@ -100,7 +100,7 @@ ring meets the left edge of the 24-pixel square, so the outline stops there.
 
 ## Icons after April's sheets, 23 December 2026
 
-April designed the badge sheets these icons follow (#148). Each was redrawn by hand at 24×24 in the
+April designed the badge sheets these icons follow (#148). Sev approved the redraws; April has yet to review them. Each was redrawn by hand at 24×24 in the
 site's palette and looked at at 1× and 5× on white, grey, purple, teal and night.
 
 | Icon | April's design | Changes for 24 pixels |

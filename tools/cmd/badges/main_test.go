@@ -312,6 +312,59 @@ func TestFontGrid(t *testing.T) {
 	}
 }
 
+// TestSquareB: the font's B has cut corners and a gap in its middle bar, so Transcribe Bot read as
+// "Transcribe Got". That label sets a B with square left corners and a whole bar. Every other label
+// keeps the font's B, and with it the images people already embed.
+func TestSquareB(t *testing.T) {
+	in, err := load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	font, err := in.font.bitmap('B')
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, b := range in.badges {
+		if b.wholeArt() {
+			continue
+		}
+		l, err := in.layout(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range l.lines {
+			if !strings.HasPrefix(line.text, "B") {
+				continue
+			}
+			seen++
+			want := strings.Join(font.rows(), " ")
+			if b.ID == "transcribe-bot" {
+				want = "####. #...# #...# ####. #...# #...# ####."
+			}
+			var rows []string
+			r := line.mask.Rect
+			for y := r.Max.Y - font.h; y < r.Max.Y; y++ {
+				row := ""
+				for x := r.Min.X; x < r.Min.X+font.w; x++ {
+					if line.mask.AlphaAt(x, y).A != 0 {
+						row += "#"
+					} else {
+						row += "."
+					}
+				}
+				rows = append(rows, row)
+			}
+			if b.ID != "friend-bringer" && strings.Join(rows, " ") != want { // Bringer's g hangs below the line
+				t.Errorf("%s's B is %q, want %q", b.ID, rows, want)
+			}
+		}
+	}
+	if seen < 3 {
+		t.Errorf("%d labels start with B, want Community Builder, Friend Bringer and Transcribe Bot", seen)
+	}
+}
+
 // TestThemes: each badge's theme is one the composer draws, in colours style.css names; the label
 // reads on its face at 4.5:1 (WCAG 2.2 AA), a frame drawn in the theme's colour reaches 3:1
 // against the face, and a tenth of the icon's pixels reach 3:1 against the face, the rule

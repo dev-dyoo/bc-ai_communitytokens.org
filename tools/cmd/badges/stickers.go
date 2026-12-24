@@ -266,7 +266,7 @@ func drawSprite(m *image.NRGBA, sprite []string) error {
 // setBold sets a line of text as setLine does with every stroke two pixels wide, the weight of the
 // labels on April's sheets, and the letters still a pixel apart.
 func (in *inputs) setBold(text string) (*image.Alpha, error) {
-	m, err := in.setLineSpaced(text, letterGap+1)
+	m, err := in.setLineSpaced(text, letterGap+1, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -320,11 +320,27 @@ func rootColours(css string) (map[string]color.NRGBA, error) {
 
 // setLine sets a line of text at the origin, its baseline on row 0.
 func (in *inputs) setLine(text string) (*image.Alpha, error) {
-	return in.setLineSpaced(text, letterGap)
+	return in.setLineSpaced(text, letterGap, nil)
 }
 
-// setLineSpaced is setLine with the letters gap pixels apart.
-func (in *inputs) setLineSpaced(text string, gap int) (*image.Alpha, error) {
+// squareB is a B that reads as one at seven pixels tall: square left corners and a whole middle bar.
+// The font's own reads as a G when the word gives no help. squareBs names the badges set with it;
+// the rest keep the font's, so their images stay as they are.
+var (
+	squareB  = &bitmap{w: 5, h: 7, top: 6, ink: inkOf("####.#...##...#####.#...##...#####.")}
+	squareBs = map[string]bool{"transcribe-bot": true}
+)
+
+func inkOf(s string) []bool {
+	out := make([]bool, len(s))
+	for i := range s {
+		out[i] = s[i] == '#'
+	}
+	return out
+}
+
+// setLineSpaced is setLine with the letters gap pixels apart, and with bigB for a B unless it is nil.
+func (in *inputs) setLineSpaced(text string, gap int, bigB *bitmap) (*image.Alpha, error) {
 	type letter struct {
 		x int
 		b bitmap
@@ -342,6 +358,9 @@ func (in *inputs) setLineSpaced(text string, gap int) (*image.Alpha, error) {
 		b, err := in.font.bitmap(r)
 		if err != nil {
 			return nil, fmt.Errorf("line %q: %w", text, err)
+		}
+		if r == 'B' && bigB != nil {
+			b = *bigB
 		}
 		letters = append(letters, letter{x, b})
 		top, bottom = min(top, -b.top), max(bottom, b.h-b.top)
@@ -392,8 +411,12 @@ func (in *inputs) layout(b badge) (layout, error) {
 		column = image.Rect(l.icon.Max.X+1, face.Min.Y, face.Max.X-1, face.Max.Y)
 	}
 	masks := make([]*image.Alpha, n)
+	var bigB *bitmap
+	if squareBs[b.ID] {
+		bigB = squareB
+	}
 	for i, text := range b.Lines {
-		m, err := in.setLine(text)
+		m, err := in.setLineSpaced(text, letterGap, bigB)
 		if err != nil {
 			return layout{}, fmt.Errorf("%s: %w", b.ID, err)
 		}
