@@ -10,6 +10,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -160,6 +161,17 @@ type Hardware struct {
 	GPUCount           int    `json:"gpu_count,omitempty"`           // number of detected GPUs
 	GPUVRAMGB          int    `json:"gpu_vram_gb,omitempty"`         // total discrete GPU VRAM in GB
 	GPUAllocatableGB   int    `json:"gpu_allocatable_gb,omitempty"`  // detected GPU memory limit in GB: discrete VRAM, or the limit a Mac's owner set; 0 when none was
+}
+
+// nvidiaErrors open the lines nvidia-smi prints in place of a list of GPUs.
+var nvidiaErrors = []string{"no devices were found", "nvidia-smi has failed", "failed to initialize nvml", "nvml library version",
+	"unable to determine the device handle"}
+
+// NVIDIAError reports whether a line of nvidia-smi's output is one of its errors in place of a GPU.
+// Agents up to 0.1.21 sent such a line on the card as a GPU's name.
+func NVIDIAError(line string) bool {
+	line = strings.ToLower(strings.TrimSpace(line))
+	return slices.ContainsFunc(nvidiaErrors, func(e string) bool { return strings.HasPrefix(line, e) })
 }
 
 // The values of EngineInfo.Name that detection gives. A server that names itself in its Server

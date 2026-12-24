@@ -596,7 +596,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	g.hub.drop(e.Box)
 	log.Printf("box %s: enrollment confirmed (owner key %s)", e.Box, ownerID)
 	// Genesis Member, and GPU Contributor from the enrollment's card.
-	g.checkBadges(sctx, e.Box)
+	g.checkBadges(sctx, e.Box, false)
 
 	if !issued { // a re-enrollment: the box keeps its owner key, which is never shown again
 		writeJSON(w, http.StatusOK, map[string]any{"box": e.Box, "owner_key_kept": true,

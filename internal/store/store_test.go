@@ -514,10 +514,8 @@ func TestRotateOwnerKey(t *testing.T) {
 	}
 
 	// Historical self-call with k-old stays excluded from rule badges and leaderboard totals.
-	calls, _, _, err := s.CountedCalls(ctx, "sev", 1)
-	must(t, err)
-	if calls != 1 {
-		t.Fatalf("CountedCalls = %d, want 1 (old owner self-call excluded)", calls)
+	if calls := countedAll(t, s, "sev", 100); len(calls) != 1 {
+		t.Fatalf("%d counted calls, want 1 (old owner self-call excluded)", len(calls))
 	}
 	totals, err := s.CountedTotals(ctx)
 	must(t, err)

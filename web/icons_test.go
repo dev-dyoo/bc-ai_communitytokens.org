@@ -35,8 +35,11 @@ type icon struct {
 }
 
 var (
-	// badgeIcons are the icons the seven badges draw (docs/design/2026-12-11-badges-design.md).
-	badgeIcons = []string{"gpu-chip", "laurel", "gpu-card", "server-stack", "globe", "tools", "eow-logo"}
+	// badgeIcons are the icons the badges draw (docs/design/2026-12-11-badges-design.md): the first
+	// seven, then the eleven drawn by hand on the lines of April's sheets.
+	badgeIcons = []string{"gpu-chip", "laurel", "gpu-card", "server-stack", "globe", "tools", "eow-logo",
+		"robot", "picture", "film-frame", "sound-wave", "transcript", "lightning-bolt", "gpu-trio", "memory-module",
+		"seedling", "linked-computers", "people-star"}
 	// iconGroups are the design's groups for the library.
 	iconGroups = map[string]bool{"mascots": true, "compute": true, "servers": true, "network": true, "contribution": true,
 		"status": true, "people": true, "data": true, "tools": true, "marks": true}
@@ -240,6 +243,70 @@ func suppliedBy(t *testing.T) map[string]string {
 	return scripts
 }
 
+// handDrawn is the prompt_sha256 of an icon drawn by hand, pixel by pixel, which no model drew.
+const handDrawn = "hand-drawn"
+
+// handScale is how much larger than its master a hand-drawn icon's source is.
+const handScale = 8
+
+// handCredit maps each icon tools/art/prompts.json marks "hand" to the design it follows.
+func handCredit(t *testing.T) map[string]string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("..", "tools", "art", "prompts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Icons []struct {
+			ID   string `json:"id"`
+			Hand string `json:"hand"`
+		} `json:"icons"`
+	}
+	if err := json.Unmarshal(body, &p); err != nil {
+		t.Fatalf("tools/art/prompts.json: %v", err)
+	}
+	credits := map[string]string{}
+	for _, ic := range p.Icons {
+		if ic.Hand != "" {
+			credits[ic.ID] = ic.Hand
+		}
+	}
+	return credits
+}
+
+// checkHand: a hand-drawn icon names the design of April's it follows, and its source is its master
+// enlarged handScale times, each pixel a square.
+func checkHand(t *testing.T, ic icon) {
+	t.Helper()
+	if c := handCredit(t)[ic.ID]; !strings.HasPrefix(c, "April's ") {
+		t.Errorf("%s: drawn by hand after %q; tools/art/prompts.json names the design of April's it follows", ic.ID, c)
+	}
+	var pics [2]image.Image
+	for i, name := range []string{ic.Master, ic.Source} {
+		body, err := fs.ReadFile(files, strings.TrimPrefix(name, "/"))
+		if err != nil {
+			t.Errorf("%s: %v", ic.ID, err)
+			return
+		}
+		if pics[i], err = png.Decode(bytes.NewReader(body)); err != nil {
+			t.Errorf("%s: %s: %v", ic.ID, name, err)
+			return
+		}
+	}
+	if pics[1].Bounds() != image.Rect(0, 0, 24*handScale, 24*handScale) {
+		t.Errorf("%s: source is %v, want the master at %d times its size", ic.ID, pics[1].Bounds(), handScale)
+		return
+	}
+	for y := range 24 * handScale {
+		for x := range 24 * handScale {
+			if color.NRGBAModel.Convert(pics[1].At(x, y)) != color.NRGBAModel.Convert(pics[0].At(x/handScale, y/handScale)) {
+				t.Errorf("%s: source pixel (%d,%d) differs from the master's", ic.ID, x, y)
+				return
+			}
+		}
+	}
+}
+
 // banned holds the names the site never carries, put together at run time so that no file in the
 // repository spells them: the first two are the pattern for each, the third a form that pattern
 // must catch.
@@ -319,6 +386,11 @@ func TestIconManifest(t *testing.T) {
 			} else if _, err := os.Stat(filepath.Join("..", script)); err != nil {
 				t.Errorf("%s: %v", ic.ID, err)
 			}
+		case ic.PromptSHA256 == handDrawn:
+			if ok || !drawn {
+				t.Errorf("%s: marked %q, but a prompt drew it or its source is outside /img/icons/", ic.ID, handDrawn)
+			}
+			checkHand(t, ic)
 		case drawn && !ok:
 			t.Errorf("%s: drawn for the library, but tools/art/prompts.json has no prompt for it", ic.ID)
 		case drawn && ic.PromptSHA256 != want:

@@ -319,9 +319,9 @@ func TestBoxLocation(t *testing.T) {
 	}
 }
 
-// TestQueriesUseIndexes: the dashboard's queries that select by time or id, and the counts the
-// badge rules take after every served call, search an index; none reads the whole usage or events
-// table, however long the ledger grows.
+// TestQueriesUseIndexes: the dashboard's queries that select by time or id search an index; none
+// reads the whole usage or events table, however long the ledger grows. TestRuleReadsUseIndexes
+// holds the badge rules' reads to the same.
 func TestQueriesUseIndexes(t *testing.T) {
 	s, _ := openTest(t)
 	for _, tc := range []struct {
@@ -336,8 +336,6 @@ func TestQueriesUseIndexes(t *testing.T) {
 		{"activity newest", sqlActivity + `DESC LIMIT ?`, []any{0, 9, 1, 50}, "PRIMARY KEY"},
 		{"one box's totals", sqlBoxTotal, []any{"sevslaptop"}, "usage_box_ts"},
 		{"one box's connections", sqlBoxConnStats, []any{1, "sevslaptop"}, "connections_box"},
-		{"one box's counted calls", sqlCountedCalls, []any{"sevslaptop"}, "events_box_kind_ts"},
-		{"one box's n-th counted call", sqlNthCountedCall, []any{"sevslaptop", 99}, "events_box_kind_ts"},
 	} {
 		var plan []string
 		must(t, scanRows(t.Context(), s.db, func(rows *sql.Rows) error {

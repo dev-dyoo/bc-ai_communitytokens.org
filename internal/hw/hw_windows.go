@@ -45,11 +45,11 @@ func Detect(ctx context.Context) (proto.Hardware, error) {
 	if ok, _, err := globalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&m))); ok == 0 { //nolint:gosec // G103: GlobalMemoryStatusEx fills m through this pointer
 		return proto.Hardware{}, fmt.Errorf("GlobalMemoryStatusEx: %w", err)
 	}
-	var smi []byte
+	var smi string
 	if p, err := exec.LookPath("nvidia-smi"); err == nil {
-		smi, _ = exec.CommandContext(ctx, p, "--query-gpu=name,memory.total", "--format=csv,noheader").Output() //nolint:gosec // G204: p is nvidia-smi as exec.LookPath found it
+		smi = smiOutput(exec.CommandContext(ctx, p, "--query-gpu=name,memory.total", "--format=csv,noheader").Output()) //nolint:gosec // G204: p is nvidia-smi as exec.LookPath found it
 	}
-	h := ParseWindows(cpu, m.totalPhys, string(smi))
+	h := ParseWindows(cpu, m.totalPhys, smi)
 	v := windows.RtlGetVersion()
 	h.OS = WindowsOS(v.MajorVersion, v.MinorVersion, v.BuildNumber)
 	h.Arch = runtime.GOARCH

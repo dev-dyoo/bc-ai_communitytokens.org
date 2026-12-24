@@ -994,6 +994,8 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 		if sec > 0 {
 			q := max(store.RoundTenth(sec), 0.1)
 			kind, unit, qty = store.MediaKindTranscription, store.MediaUnitSecond, &q
+		} else {
+			kind = store.MediaKindTranscription // a transcript of unknown length: no unit and no quantity
 		}
 	case pathVideos:
 		if strings.HasPrefix(m.respType, "video/") {
