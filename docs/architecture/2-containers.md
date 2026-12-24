@@ -83,7 +83,7 @@ Each table gives the container's technology, what it is responsible for, what it
 |---|---|---|
 | Technology | Caddy 2.11.9 for linux/arm64, installed from a release pinned by SHA-256 and SHA-512, run by systemd as user `caddy` | `deploy/remote.sh:41-46`, `deploy/caddy.service:11-15` |
 | Responsibility | Holds the TLS certificates and terminates HTTPS for `communitytokens.org` and every box host; forwards each request for the apex or a box host to the gateway; answers `www.communitytokens.org` itself with a 301 to the apex, so that host never reaches the gateway; deletes secret headers and the `code` query parameter from its own log lines, and keeps no access log | `deploy/Caddyfile:21-57` |
-| Listens on | TCP 443 and TCP 80 on the host's addresses, the one privilege its unit keeps; HTTP/1.1 and HTTP/2, with HTTP/3 off because UDP 443 is closed; its admin API on the socket `/run/caddy/admin.sock` | `deploy/caddy.service:27-29`, `deploy/Caddyfile:5`, `deploy/Caddyfile:16-19`, `deploy/aws/create-infra.sh:210-211` |
+| Listens on | TCP 443 and TCP 80 on the host's addresses, the one privilege its unit keeps; HTTP/1.1 and HTTP/2, with HTTP/3 off because UDP 443 is closed; its admin API on the socket `/run/caddy/admin.sock` | `deploy/caddy.service:27-29`, `deploy/Caddyfile:5`, `deploy/Caddyfile:16-19`, `deploy/aws/create-infra.sh:218-219` |
 | Talks to | The gateway's public listener `127.0.0.1:8080`, for the apex and every other `https://` host, with `flush_interval -1` so a streamed answer passes through as it arrives. The gateway's internal listener, `http://127.0.0.1:8081/internal/tls-ask`, before it gets a certificate for a box host. Let's Encrypt over ACME, with no account email | `deploy/Caddyfile:7-14`, `deploy/Caddyfile:38-42`, `deploy/Caddyfile:49-57` |
 | Data it holds | Certificates and ACME account keys in `/var/lib/caddy`, mode 0700 | `deploy/caddy.service:2-3`, `deploy/caddy.service:22-23` |
 
@@ -183,7 +183,7 @@ The node's design is ADR 0023 and ADR 0024; its concepts and packages are on [9-
 |---|---|---|---|
 | Producer | The landing page to enroll, a terminal for the install command, and the page again to type the confirmation code the agent prints | HTTPS, TCP 443 | `web/index.html:171-295`, `internal/agent/agent.go:779-781` |
 | Consumer | The landing page for a key, then the dashboard and messenger in a browser, or an API client such as `curl` or the OpenAI Python library, the two examples the landing page shows | HTTPS, TCP 443 | `web/index.html:297-378`, `web/app.js:509-532` |
-| Administrator | `deploy/admin.sh`, which runs `ct-gateway admin` for Community Tokens: invites, the key limit, the answer cap, the limit for calls that think, and disabling a key or a box | SSH, TCP 22, from the one address the security group allows | `internal/gateway/admin.go:22-34`, `deploy/aws/create-infra.sh:212` |
+| Administrator | `deploy/admin.sh`, which runs `ct-gateway admin` for Community Tokens: invites, the key limit, the answer cap, the limit for calls that think, and disabling a key or a box | SSH, TCP 22, from the one address the security group allows | `internal/gateway/admin.go:22-34`, `deploy/aws/create-infra.sh:220` |
 | Let's Encrypt | Issues Caddy's certificates | ACME over HTTPS, from Caddy | `deploy/Caddyfile:7-8` |
 
 ## Each arrow, with its source
@@ -211,7 +211,7 @@ The numbers follow the order of the arrows in the picture's source.
 | 17 | Public listener | SQLite database | SQL inside the process, through `modernc.org/sqlite` | File permissions: `/var/lib/ct` belongs to `ct` with mode 0700 | `internal/store/store.go:14`, `internal/store/store.go:163-179`, `deploy/remote.sh:328` |
 | 18 | Internal listener | SQLite database | A lookup of the asked box name, inside the process | | `internal/gateway/api.go:340-353` |
 | 19 | Public listener | Agent download | File read through `os.OpenRoot`, on each request | The name pattern check | `internal/gateway/api.go:1146-1188` |
-| 20 | Administrator | SQLite database | SSH, TCP 22, then `sudo -u ct /opt/ct/ct-gateway admin` | An SSH key, with the host key pinned in `deploy/aws/known_hosts` | `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:212` |
+| 20 | Administrator | SQLite database | SSH, TCP 22, then `sudo -u ct /opt/ct/ct-gateway admin` | An SSH key, with the host key pinned in `deploy/aws/known_hosts` | `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:220` |
 
 ## How the agent reaches the network
 

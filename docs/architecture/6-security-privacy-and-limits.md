@@ -68,7 +68,7 @@ What guards each crossing:
 
 | Crossing | What guards it | Where in the code |
 |---|---|---|
-| Internet to gateway host | The security group opens TCP 80 and 443 to every address and TCP 22 to the operator's address. Caddy ends TLS with Let's Encrypt certificates, registered with no account email, and speaks HTTP/1.1 and HTTP/2. A box host gets a certificate only when the internal listener answers 200: the apex, www, `gateway`, the alias `vancouver.communitytokens.org`, or a name with a box row. | `deploy/aws/create-infra.sh:210-212`; `deploy/Caddyfile:7-19`; `internal/gateway/api.go:332-358` |
+| Internet to gateway host | The security group opens TCP 80 and 443 to every address and TCP 22 to the operator's address. Caddy ends TLS with Let's Encrypt certificates, registered with no account email, and speaks HTTP/1.1 and HTTP/2. A box host gets a certificate only when the internal listener answers 200: the apex, www, `gateway`, the alias `vancouver.communitytokens.org`, or a name with a box row. | `deploy/aws/create-infra.sh:218-220`; `deploy/Caddyfile:7-19`; `internal/gateway/api.go:332-358` |
 | Caddy to ct-gateway, over host loopback | The gateway listens on 127.0.0.1. Its systemd unit allows traffic to and from localhost alone and lets it bind TCP 8080 and 8081 alone. Caddy's certificate question goes to a separate listener, since Caddy's proxied requests also arrive from 127.0.0.1. | `deploy/ct-gateway.service:15`, `:58-63`; `internal/gateway/api.go:205-211` |
 | Browser to gateway | Apex pages send a Content-Security-Policy that allows the site and the box hosts, grant no cross-origin reads, and accept state-changing POSTs as `application/json` alone (415 otherwise), which forces a preflight the apex never grants. The box API allows the apex origin alone. | `internal/gateway/api.go:191-197`, `:303-306`, `:417-426`; `internal/gateway/proxy.go:241-246` |
 | Producer computer to internet | ct-agent opens no listening socket. It dials one WebSocket out to `wss://communitytokens.org/agent/connect` with the box token, and calls arrive back down that connection. | `internal/agent/agent.go:1318-1330`, `:1437-1453` |
@@ -111,7 +111,7 @@ These name things and open nothing.
 
 | Secret | Who holds it | Where it is kept | How it is used | Lifetime | Where in the code |
 |---|---|---|---|---|---|
-| SSH private key | The operator | `~/.ssh/id_rsa` or `$CT_SSH_KEY` on the operator's computer | Passed by path to ssh and scp with `IdentitiesOnly=yes` and `BatchMode=yes`, no agent forwarding | The operator's existing key; `create-infra.sh` imports its public half once | `deploy/deploy.sh:108-119`; `deploy/admin.sh:53-56`; `deploy/aws/create-infra.sh:158`, `:188-191` |
+| SSH private key | The operator | `~/.ssh/id_rsa` or `$CT_SSH_KEY` on the operator's computer | Passed by path to ssh and scp with `IdentitiesOnly=yes` and `BatchMode=yes`, no agent forwarding | The operator's existing key; `create-infra.sh` imports its public half once | `deploy/deploy.sh:108-119`; `deploy/admin.sh:53-56`; `deploy/aws/create-infra.sh:158`, `:196-199` |
 | AWS credentials | The operator | AWS CLI profile `communitytokens` | `create-infra.sh` creates the instance, address, security group and DNS records | Outside this code | `deploy/aws/create-infra.sh:8-9` |
 | GitHub login | The operator | `gh`'s own store | Two read-only GETs in the release gate | Outside this code | `deploy/deploy.sh:216`, `:237` |
 | GitHub workflow token | GitHub Actions | `github.token` | The nightly `repo-settings` and `smoke-issue` jobs | Outside this code | `.github/workflows/nightly.yml:219`, `:237` |
@@ -298,7 +298,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Idle connection | 120 s | `cmd/ct-gateway/main.go:211` |
 | Write timeout | unset on the server, so a relayed answer can stream for the full 10-minute call limit; the relay sets a 30 s deadline for each write itself | `cmd/ct-gateway/main.go:209-211`; `internal/gateway/proxy.go:563-585` |
 | Shutdown | agent connections close first, so calls still relaying end with "box went offline" and the ledger records 503; the listeners then wait up to 15 s for handlers to return and write their ledger rows; systemd stops the unit after 20 s | `cmd/ct-gateway/main.go:27`, `:189-201`; `internal/gateway/hub.go:121-129`, `internal/gateway/wsconn.go:92-108`; `internal/gateway/proxy.go:213-214`; `deploy/ct-gateway.service:18-19` |
-| Open ports | TCP 80 and 443 to every address; TCP 22 to the operator's address | `deploy/aws/create-infra.sh:210-212` |
+| Open ports | TCP 80 and 443 to every address; TCP 22 to the operator's address | `deploy/aws/create-infra.sh:218-220` |
 | HTTP versions at Caddy | HTTP/1.1 and HTTP/2 | `deploy/Caddyfile:16-19` |
 | Box certificates | issued for names the internal listener approves; Let's Encrypt's limits count per registered domain, which every city's gateway shares | `deploy/Caddyfile:10-14`; `internal/gateway/api.go:332-358` |
 | Gateway network | loopback alone; binds TCP 8080 and 8081 | `deploy/ct-gateway.service:58-63` |
@@ -356,9 +356,9 @@ Each row states what the code does today, with its location.
 
 | # | Fact | Where in the code |
 |---|---|---|
-| 1 | The gateway runs on one EC2 `t4g.small` with one SQLite file, which the process opens through a single connection. | `deploy/aws/create-infra.sh:221`; `internal/store/store.go:164-169` |
+| 1 | The gateway runs on one EC2 `t4g.small` with one SQLite file, which the process opens through a single connection. | `deploy/aws/create-infra.sh:229`; `internal/store/store.go:164-169` |
 | 1a | All gateways share one AWS account, one DNS zone and one operator, so whoever holds the operator's AWS profile can change every gateway's address. | `deploy/aws/create-infra.sh:8-9`; `deploy/target.sh` |
-| 2 | Database backups sit in `/var/lib/ct/backups` on the instance's root volume, which is created with `DeleteOnTermination=true`. | `deploy/remote.sh:60-62`; `deploy/aws/create-infra.sh:223` |
+| 2 | Database backups sit in `/var/lib/ct/backups` on the instance's root volume, which is created with `DeleteOnTermination=true`. | `deploy/remote.sh:60-62`; `deploy/aws/create-infra.sh:231` |
 | 3 | Backups are taken before each deploy and each rollback. A nightly copy goes to S3 once `BACKUP_BUCKET` names a bucket; until then every copy is on the server. Up to a day of changes is lost with the server. A restore is done by hand (`docs/operations.md`). | `deploy/ct-backup.sh:160-193`; `deploy/aws/backup.env:6` |
 | 4 | Per-key rate counters live in gateway memory, so a gateway restart clears them. | `internal/gateway/proxy.go:74`, `internal/gateway/ratewindow.go:11-16`, `internal/gateway/proxy.go:226-235`, `internal/gateway/ratewindow.go:22-44` |
 | 5 | A chat call counts toward its key's limits before the box checks, so a call later refused for an unknown, disabled or offline box, or for a bad body, still counts. | `internal/gateway/proxy.go:272-348` |
@@ -368,7 +368,7 @@ Each row states what the code does today, with its location.
 | 9 | The answer text comes from the producer's computer too. The gateway checks its status and `Content-Type`, then passes the body through. | `internal/gateway/proxy.go:526-585` |
 | 10 | `release-name` deletes the box's `connections` rows and its `box_online` and `box_offline` events, and keeps its `usage` rows and call events. We haven't found other code that prunes `usage`, `events` or `connections`, and expired enrollments stay as rows. The hub keeps an in-memory entry for every box that has connected since it started. | `internal/store/store.go:1064-1103`; `internal/gateway/admin.go:249-259`; `internal/gateway/enroll.go:289`, `:311-316`; `internal/gateway/hub.go:147-154` |
 | 11 | Under an `https://` origin, the gateway sets `Strict-Transport-Security: max-age=300` on every public response (apex pages, `/api/*`, box hosts and `gateway.<domain>`); under `http://` origins it omits the header. The 5-minute `max-age` leaves out `includeSubDomains` and `preload` until the operator chooses a longer lifetime. | `internal/gateway/api.go` |
-| 12 | The security group's SSH rule names the operator's address from the first run of `create-infra.sh`, and a rerun leaves it as it was. `deploy.sh` stops and reports when SSH fails. | `deploy/aws/create-infra.sh:196-213`; `deploy/deploy.sh:145-153` |
+| 12 | The security group's SSH rule names the operator's address from the first run of `create-infra.sh`, and a rerun leaves it as it was. `deploy.sh` stops and reports when SSH fails. | `deploy/aws/create-infra.sh:204-221`; `deploy/deploy.sh:145-153` |
 | 13 | Any process on the gateway host can reach the public listener: the unit allows `localhost`, and the deploy health check calls `127.0.0.1:8080` as root. | `deploy/ct-gateway.service:59-60`; `deploy/remote.sh:419` |
 | 14 | When the installed Caddy already reports v2.11.9, setup skips the download and leaves that binary's checksum unchecked. | `deploy/remote.sh:291-295` |
 | 15 | `install.sh` downloads `SHA256SUMS` and the agent binary from the same server. | `deploy/install.sh:86-89` |

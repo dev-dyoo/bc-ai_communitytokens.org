@@ -108,11 +108,11 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | Element in the diagram | What the code says | Source |
 |---|---|---|
 | Region `ca-central-1` | every `aws` call carries `--region`, which is `ca-central-1` for the hub | `deploy/aws/create-infra.sh:177`, `:43`; `deploy/aws/infra.env:1` |
-| Default VPC | looked up with `isDefault=true` | `deploy/aws/create-infra.sh:194` |
-| Security group `ct-gateway` | TCP 80 and 443 from `0.0.0.0/0` and `::/0`; TCP 22 from the operator's single address, a /32 range | `deploy/aws/create-infra.sh:199-212`; `deploy/aws/infra.env:3` |
-| EC2 `t4g.small` | Ubuntu 24.04 arm64 image from SSM, 20 GB `gp3` root volume, `HttpTokens=required` | `deploy/aws/create-infra.sh:219-224`; `deploy/aws/infra.env:2` |
-| Elastic IP `35.183.74.165` | allocated once, and associated when it is on another server or none | `deploy/aws/create-infra.sh:234-251`; `deploy/aws/infra.env:4-5` |
-| Two A records, TTL 300 | `communitytokens.org` and `*.communitytokens.org`, both `UPSERT` to the Elastic IP | `deploy/aws/create-infra.sh:255-260`; `deploy/aws/infra.env:6` |
+| Default VPC | looked up with `isDefault=true` | `deploy/aws/create-infra.sh:202` |
+| Security group `ct-gateway` | TCP 80 and 443 from `0.0.0.0/0` and `::/0`; TCP 22 from the operator's single address, a /32 range | `deploy/aws/create-infra.sh:207-220`; `deploy/aws/infra.env:3` |
+| EC2 `t4g.small` | Ubuntu 24.04 arm64 image from SSM, 20 GB `gp3` root volume, `HttpTokens=required` | `deploy/aws/create-infra.sh:227-232`; `deploy/aws/infra.env:2` |
+| Elastic IP `35.183.74.165` | allocated once, and associated when it is on another server or none | `deploy/aws/create-infra.sh:242-259`; `deploy/aws/infra.env:4-5` |
+| Two A records, TTL 300 | `communitytokens.org` and `*.communitytokens.org`, both `UPSERT` to the Elastic IP | `deploy/aws/create-infra.sh:190-193`, `:261-262`; `deploy/aws/infra.env:6` |
 | `caddy.service`, user `caddy`, ports 80 and 443 | `User=caddy`; `CAP_NET_BIND_SERVICE` is its one capability | `deploy/caddy.service:12-15`, `:27-29` |
 | Caddy 2.11.9 | pinned version, installed as `/usr/local/bin/caddy` | `deploy/remote.sh:48`, `:424` |
 | `ct-gateway.service`, user `ct`, two listeners | `ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --alias vancouver.communitytokens.org` | `deploy/ct-gateway.service:15-17`; `cmd/ct-gateway/main.go:87-88` |
@@ -123,7 +123,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | `/var/lib/ct/ct.db` | the gateway's `--db` flag and its default | `deploy/ct-gateway.service:17`; `cmd/ct-gateway/main.go:26` |
 | `/var/lib/ct/backups`, copied from `ct.db` | the deploy job runs SQLite's online backup as user `ct` before each switch | `deploy/remote.sh:70`, `:494-507`, `:635` |
 | `ct-backup.service` to S3 | each night at 09:20 UTC, up to 20 minutes later: SQLite's online backup, an integrity check, gzip, and one PUT signed with the instance role. It does nothing until `BACKUP_BUCKET` names a bucket ([ADR 0061](../adr/0061-nightly-off-server-backups.md)) | `deploy/ct-backup.timer:7-9`; `deploy/ct-backup.sh:160-193`; `deploy/aws/backup.env:6-10` |
-| sshd on TCP 22 | comes from the Ubuntu image; the repository opens the port in the security group and pins the host keys | `deploy/aws/create-infra.sh:212`; `deploy/aws/known_hosts:1-6` |
+| sshd on TCP 22 | comes from the Ubuntu image; the repository opens the port in the security group and pins the host keys | `deploy/aws/create-infra.sh:220`; `deploy/aws/known_hosts:1-6` |
 | ct-agent dials `wss://communitytokens.org/agent/connect` | default server `https://communitytokens.org`; header `Authorization: Bearer` with the box token | `internal/agent/agent.go:52-53`, `:1425-1436` |
 | Gateway accepts the agent | route `/agent/connect` to `Hub.ServeAgent`, which looks the box up by the token's hash | `internal/gateway/api.go:164`; `internal/gateway/hub.go:469-482` |
 | Chat calls relayed down the WebSocket | the box proxy checks the key and limits, relays through the hub and writes one ledger row per relayed call | `internal/gateway/proxy.go:57-60` |
@@ -142,7 +142,7 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 | 2 | ct-agent finds the engine: Ollama at `127.0.0.1:11434`, then LM Studio at `:1234`, vLLM at `:8000` and llama-server at `:8080` | `internal/engine/engine.go:22-25` |
 | 3 | ct-agent accepts an engine address only as `http://` to a loopback IP address, any of `127.0.0.0/8` or `::1`; host names are refused, `localhost` included | `internal/agent/agent.go:301-313` |
 | 4 | ct-agent dials `wss://communitytokens.org/agent/connect` on TCP 443, with a 15 second dial timeout, sending the box token as `Authorization: Bearer` | `internal/agent/agent.go:66`, `:1425-1436` |
-| 5 | DNS answers with the Elastic IP; the security group admits TCP 443; Caddy ends TLS with the apex certificate and passes the connection to `127.0.0.1:8080` | `deploy/aws/create-infra.sh:211`, `:259`; `deploy/Caddyfile:38-42` |
+| 5 | DNS answers with the Elastic IP; the security group admits TCP 443; Caddy ends TLS with the apex certificate and passes the connection to `127.0.0.1:8080` | `deploy/aws/create-infra.sh:219`, `:261`; `deploy/Caddyfile:38-42` |
 | 6 | The gateway's hub accepts the WebSocket and looks the box up by the hash of its token | `internal/gateway/api.go:164`; `internal/gateway/hub.go:469-482` |
 | 7 | A consumer calls `<box>.communitytokens.org/v1`. The gateway answers `GET /v1/models` from the box's card and relays `POST /v1/chat/completions` and the image, speech, transcription and video requests through the hub down the agent's WebSocket | `internal/gateway/api.go:185-191`; `internal/gateway/proxy.go:57-60` |
 | 8 | ct-agent relays those calls, for the shared models only, to the engine on a loopback address; its HTTP client dials loopback addresses only, follows no redirect and uses no proxy | `internal/agent/agent.go:1-7`, `:327-342` |
@@ -157,14 +157,14 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 | Resource | Value | Id in `infra.env` | Source |
 |---|---|---|---|
 | Region | `ca-central-1` | `REGION` | `deploy/aws/create-infra.sh:177`; `deploy/aws/infra.env:1` |
-| Instance | `t4g.small`, tags `Name=ct-gateway`, `Project=communitytokens` | `INSTANCE_ID=i-08f06d5bc17b76414` | `deploy/aws/create-infra.sh:221-227`; `deploy/aws/infra.env:2` |
-| Image | Ubuntu 24.04 arm64, `ebs-gp3`, read from the SSM parameter Canonical publishes | | `deploy/aws/create-infra.sh:219-220` |
-| Root volume | device name `/dev/sda1` in the block device mapping, 20 GB, `gp3`, deleted with the instance | | `deploy/aws/create-infra.sh:223` |
-| Instance metadata | IMDSv2 only (`HttpTokens=required`) | | `deploy/aws/create-infra.sh:224` |
-| Key pair | `ct-gateway`, imported from the operator's existing public key; the script creates no private key | | `deploy/aws/create-infra.sh:158`, `:188-191` |
-| Security group | `ct-gateway`, "Community Tokens gateway", in the default VPC | `SECURITY_GROUP_ID=sg-0ded9b6608500e884` | `deploy/aws/create-infra.sh:194-203`; `deploy/aws/infra.env:3` |
-| Elastic IP | `35.183.74.165` | `ALLOCATION_ID=eipalloc-09266e4040d0ab371`, `ELASTIC_IP` | `deploy/aws/create-infra.sh:234-251`; `deploy/aws/infra.env:4-5` |
-| Hosted zone | the existing Route 53 zone for `communitytokens.org`, looked up | `HOSTED_ZONE_ID=Z04366881W0NAF3IN6FA4` | `deploy/aws/create-infra.sh:255-258`; `deploy/aws/infra.env:6` |
+| Instance | `t4g.small`, tags `Name=ct-gateway`, `Project=communitytokens` | `INSTANCE_ID=i-08f06d5bc17b76414` | `deploy/aws/create-infra.sh:229-235`; `deploy/aws/infra.env:2` |
+| Image | Ubuntu 24.04 arm64, `ebs-gp3`, read from the SSM parameter Canonical publishes | | `deploy/aws/create-infra.sh:227-228` |
+| Root volume | device name `/dev/sda1` in the block device mapping, 20 GB, `gp3`, deleted with the instance | | `deploy/aws/create-infra.sh:231` |
+| Instance metadata | IMDSv2 only (`HttpTokens=required`) | | `deploy/aws/create-infra.sh:232` |
+| Key pair | `ct-gateway`, imported from the operator's existing public key; the script creates no private key | | `deploy/aws/create-infra.sh:158`, `:196-199` |
+| Security group | `ct-gateway`, "Community Tokens gateway", in the default VPC | `SECURITY_GROUP_ID=sg-0ded9b6608500e884` | `deploy/aws/create-infra.sh:202-211`; `deploy/aws/infra.env:3` |
+| Elastic IP | `35.183.74.165` | `ALLOCATION_ID=eipalloc-09266e4040d0ab371`, `ELASTIC_IP` | `deploy/aws/create-infra.sh:242-259`; `deploy/aws/infra.env:4-5` |
+| Hosted zone | the existing Route 53 zone for `communitytokens.org`, looked up | `HOSTED_ZONE_ID=Z04366881W0NAF3IN6FA4` | `deploy/aws/create-infra.sh:190-193`; `deploy/aws/infra.env:6` |
 | SSH user | `ubuntu` | `SSH_USER` | `deploy/aws/create-infra.sh:100`; `deploy/aws/infra.env:7` |
 
 `deploy/aws/create-backup.sh` makes the parts for the nightly copies, once for each gateway, and writes the bucket's name to `deploy/aws/backup.env`. `--dry-run` prints each change and makes none.
@@ -179,18 +179,18 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 
 | Protocol and port | From | Used by | Source |
 |---|---|---|---|
-| TCP 80 | anywhere, IPv4 and IPv6 | Caddy | `deploy/aws/create-infra.sh:210` |
-| TCP 443 | anywhere, IPv4 and IPv6 | Caddy: the site, every box, the agent WebSocket, downloads | `deploy/aws/create-infra.sh:211` |
-| TCP 22 | the operator's single address, a /32 range, read from `https://checkip.amazonaws.com` when the script ran | sshd, for `deploy.sh` and `admin.sh` | `deploy/aws/create-infra.sh:183`, `:212` |
+| TCP 80 | anywhere, IPv4 and IPv6 | Caddy | `deploy/aws/create-infra.sh:218` |
+| TCP 443 | anywhere, IPv4 and IPv6 | Caddy: the site, every box, the agent WebSocket, downloads | `deploy/aws/create-infra.sh:219` |
+| TCP 22 | the operator's single address, a /32 range, read from `https://checkip.amazonaws.com` when the script ran | sshd, for `deploy.sh` and `admin.sh` | `deploy/aws/create-infra.sh:183`, `:220` |
 
-UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only to a group that has none, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops and tells the operator to report and leave the group as it is (`deploy/aws/create-infra.sh:196-213`; `deploy/deploy.sh:172-178`).
+UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only to a group that has none, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops and tells the operator to report and leave the group as it is (`deploy/aws/create-infra.sh:204-221`; `deploy/deploy.sh:172-178`).
 
 ### DNS
 
 | Name | Type | Points to | TTL | Source |
 |---|---|---|---|---|
-| `communitytokens.org` | A | `35.183.74.165` | 300 | `deploy/aws/create-infra.sh:259` |
-| `*.communitytokens.org` (every box, `www`, `gateway` and `vancouver`) | A | `35.183.74.165` | 300 | `deploy/aws/create-infra.sh:259` |
+| `communitytokens.org` | A | `35.183.74.165` | 300 | `deploy/aws/create-infra.sh:261` |
+| `*.communitytokens.org` (every box, `www`, `gateway` and `vancouver`) | A | `35.183.74.165` | 300 | `deploy/aws/create-infra.sh:261` |
 
 The script writes no AAAA record (`deploy/aws/create-infra.sh:63-70`). Caddy redirects `www.communitytokens.org` to the apex with a permanent redirect (`deploy/Caddyfile:45-47`). A box name gets its certificate on its first visit, once the gateway's internal listener answers 200 for it (`deploy/Caddyfile:10-14`, `:49-53`); the server holds no DNS credentials ([ADR 0004](../adr/0004-caddy-on-demand-tls.md)).
 
@@ -275,11 +275,11 @@ Caddy's and the gateway's units are enabled on every deploy (`deploy/remote.sh:4
 
 | Listener | Process | Who connects | Source |
 |---|---|---|---|
-| TCP 80 and 443, every address | Caddy | the internet, and the deploy health check run as root on `127.0.0.1:443` | `deploy/caddy.service:27-29`; `deploy/aws/create-infra.sh:210-211`; `deploy/remote.sh:536`, `:569` |
+| TCP 80 and 443, every address | Caddy | the internet, and the deploy health check run as root on `127.0.0.1:443` | `deploy/caddy.service:27-29`; `deploy/aws/create-infra.sh:218-219`; `deploy/remote.sh:536`, `:569` |
 | `127.0.0.1:8080` | ct-gateway, public listener | Caddy, and the deploy health check run as root | `deploy/ct-gateway.service:17`; `deploy/Caddyfile:39`, `:54`; `deploy/remote.sh:535` |
 | `127.0.0.1:8081` | ct-gateway, internal listener, one route: `GET /internal/tls-ask` | Caddy, before it gets a box certificate | `deploy/ct-gateway.service:17`; `internal/gateway/api.go:211-217` |
 | unix `/run/caddy/admin.sock` | Caddy admin API | `caddy reload` from systemd | `deploy/Caddyfile:5`; `deploy/caddy.service:16`, `:24-25` |
-| TCP 22 | sshd from the Ubuntu image | the operator's computer | `deploy/aws/create-infra.sh:212` |
+| TCP 22 | sshd from the Ubuntu image | the operator's computer | `deploy/aws/create-infra.sh:220` |
 
 The TLS approval route, `GET /internal/tls-ask`, is served on the internal listener alone (`internal/gateway/api.go:211-217`). On the public listener, the apex answers 404 for every URL path under `/internal/` (`internal/gateway/api.go:169`); a request to a box host goes to the box proxy, which answers `OPTIONS` on any path with 204 and every other request under `/internal/` with 404 (`internal/gateway/api.go:185-191`; `internal/gateway/proxy.go:247-261`).
 
@@ -462,7 +462,7 @@ Both deploy and rollback switch binaries and leave the database file in place. A
 These parts of the running system come from the Ubuntu image, AWS or Caddy's defaults; the repository does not configure them.
 
 - sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:64-85`).
-- Outbound rules on the security group: `create-infra.sh` sets none, so the group keeps the rule AWS gives a new group (`deploy/aws/create-infra.sh:196-213`).
+- Outbound rules on the security group: `create-infra.sh` sets none, so the group keeps the rule AWS gives a new group (`deploy/aws/create-infra.sh:204-221`).
 - Caddy's redirect from HTTP on port 80 to HTTPS and its ACME challenge type are Caddy defaults; the Caddyfile sets neither (`deploy/Caddyfile:1-57`).
 - The Ubuntu package mirrors are the image's apt configuration (`deploy/remote.sh:436-440`).
 

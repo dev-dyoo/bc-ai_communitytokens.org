@@ -184,6 +184,14 @@ main() {
 	[[ "${MYIP}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not read this computer's address"
 	say "operator address: ${MYIP}"
 
+	# Every gateway's records are in the one zone. Route 53 answers with the next zone when it has none
+	# of that name, so the name is checked. This comes before the first change: a run under
+	# the wrong AWS account stops here and makes nothing.
+	zone=$(aws route53 list-hosted-zones-by-name --dns-name "${HUB_DOMAIN}" --query 'HostedZones[0].[Id,Name]' --output text)
+	read -r ZONE zone_name <<<"${zone}"
+	ZONE=${ZONE##*/}
+	[[ "${zone_name}" = "${HUB_DOMAIN}." ]] || die "Route 53 has no zone for ${HUB_DOMAIN}: it answered with ${zone_name:-nothing}"
+
 	# Key pair from the existing public key; no private key is created or written.
 	if ! aws ec2 describe-key-pairs --key-names "${resource}" >/dev/null 2>&1; then
 		change "import the SSH public key ${pubkey}" "" ec2 import-key-pair --key-name "${resource}" --public-key-material "fileb://${pubkey}" \
@@ -250,12 +258,6 @@ main() {
 	fi
 	say "elastic ip: ${EIP}"
 
-	# Every gateway's records are in the one zone. Route 53 answers with the next zone when it has none
-	# of that name, so the name is checked.
-	zone=$(aws route53 list-hosted-zones-by-name --dns-name "${HUB_DOMAIN}" --query 'HostedZones[0].[Id,Name]' --output text)
-	read -r ZONE zone_name <<<"${zone}"
-	ZONE=${ZONE##*/}
-	[[ "${zone_name}" = "${HUB_DOMAIN}." ]] || die "Route 53 has no zone for ${HUB_DOMAIN}: it answered with ${zone_name:-nothing}"
 	batch=$(dns_batch "${DOMAIN}" "*.${DOMAIN}")
 	change_dns "${batch}"
 	if [[ "${dry_run}" = 0 ]]; then
