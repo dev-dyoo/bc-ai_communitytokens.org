@@ -1256,9 +1256,9 @@ func TestSingleRunPerConfig(t *testing.T) {
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 	err = Run(ctx, second)
 	cancel()
-	want = fmt.Sprintf("another ct-agent run (process %d) is serving sevslaptop from %s, which now names studio: "+
-		"stop it, then run ct-agent run again", os.Getpid(), env.ConfigPath)
-	if err == nil || err.Error() != want {
+	want = fmt.Sprintf("another ct-agent run (process %d) is serving sevslaptop on %s. %s now names studio on %s. To serve that, "+
+		"restart ct-agent:\n", os.Getpid(), gw.srv.URL, env.ConfigPath, gw.srv.URL)
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("second run for another box: %v, want %q", err, want)
 	}
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b") // back to the box the first run serves
@@ -1744,6 +1744,7 @@ type testGateway struct {
 	polls     atomic.Int32
 	answered  atomic.Int32 // token polls the gateway has answered, counted after it wrote the answer
 	pollCodes []string     // each token poll's query string and X-Enroll-Code header, as "query|header"
+	atRedeem  func()       // called as a redeem arrives, before the gateway reads it; nil calls nothing
 }
 
 func newTestGateway(t *testing.T) *testGateway {
@@ -1763,6 +1764,9 @@ func newTestGateway(t *testing.T) *testGateway {
 			_ = json.Unmarshal(b, &m)
 			tg.mu.Lock()
 			tg.redeems = append(tg.redeems, m)
+			if tg.atRedeem != nil {
+				tg.atRedeem()
+			}
 			tg.mu.Unlock()
 			r.Body = io.NopCloser(bytes.NewReader(b))
 		case "/api/enroll/token":

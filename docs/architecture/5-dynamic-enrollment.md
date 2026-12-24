@@ -14,6 +14,36 @@ This document is the C4 dynamic view of that flow. The containers it moves betwe
 | Ollama | The producer's engine at `http://127.0.0.1:11434`. The agent probes Ollama first, then LM Studio at `http://127.0.0.1:1234`, vLLM at `http://127.0.0.1:8000` and llama.cpp's llama-server at `http://127.0.0.1:8080` | `internal/engine/engine.go:22-40` |
 | Operator | Makes the invite before step 1, over SSH | `deploy/admin.sh:49-58`, `internal/gateway/admin.go:94-105` |
 
+## Choosing a gateway
+
+The person chooses the gateway, and `ct-agent` never changes it by itself ([ADR 0063](../adr/0063-a-person-chooses-the-gateway-and-the-hub-vouches-for-its-address.md)). An invite works only on the gateway that made it, since each gateway keeps its invites in its own database.
+
+```mermaid
+flowchart LR
+    person(["Producer"])
+    hub["Hub, communitytokens.org<br/>GET /api/constellation"]
+    page["Enrollment form<br/>Choose your gateway"]
+    list["ct-agent gateways"]
+    enroll["ct-agent enroll CODE<br/>--gateway ID"]
+    peer["The chosen gateway<br/>its own page, invites and tokens"]
+    hub -->|names, places, state,<br/>approved addresses| page
+    hub -->|over HTTPS, no redirect| list
+    hub -->|the address of ID| enroll
+    person -->|picks| page
+    person -->|picks| enroll
+    page -->|a plain link: no invite,<br/>code, key or referrer| peer
+    list -.->|one timing request| peer
+    enroll -->|the code, to this address alone| peer
+```
+
+| Way | What happens | Code |
+|---|---|---|
+| The page | The enrollment form starts with "Choose your gateway": each gateway's name, state, boxes online and address, and an enrolled gateway's id and place. The serving gateway's own entry has no place until `feat/zoomable-gateway-map` lands. The gateway that serves the page is chosen, and the form names it. Another online gateway is a link to its own page. When the list does not load, the form says where it enrolls and works as before | `web/app.js` (`loadGateways`, `gatewayItem`), `web/index.html` (`#gateway-list`) |
+| The terminal | `ct-agent gateways` lists the same gateways, times one HTTPS request to each online one and marks the quickest as a hint. `ct-agent enroll CODE --gateway ID` prints the chosen gateway's id and name, and its full address on a line of its own, then enrolls there with a code from that gateway's own page | `internal/agent/gateways.go`, `internal/agent/agent.go` (`Enroll`) |
+| The hub | Its steward approves each id and its address: `admin gateway-invite NOTE --id ID --url https://HOST` ties the invite to that pair, the cities' ids are held for such invites, a heartbeat that names another address is refused, and `admin gateway-url ID URL` moves the gateway | `internal/gateway/constellation.go`, `internal/gateway/admin.go` |
+
+The rest of this page follows one enrollment on one gateway, and is the same on each.
+
 ## Dynamic view: a new box
 
 Each numbered arrow is one HTTP request, one answer or one WebSocket frame. The gateway lane stands for Caddy, `ct-gateway` and SQLite together; [2-containers.md](2-containers.md) draws them apart.
@@ -80,8 +110,8 @@ sequenceDiagram
 
 | # | What happens | Secret on the move | Code |
 |---|---|---|---|
-| before 1 | The operator runs `deploy/admin.sh invite "NOTE"`, which runs `sudo -u ct /opt/ct/ct-gateway admin invite NOTE` over SSH. The command stores the invite's hash with the note and prints the invite once | Invite, made | `deploy/admin.sh:49-58`, `internal/gateway/admin.go:94-105` |
-| 1 | The page checks the invite is filled in (its field is masked like a password, since the form may be on a projector; Show reveals it, and Get the command masks it again) and the box name is 3 to 32 lowercase letters, digits and hyphens, then sends `POST /api/enroll/start` with `{invite, box, display_name}`, plus `location` when one is typed, `owner_key` for a taken name and `referred_by` when a referral link brought the producer in. The gateway looks the invite up by hash (403 `invalid invite`, 403 `invite already used`), checks the name (reserved: `www api admin mail dl agent status steward gateway`) and the location, and stores the enrollment as `waiting` with `expires_at` 10 minutes ahead | Invite, sent | `web/app.js:76-84`, `web/app.js:104-124`, `web/app.js:141-154`, `web/index.html:196-202`, `internal/gateway/enroll.go:45`, `internal/gateway/enroll.go:86-97`, `internal/gateway/enroll.go:215-280`, `internal/gateway/api.go:36`, `internal/store/store.go:655-661` |
+| before 1 | The operator runs `deploy/admin.sh invite "NOTE"`, which runs `sudo -u ct /opt/ct/ct-gateway admin invite NOTE` over SSH. The command stores the invite's hash with the note and prints the invite once, with the name and address of the gateway it works on beside it on standard error | Invite, made | `deploy/admin.sh:49-58`, `internal/gateway/admin.go:94-105` |
+| 1 | The page checks the invite is filled in (its field is masked like a password, since the form may be on a projector; Show reveals it, and Get the command masks it again) and the box name is 3 to 32 lowercase letters, digits and hyphens, then sends `POST /api/enroll/start` with `{invite, box, display_name}`, plus `location` when one is typed, `owner_key` for a taken name and `referred_by` when a referral link brought the producer in. The gateway looks the invite up by hash (403 `invalid invite`, with this gateway's name and advice to check which gateway sent it; 403 `invite already used`), checks the name (reserved: `www api admin mail dl agent status steward gateway`) and the location, and stores the enrollment as `waiting` with `expires_at` 10 minutes ahead | Invite, sent | `web/app.js:76-84`, `web/app.js:104-124`, `web/app.js:141-154`, `web/index.html:196-202`, `internal/gateway/enroll.go:45`, `internal/gateway/enroll.go:86-97`, `internal/gateway/enroll.go:215-280`, `internal/gateway/api.go:36`, `internal/store/store.go:655-661` |
 | 2 | 200 `{code, browser_secret, expires_at, command, box, taken, proved}`. The command is `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- <code>`. The page keeps the code and browser secret in script memory, shows the command with "The code in it works once, for 10 minutes." and starts polling | Enrollment code and browser secret, made | `internal/gateway/enroll.go:284-295`, `web/app.js:163-178`, `web/index.html:225-231` |
 | 3, 4 | Every 2 s the page asks `GET /api/enroll/status` with the code and browser secret in headers. A poll with `?code=` in the address gets 400 before any lookup. The answer is `waiting` with the time the code works until | Enrollment code, browser secret | `web/app.js:11`, `web/app.js:193-217`, `internal/gateway/enroll.go:391-432` |
 | 5, 6 | The terminal fetches `install.sh` from `/opt/ct/dl`, served as plain text | | `internal/gateway/api.go:156`, `internal/gateway/api.go:1125-1127`, `internal/gateway/api.go:1159-1163`, `deploy/ct-gateway.service:15` |
@@ -220,7 +250,7 @@ When the box exists and is enabled, presenting its valid, enabled owner key at s
 | Proof | Who presents it | Where the gateway checks it | Code |
 |---|---|---|---|
 | Owner key (with or without invite) | The page: either directly in the main start form (`#start-owner-key`, with invite blank) or in the "This name is taken" form (`#owner-key`). Sends `owner_key` in the start body | At start: it must be the box's enabled owner key (and when invite is empty, the box must exist and be enabled, within the owner-key rate limit, else 403 or 429; with an invite, a bad owner key gets 409). The enrollment records the owner key's id as its proof, and the page says "Owner key accepted." | `web/index.html:194-255`, `web/app.js:73-185`, `internal/gateway/enroll.go:128-145`, `internal/gateway/enroll.go:220-355` |
-| Box token | The agent, from `config.json`, whenever that file holds a token for the same server (requires an unused invite at start) | At redeem: it must match `boxes.token_hash`, else 409 | `internal/agent/agent.go:813-817`, `internal/gateway/enroll.go:380-415` |
+| Box token | The agent, from `config.json`, or from its supervisor, unless that file names another server (requires an unused invite at start) | At redeem: it must match `boxes.token_hash`, else 409 | `internal/agent/agent.go:813-817`, `internal/gateway/enroll.go:380-415` |
 | Either | | At Confirm: the recorded proof must equal the box's current owner key id, else 409; for uninvited re-enrollment, the box and owner key must remain enabled, else 403 | `internal/store/store.go:763-868`, `internal/gateway/enroll.go:540-565` |
 
 The diagram follows the box token path on the computer that serves the box, while its earlier `ct-agent run` is still open. T1 is the box token the computer holds before; T2 is the one re-enrollment issues.
@@ -250,7 +280,7 @@ sequenceDiagram
     newagent->>gateway: GET /api/enroll/token
     gateway-->>newagent: 200 with box token T2
     newagent->>cfg: save T2 through a temporary file and a rename
-    Note over newagent: install.sh starts ct-agent run, which finds the old run's lock for the same box,<br/>says the old run takes any new enrollment saved there, and exits 0
+    Note over newagent: install.sh starts ct-agent run, which finds the old run's lock for the same box and gateway,<br/>says the old run takes any new enrollment saved there, and exits 0
     oldrun->>cfg: read the configuration again
     cfg-->>oldrun: token T2 with the same server and box<br/>(a changed engine address or model list makes it read the engine again)
     oldrun->>gateway: dial /agent/connect with T2, then hello with the card
@@ -267,7 +297,7 @@ sequenceDiagram
 | 9 | 200 `{box, owner_key_kept: true, message, address}`; the page shows "This box keeps its owner key: the one you have still works." | `internal/gateway/enroll.go:603-606`, `web/app.js:366-370` |
 | 10, 11 | After its reconnect delay (1 s when the connection had lasted 15 s or more), the old run dials with T1 and gets 401, since Confirm cleared the hash. It prints that the gateway refused the token and waits again before reading the file | `internal/agent/agent.go:1441-1442`, `internal/agent/agent.go:1342-1346`, `internal/gateway/hub.go:482-485` |
 | 12 to 14 | The new enroll collects T2 on its next poll and saves it | `internal/gateway/enroll.go:625-653`, `internal/agent/agent.go:837-847`, `internal/agent/agent.go:130-138` |
-| after 14 | `install.sh` runs `exec ct-agent run`. The old run holds the lock, and the lock file names the box it serves. For the same box the new run prints `another ct-agent run (process <pid>) is already serving <box> from <path> and takes any new enrollment saved there, so this run ends here` and exits 0, so the install command ends well | `deploy/install.sh:121`, `internal/agent/agent.go:1108-1111`, `internal/agent/agent.go:1134-1146`, `internal/agent/lock_unix.go:14-35` |
+| after 14 | `install.sh` runs `exec ct-agent run`. The old run holds the lock, and the lock file names the box and the gateway it serves. For the same two the new run prints `another ct-agent run (process <pid>) is already serving <box> from <path> and takes any new enrollment saved there, so this run ends here` and exits 0, so the install command ends well. For another box or gateway, or a lock from `ct-agent` before 0.1.23, which names no gateway, it prints the commands that restart the agent and exits 1 (ADR 0063) | `deploy/install.sh:121`, `internal/agent/agent.go:1108-1111`, `internal/agent/agent.go:1134-1146`, `internal/agent/lock_unix.go:14-35` |
 | 15, 16 | The old run reads `config.json` again; while the file still holds T1 it reads it up to two more times, 3 s apart. It takes T2 when the server and box are unchanged. When the engine address or the shared models changed, it prints `<path> holds a new enrollment for <box>, sharing <models>; reading the engine again` and runs the start-up detection again before it connects; otherwise it prints that the file has a new box token | `internal/agent/agent.go:1351-1359`, `internal/agent/agent.go:1363-1409` |
 | 17, 18 | The old run connects with T2, sends `hello`, and gets `welcome` | `internal/agent/agent.go:1429-1468`, `internal/gateway/hub.go:472-558` |
 
@@ -278,7 +308,7 @@ What happens to the agent that served the box before, case by case:
 | Same computer, no `run` open | The install command's own `ct-agent run` takes the lock and connects with T2 | `deploy/install.sh:121`, `internal/agent/agent.go:1106-1152` |
 | Same computer, `run` open, same model | As in the diagram: dropped, refused once, then online again with T2 | `internal/agent/agent.go:1342-1409` |
 | Same computer, `run` open, another model chosen | It reads T2 with the other model, prints `... holds a new enrollment for <box>, sharing <models>; reading the engine again`, reads the engine at the new settings and serves the new model, with the request numbers carrying on. The install command's `run` has stopped at the lock with exit 0. When the engine no longer lists the model, or the file now names another box or server, the open run ends: `... now names another box or server; start ct-agent run again`; and a second `run` for a box the lock does not name fails with `is serving <old box> from <path>, which now names <box>: stop it, then run ct-agent run again` | `internal/agent/agent.go:1388-1409`, `internal/agent/agent.go:1134-1153` |
-| Another computer, owner key path | Dropped, refused, and its file still holds T1 after two more reads, so it ends: `the gateway no longer accepts this computer's box token for <box>: the box was enrolled again or its name released; enroll again from communitytokens.org` | `internal/agent/agent.go:1374-1389` |
+| Another computer, owner key path | Dropped, refused, and its file still holds T1 after two more reads, so it ends: `the gateway no longer accepts this computer's box token for <box>: the box was enrolled again or its name released; enroll again from <the gateway in use>` | `internal/agent/agent.go:1374-1389` |
 
 ## Refusals a producer can meet
 
@@ -296,7 +326,7 @@ What happens to the agent that served the box before, case by case:
 | Confirm before the computer ran the command | 409 `waiting for the computer to run the command` | `internal/gateway/enroll.go:539-540` |
 | Confirm with a wrong code | 403 `confirmation code does not match`; the fifth adds that the enrollment has expired | `internal/gateway/enroll.go:553-565` |
 | A second token pickup | 410 `box token already collected` | `internal/gateway/enroll.go:633-635` |
-| The agent waits 10 minutes without a Confirm | The agent stops with `no Confirm within 10 minutes: start again on communitytokens.org` | `internal/agent/agent.go:968-970` |
+| The agent waits 10 minutes without a Confirm | The agent stops with `no Confirm within 10 minutes: start again on <the gateway in use>` | `internal/agent/agent.go:968-970` |
 
 ## Measured times
 

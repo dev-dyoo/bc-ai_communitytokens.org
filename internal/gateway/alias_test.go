@@ -171,7 +171,8 @@ func TestSetAlias(t *testing.T) {
 }
 
 // TestRegionNamesReserved: every gateway the deploy scripts can target, and the hub's alias in its
-// unit, is a name no box can take, since the gateway's address would take the box's.
+// unit, is a name no box can take, since the gateway's address would take the box's, and an id held
+// for an invite tied to it.
 func TestRegionNamesReserved(t *testing.T) {
 	files, err := filepath.Glob("../../deploy/aws/*.env")
 	if err != nil || len(files) == 0 {
@@ -209,8 +210,8 @@ func TestRegionNamesReserved(t *testing.T) {
 		if r.status != 400 || !strings.Contains(errMessage(t, string(r.body)), "reserved") {
 			t.Errorf("a box named %s: %d %s", name, r.status, r.body)
 		}
-		if !validConstellationID(name) {
-			t.Errorf("%s cannot enroll in the Constellation", name)
+		if !validConstellationID(name) || !cityNames[name] {
+			t.Errorf("%s cannot enroll in the Constellation, or any invite can take its id", name)
 		}
 	}
 }

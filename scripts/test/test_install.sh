@@ -236,11 +236,13 @@ for row in "Linux riscv64" "Linux i686" "Linux armv7l" "FreeBSD amd64" "MINGW64_
 	expect "uname ${s} ${m}: nothing downloaded or run" untouched
 done
 
-# Git Bash, MSYS2 and Cygwin on Windows: the message points to the Windows steps in the README.
+# Git Bash, MSYS2 and Cygwin on Windows: the message points to the Windows steps, which the repo
+# holds at that path (cmd/ct-agent reads them in its tests), and names the gateway to set there.
 for s in MINGW64_NT-10.0-19045 MSYS_NT-10.0-26100 CYGWIN_NT-10.0-22631; do
 	newhome
 	run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" "FAKE_UNAME_S=${s}" "FAKE_UNAME_M=x86_64" -- "${code}"
-	expect "uname ${s} points to the README's Windows steps" failed_with "#share-from-windows"
+	expect "uname ${s} points to the Windows steps" failed_with "/blob/main/docs/windows.md"
+	expect "uname ${s} names the gateway to set there" failed_with "set \$server to ${base}"
 	expect "uname ${s}: nothing downloaded or run" untouched
 done
 

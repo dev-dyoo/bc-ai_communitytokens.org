@@ -135,6 +135,9 @@ func startChatSiteWith(t *testing.T, wrap func(http.Handler) http.Handler) *chat
 	if err := gw.SetOrigin(origin); err != nil {
 		t.Fatal(err)
 	}
+	if err := gw.RecordSite(t.Context()); err != nil { // as serve does: admin commands read the http origin
+		t.Fatal(err)
+	}
 	srv.Start()
 	t.Cleanup(func() {
 		hub.Close()

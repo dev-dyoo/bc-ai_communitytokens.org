@@ -44,7 +44,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.22"
+	Version  = "0.1.23"
 	Revision = "dev"
 )
 
@@ -128,7 +128,7 @@ func LoadConfig(path string) (Config, error) {
 	b, err := readConfigFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, event.WithCode(event.CodeNotEnrolled, fmt.Errorf("%w: no configuration at %s; run the command from "+
-			"communitytokens.org to enroll this computer", ErrNotEnrolled, path))
+			"your gateway's page, such as %s, to enroll this computer", ErrNotEnrolled, path, enrollPage("")))
 	}
 	var me *privfile.ModeError
 	if errors.As(err, &me) {
@@ -270,6 +270,8 @@ type Env struct {
 	Out        io.Writer                                     // status lines; nil is standard output
 	In         io.Reader                                     // the answer to "Share which model?"; nil takes model 1
 	HTTP       *http.Client                                  // calls to the gateway's API
+	Hub        string                                        // whose list of gateways the agent reads; "" is DefaultServer, and tests alone set another
+	Gateway    string                                        // the id on the hub's list that enroll joins, in place of a server's address
 	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, LM Studio, vLLM or llama-server, in that order, on their usual ports
 	Hardware   func(context.Context) (proto.Hardware, error) // nil is hw.Detect
 	Hostname   func() string                                 // nil is LocalHostName on macOS, os.Hostname elsewhere
@@ -527,17 +529,28 @@ func (e Env) call(ctx context.Context, method, u string, body any, hdr map[strin
 	return resp.StatusCode, b, err
 }
 
-// apiError is the gateway's error message as the gateway wrote it.
+// apiError is the gateway's error message, cleaned for a terminal (cleanMessage).
 func apiError(status int, body []byte) error {
 	var e struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(body, &e) == nil && e.Error.Message != "" {
-		return errors.New(e.Error.Message)
+	if json.Unmarshal(body, &e) == nil {
+		if msg := cleanMessage(e.Error.Message); msg != "" {
+			return errors.New(msg)
+		}
 	}
 	return fmt.Errorf("the gateway answered %d", status)
+}
+
+// enrollPage names the page of the gateway at server, where a person enrolls: its host, and an http
+// address whole. "" is the page of DefaultServer.
+func enrollPage(server string) string {
+	if server == "" {
+		server = DefaultServer
+	}
+	return strings.TrimPrefix(server, "https://")
 }
 
 // thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, which the
@@ -882,6 +895,9 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
+	if env.Gateway != "" && server != "" {
+		return event.WithCode(event.CodeUsage, errors.New("name the gateway with one of --gateway and --server"))
+	}
 	if server == "" {
 		server = DefaultServer
 	}
@@ -890,8 +906,11 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 	code = strings.TrimSpace(code)
 	if code == "" || len(code) > 128 || strings.ContainsAny(code, " \t\r\n/?#&%") {
-		return event.WithCode(event.CodeUsage,
-			errors.New("the enrollment code is missing or malformed: copy the whole command from communitytokens.org"))
+		page := enrollPage(server)
+		if env.Gateway != "" { // its address comes from the hub's list, which is read only for a good code
+			page = "the gateway's own page"
+		}
+		return event.WithCode(event.CodeUsage, errors.New("the enrollment code is missing or malformed: copy the whole command from "+page))
 	}
 	// A config.json that exists but cannot be read stops enroll before the code is redeemed: taking
 	// the flags' defaults in its place would turn off the producer controls it holds.
@@ -899,6 +918,29 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if oldErr != nil && !errors.Is(oldErr, ErrNotEnrolled) {
 		return event.WithCode(event.CodeConfigInvalid,
 			fmt.Errorf("%w: fix the file and enroll again; it holds this computer's box token and producer controls", oldErr))
+	}
+	// The person chose the gateway: say its id, its name and its address before anything goes there. The
+	// gateway declares its own name, which may read like an address, so the address has its own line.
+	// The code is redeemed at that address alone.
+	if env.Gateway != "" {
+		g, err := env.chosenGateway(ctx, env.Gateway)
+		if err != nil {
+			return err
+		}
+		server = g.URL
+		env.printf("Enrolling on %s (%s)\nIts address: %s\n", g.ID, g.Name, g.URL)
+	}
+	// A box token, saved or from the supervisor, goes to the server saved beside it alone. With
+	// --gateway and no configuration nobody has said which server the supervisor's token is for, so it
+	// stays here; with --server the supervisor named the server itself.
+	elsewhere := oldErr == nil && old.Server != server
+	keepToken := elsewhere || (env.Gateway != "" && oldErr != nil)
+	if elsewhere {
+		env.printf("%s holds %s on %s. Enrolling on %s replaces it; to keep both, stop here and pass another --config.\n",
+			env.ConfigPath, old.Box, old.Server, server)
+	}
+	if keepToken && env.Token != "" {
+		env.printf("The supervisor's box token stays here: %s does not name %s as its server.\n", env.ConfigPath, server)
 	}
 
 	info, models, err := detectEngine(ctx, env, model)
@@ -984,9 +1026,10 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
 	switch {
+	case keepToken:
 	case env.Token != "":
 		body["box_token"] = env.Token
-	case oldErr == nil && old.Server == server && old.Token != "":
+	case oldErr == nil && old.Token != "":
 		body["box_token"] = old.Token
 	}
 	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
@@ -1002,6 +1045,9 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 	if json.Unmarshal(resp, &rd) != nil || rd.RedeemSecret == "" || rd.ConfirmCode == "" {
 		return event.WithCode(event.CodeGatewayRefused, errors.New("the gateway's answer to the code lacks a secret or a confirmation code"))
+	}
+	if !confirmCodeRE.MatchString(rd.ConfirmCode) {
+		return event.WithCode(event.CodeGatewayRefused, errors.New("the gateway's answer holds a malformed confirmation code"))
 	}
 	env.report(&event.Confirm{ConfirmCode: formatConfirm(rd.ConfirmCode),
 		ExpiresAt: env.Now().Add(enrollWait).UTC().Format(event.TimeFormat)})
@@ -1023,6 +1069,11 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		enrolled.BoxToken = token // printed once, for the supervisor to keep (ADR 0021)
 	}
 	env.report(enrolled)
+	// A run that is open with another box or gateway keeps serving that one.
+	if held, running, err := lockHolder(env.ConfigPath + ".lock"); err == nil && running && !held.serves(box, server) {
+		text := held.restartText(env, box, server, env.NoSaveToken)
+		env.printf("\n%s%s\n", strings.ToUpper(text[:1]), text[1:])
+	}
 	return nil
 }
 
@@ -1040,7 +1091,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	}
 	if cfg.Box == "" || (cfg.Token == "" && !cfg.TokenFromSupervisor) || cfg.Server == "" {
 		return event.WithCode(event.CodeConfigInvalid,
-			fmt.Errorf("%s lacks a box, token or server: enroll again from communitytokens.org", env.ConfigPath))
+			fmt.Errorf("%s lacks a box, token or server: enroll again from %s", env.ConfigPath, enrollPage(cfg.Server)))
 	}
 	info, models, err := detectEngine(ctx, env, model)
 	if err != nil {
@@ -1169,13 +1220,16 @@ func pollToken(ctx context.Context, env Env, server, code, redeem string) (box, 
 			if json.Unmarshal(body, &tk) != nil || tk.Box == "" || tk.Token == "" {
 				return "", "", event.WithCode(event.CodeGatewayRefused, errors.New("the gateway's answer lacks the box token"))
 			}
+			if !gatewayIDRE.MatchString(tk.Box) || !boxTokenRE.MatchString(tk.Token) {
+				return "", "", event.WithCode(event.CodeGatewayRefused, errors.New("the gateway's answer holds a malformed box name or box token"))
+			}
 			return tk.Box, tk.Token, nil
 		case status == http.StatusAccepted:
 		default:
 			return "", "", event.WithCode(event.CodeGatewayRefused, apiError(status, body))
 		}
 		if !env.Now().Before(deadline) {
-			return "", "", event.WithCode(event.CodeConfirmTimeout, errors.New("no Confirm within 10 minutes: start again on communitytokens.org"))
+			return "", "", event.WithCode(event.CodeConfirmTimeout, errors.New("no Confirm within 10 minutes: start again on "+enrollPage(server)))
 		}
 		if err := env.Sleep(ctx, env.PollEvery); err != nil {
 			return "", "", event.WithCode(event.CodeStopped, errors.New("enrollment stopped before Confirm"))
@@ -1193,7 +1247,7 @@ func Status(ctx context.Context, env Env) error {
 	cfg, err := LoadConfig(env.ConfigPath)
 	if errors.Is(err, ErrNotEnrolled) {
 		env.printf("Not enrolled: no configuration at %s.\n", env.ConfigPath)
-		env.printf("Run the command from communitytokens.org to enroll this computer.\n")
+		env.printf("Run the command from your gateway's page, such as %s, to enroll this computer.\n", enrollPage(""))
 		return ErrNotEnrolled
 	}
 	var me *privfile.ModeError
@@ -1251,7 +1305,7 @@ func Status(ctx context.Context, env Env) error {
 			Status string `json:"status"`
 		}
 		_ = json.Unmarshal(body, &card)
-		env.printf("Box status: %s\n", card.Status)
+		env.printf("Box status: %s\n", cleanText(card.Status))
 	default:
 		env.printf("Box status: %v\n", apiError(status, body))
 	}
@@ -1304,7 +1358,7 @@ func Run(ctx context.Context, env Env) error {
 	}
 	if cfg.Box == "" {
 		return event.WithCode(event.CodeConfigInvalid,
-			fmt.Errorf("%s lacks a box: enroll again from communitytokens.org", env.ConfigPath))
+			fmt.Errorf("%s lacks a box: enroll again from %s", env.ConfigPath, enrollPage(server)))
 	}
 	supervised := env.Token != ""
 	switch {
@@ -1316,14 +1370,14 @@ func Run(ctx context.Context, env Env) error {
 			"--no-save-token, so pass the token to ct-agent run with %s", env.ConfigPath, supervisorFlags))
 	default:
 		return event.WithCode(event.CodeConfigInvalid, fmt.Errorf("%s holds no box token: pass it to ct-agent run with %s, "+
-			"or enroll again from communitytokens.org", env.ConfigPath, supervisorFlags))
+			"or enroll again from %s", env.ConfigPath, supervisorFlags, enrollPage(server)))
 	}
 	// One run per configuration: two on one box token take turns replacing each other's
 	// connection, and every call in flight fails with "box went offline". The lock file names the
-	// holder's process and box.
-	release, holder, err := lockRun(env.ConfigPath+".lock", cfg.Box)
+	// holder's process, box and gateway.
+	release, held, err := lockRun(env.ConfigPath+".lock", cfg.Box, server)
 	if errors.Is(err, errLocked) {
-		return lockedOut(env, cfg, holder)
+		return lockedOut(env, cfg, server, held)
 	}
 	if err != nil {
 		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
@@ -1358,36 +1412,24 @@ func Run(ctx context.Context, env Env) error {
 	return r.loop(ctx)
 }
 
-// lockedOut is what Run does when another run holds the configuration's lock: holder is the lock
-// file's "PID BOX". Running the install command again while run is open enrolls the box again
-// and then starts a second run. When the open run serves the box the configuration names, it
-// reads the new enrollment from the configuration itself (runner.reload), so the second run says
-// so and returns nil, and install.sh exits 0. When the configuration now names another box, the
-// second run fails and names the box being served. A lock from an agent older than the box in
-// the lock file names no box, and the second run fails as before.
-func lockedOut(env Env, cfg Config, holder string) error {
-	f := strings.Fields(holder)
-	who := "another ct-agent run"
-	if len(f) > 0 {
-		if _, e := strconv.Atoi(f[0]); e == nil {
-			who += " (process " + f[0] + ")"
-		}
-	}
-	switch {
-	case len(f) == 2 && f[1] == cfg.Box:
-		env.report(&event.Stopped{Box: cfg.Box, Reason: event.ReasonAlreadyServing, Holder: who, Config: env.ConfigPath})
+// lockedOut is what Run does when another run holds the configuration's lock, which says held.
+// Running the install command again while run is open enrolls the box again and then starts a second
+// run. When the open run serves the box the configuration names on the gateway it names, it reads
+// the new enrollment from the configuration itself (runner.reload), so the second run says so and
+// returns nil, and install.sh exits 0. Otherwise the open run goes on with the box and gateway it
+// has, since that gateway still accepts its token, so the second run fails and says how to restart.
+// It fails as well when the lock names no gateway, as one from an older agent does: that run may
+// serve another gateway, and success here would hide it.
+func lockedOut(env Env, cfg Config, server string, held lockHeld) error {
+	if held.serves(cfg.Box, server) {
+		env.report(&event.Stopped{Box: cfg.Box, Reason: event.ReasonAlreadyServing, Holder: held.String(), Config: env.ConfigPath})
 		return nil
-	case len(f) == 2 && validBox(f[1]):
-		return event.WithCode(event.CodeLocked, fmt.Errorf("%s is serving %s from %s, which now names %s: stop it, then run "+
-			"ct-agent run again", who, f[1], env.ConfigPath, cfg.Box))
 	}
-	return event.WithCode(event.CodeLocked, fmt.Errorf("%s is already serving %s from %s: stop it first, since two runs on "+
-		"one box token knock each other offline", who, cfg.Box, env.ConfigPath))
+	return event.WithCode(event.CodeLocked, errors.New(held.restartText(env, cfg.Box, server, cfg.TokenFromSupervisor || env.Token != "")))
 }
 
 // validBox reports whether s has a box name's characters, as the gateway names boxes: lowercase
-// letters, digits and hyphens. The lock file is the agent's own, and the check keeps anything
-// else written there out of the message.
+// letters, digits and hyphens.
 func validBox(s string) bool {
 	return s != "" && len(s) <= 63 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
 }
@@ -1680,8 +1722,8 @@ func (r *runner) reload(ctx context.Context) error {
 	case err != nil:
 		return refused(err.Error())
 	case cfg.Token == "" || cfg.Token == r.cfg.Token:
-		return refused("the box was enrolled again or its name released; enroll again from communitytokens.org")
-	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box:
+		return refused("the box was enrolled again or its name released; enroll again from " + enrollPage(r.server))
+	case !r.sameServer(cfg.Server) || cfg.Box != r.cfg.Box:
 		return refused(r.env.ConfigPath + " now names another box or server; start ct-agent run again")
 	}
 	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) && cfg.ShareAll == r.cfg.ShareAll {
@@ -1701,6 +1743,13 @@ func (r *runner) reload(ctx context.Context) error {
 		return event.WithCode(event.Code(err), &fatalError{"the new enrollment in " + r.env.ConfigPath + ": " + err.Error()})
 	}
 	return nil
+}
+
+// sameServer reports whether raw, from the configuration, is the gateway run serves. A second run
+// compares its own gateway with the lock's in the same form (lockedOut).
+func (r *runner) sameServer(raw string) bool {
+	server, err := checkServer(raw)
+	return err == nil && server == r.server
 }
 
 // currentCard returns a copy of the card the next hello carries.
@@ -1826,8 +1875,8 @@ func reason(err error) string {
 	switch {
 	case err == nil, errors.Is(err, io.EOF), errors.Is(err, net.ErrClosed):
 		return "connection closed"
-	case errors.As(err, &ce) && ce.Reason != "":
-		return "the gateway closed the connection: " + ce.Reason
+	case errors.As(err, &ce) && cleanMessage(ce.Reason) != "":
+		return "the gateway closed the connection: " + cleanMessage(ce.Reason)
 	case errors.As(err, &ce):
 		return "the gateway closed the connection"
 	}
@@ -1844,7 +1893,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	}
 	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
-	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{
+	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: noRedirect}, HTTPHeader: http.Header{
 		"Authorization": {"Bearer " + r.cfg.Token}, "User-Agent": {"ct-agent/" + Version}}})
 	cancel()
 	if err != nil {
@@ -1855,7 +1904,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 			case http.StatusForbidden:
 				return never, event.WithCode(event.CodeBoxDisabled, &fatalError{"the operator has disabled " + r.cfg.Box})
 			case http.StatusUpgradeRequired:
-				msg := strings.TrimSpace(readUpgradeBody(resp))
+				msg := cleanMessage(readUpgradeBody(resp))
 				if msg == "" {
 					msg = "this ct-agent version (" + Version + ") is no longer supported; run ct-agent update"
 				}
@@ -1903,10 +1952,17 @@ func readUpgradeBody(resp *http.Response) string {
 	return string(b)
 }
 
-func (r *runner) handleNotice(n *proto.Notice) error {
-	if n == nil {
+// handleNotice reports the gateway's update notice, each text cleaned for a terminal, and returns the
+// error that ends run when the notice requires an update.
+func (r *runner) handleNotice(sent *proto.Notice) error {
+	if sent == nil {
 		return nil
 	}
+	c := *sent
+	for _, s := range []*string{&c.Level, &c.Code, &c.CurrentVersion, &c.MinVersion, &c.LatestVersion, &c.Message, &c.UpdateCommand, &c.DocsURL} {
+		*s = cleanMessage(*s)
+	}
+	n := &c
 	required := strings.EqualFold(n.Level, "required") || n.Code == "unsupported_version"
 	key := n.Level + "|" + n.Code + "|" + n.MinVersion + "|" + n.LatestVersion + "|" + n.Message
 	if required || key != r.lastNotice {

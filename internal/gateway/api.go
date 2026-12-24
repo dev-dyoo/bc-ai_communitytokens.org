@@ -56,6 +56,8 @@ const (
 	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
 	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.orderPool)
 	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
+	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordSite) for the admin command to name
+	settingServedName     = "served_gateway_name"   // serve's --gateway-name, "" when it has none, recorded beside the site's URL (Gateway.RecordSite)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
@@ -313,6 +315,15 @@ func (g *Gateway) SetOrigin(origin string) error {
 	g.scheme, g.port = scheme, port
 	g.proxy.AllowOrigin = g.baseURL()
 	return nil
+}
+
+// RecordSite stores the site's public URL and serve's --gateway-name, "" included, in the settings
+// table. The admin command is another process, which has the database and none of serve's flags.
+func (g *Gateway) RecordSite(ctx context.Context) error {
+	if err := g.st.SetSetting(ctx, settingServedName, g.defaultName); err != nil {
+		return err
+	}
+	return g.st.SetSetting(ctx, settingSiteOrigin, g.baseURL())
 }
 
 // hostURL is scheme://host[:port] on the site's scheme and port.
@@ -1377,8 +1388,8 @@ func checkGatewayName(s string) error {
 }
 
 // gatewayNameNow is the name the pages show for the gateway: admin gateway-name's setting, or
-// serve's --gateway-name, or DefaultGatewayName, while it is unset, unreadable or holds a name the checks refuse. It reads the
-// database at most once in capTTL, so a change applies within capTTL.
+// serve's --gateway-name, or DefaultGatewayName (shownGatewayName). It reads the database at most
+// once in capTTL, so a change applies within capTTL.
 func (g *Gateway) gatewayNameNow(ctx context.Context) string {
 	g.nameMu.Lock()
 	defer g.nameMu.Unlock()
@@ -1391,11 +1402,16 @@ func (g *Gateway) gatewayNameNow(ctx context.Context) string {
 		}
 		g.nameSet, g.nameAt = v, now
 	}
-	if g.nameSet != "" && checkGatewayName(g.nameSet) == nil {
-		return g.nameSet
-	}
-	if g.defaultName != "" {
-		return g.defaultName
+	return shownGatewayName(g.nameSet, g.defaultName)
+}
+
+// shownGatewayName is the first of these the name checks accept: set, which is admin gateway-name's
+// setting; served, which is serve's --gateway-name; DefaultGatewayName.
+func shownGatewayName(set, served string) string {
+	for _, name := range []string{set, served} {
+		if checkGatewayName(name) == nil {
+			return name
+		}
 	}
 	return DefaultGatewayName
 }

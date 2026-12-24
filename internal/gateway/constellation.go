@@ -136,7 +136,8 @@ func VerifyConstellationPayload(pubB64 string, payload []byte, sigB64 string) bo
 }
 
 // validConstellationURL validates and normalizes a community gateway's public origin URL.
-// Public hubs require https:// and a domain name; local http:// hubs accept loopback URLs for tests.
+// Public hubs require https:// and a public domain name by the rule ct-agent lists one by
+// (proto.PublicHost, proto.PublicPort); local http:// hubs accept loopback URLs for tests.
 func validConstellationURL(raw string, allowHTTP bool) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 256 {
@@ -161,11 +162,15 @@ func validConstellationURL(raw string, allowHTTP bool) (string, error) {
 		if ip := net.ParseIP(host); ip != nil {
 			return "", errors.New("public_url must use a domain name")
 		}
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || !strings.Contains(host, ".") {
-			return "", errors.New("public_url must use a public domain name")
+		if !proto.PublicHost(host) {
+			return "", errors.New("public_url must use a public domain name in ASCII letters, digits and hyphens: " +
+				"a name in another script goes in its ASCII form, which starts with xn--")
 		}
 	}
 	port := u.Port()
+	if !proto.PublicPort(port) {
+		return "", errors.New("public_url must use a port from 1 to 65535")
+	}
 	if port != "" && ((scheme == "https" && port != "443") || (scheme == "http" && port != "80")) {
 		return scheme + "://" + net.JoinHostPort(host, port), nil
 	}
@@ -178,6 +183,10 @@ func validConstellationID(id string) bool {
 	}
 	return id != "self" && id != "gateway" && id != "www" && id != "api"
 }
+
+// cityNames are the gateways this repository deploys (ADR 0062). A box cannot take one, since the
+// name is the gateway's address, and at the hub only an invite tied to that id enrolls it (ADR 0063).
+var cityNames = map[string]bool{"vancouver": true, "frankfurt": true, "singapore": true}
 
 func sanitizeCapabilities(in []string) []string {
 	allowed := map[string]bool{
@@ -299,12 +308,18 @@ func (g *Gateway) enrollConstellation(w http.ResponseWriter, r *http.Request) {
 		OpenToMembers:  openToMembers,
 	}
 	sctx := context.WithoutCancel(r.Context())
-	if err := g.st.EnrollConstellationGateway(sctx, hashSecret(invite), gw, g.now()); err != nil {
+	if err := g.st.EnrollConstellationGateway(sctx, hashSecret(invite), gw, cityNames[id], g.now()); err != nil {
 		switch {
 		case errors.Is(err, store.ErrNoRows):
 			writeError(w, http.StatusUnauthorized, "unknown gateway invite")
 		case errors.Is(err, store.ErrGatewayInviteUsed):
 			writeError(w, http.StatusConflict, "gateway invite was already used")
+		case errors.Is(err, store.ErrGatewayAddress):
+			writeError(w, http.StatusForbidden, "this gateway invite is for another address than "+pubURL+": ask the hub's steward which address it was made for")
+		case errors.Is(err, store.ErrGatewayID):
+			writeError(w, http.StatusForbidden, "this gateway invite is for another id than "+id+": ask the hub's steward which id it was made for")
+		case errors.Is(err, store.ErrGatewayHeld):
+			writeError(w, http.StatusForbidden, "the id "+id+" is held at this hub: it takes a gateway invite made for that id")
 		case errors.Is(err, store.ErrGatewayTaken):
 			writeError(w, http.StatusConflict, "gateway id is already enrolled")
 		default:
@@ -380,14 +395,21 @@ func (g *Gateway) heartbeatConstellation(w http.ResponseWriter, r *http.Request)
 	if name == "" {
 		name = gw.Name
 	}
-	pubURL := gw.PublicURL
+	// The hub's steward approved the address, so a heartbeat may repeat it and never change it.
+	moved := func() {
+		writeError(w, http.StatusForbidden, "heartbeat public_url is not the address this hub approved for "+gw.ID+
+			": the hub's steward moves a gateway with ct-gateway admin gateway-url")
+	}
 	if strings.TrimSpace(hb.PublicURL) != "" {
 		validated, err := validConstellationURL(hb.PublicURL, g.allowHTTPConstellation())
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		pubURL = validated
+		if validated != gw.PublicURL {
+			moved()
+			return
+		}
 	}
 	if hb.OnlineBoxes < 0 {
 		hb.OnlineBoxes = 0
@@ -402,7 +424,7 @@ func (g *Gateway) heartbeatConstellation(w http.ResponseWriter, r *http.Request)
 		hb.Tokens24h = 0
 	}
 	hb.Name = name
-	hb.PublicURL = pubURL
+	hb.PublicURL = gw.PublicURL
 	hb.Location = clip(hb.Location)
 	hb.Version = clip(hb.Version)
 	hb.Capabilities = sanitizeCapabilities(hb.Capabilities)
@@ -413,7 +435,10 @@ func (g *Gateway) heartbeatConstellation(w http.ResponseWriter, r *http.Request)
 	if err := g.st.UpdateConstellationHeartbeat(
 		sctx, gw.ID, hb.Name, hb.PublicURL, hb.Location, hb.OptInDashboard, hb.OpenToMembers,
 		string(cleanJSON), req.Signature, now,
-	); err != nil {
+	); errors.Is(err, store.ErrGatewayAddress) { // the steward moved the gateway since authConstellation read it
+		moved()
+		return
+	} else if err != nil {
 		internalError(w, "update constellation heartbeat", err)
 		return
 	}

@@ -24,19 +24,143 @@ const (
 	stopPollEvery      = 25 * time.Millisecond
 )
 
-// parseLockHolder parses a lock file's "PID [BOX]" line.
-func parseLockHolder(s string) (pid int, box string) {
+// maxLockLine is how much of a lock file is read. A gateway's address cut short there matches none.
+const maxLockLine = 1024
+
+// lockHeld is what a lock file says of the run that holds it. A field the file lacks, or holds in
+// another shape, is empty: ct-agent before 0.1.23 wrote no server, and older ones no box.
+type lockHeld struct {
+	pid    int
+	box    string
+	server string
+}
+
+// lockLine is the line a run writes in its lock file, "PID BOX SERVER".
+func lockLine(pid int, box, server string) string { return fmt.Sprintf("%d %s %s\n", pid, box, server) }
+
+// parseLock reads a lock file's "PID [BOX [SERVER]]" line. The file is the agent's own, and the
+// checks keep anything else written there out of the messages.
+func parseLock(s string) (held lockHeld) {
 	fields := strings.Fields(s)
 	if len(fields) == 0 {
-		return 0, ""
+		return held
 	}
 	if n, err := strconv.Atoi(fields[0]); err == nil && n > 0 {
-		pid = n
+		held.pid = n
 	}
 	if len(fields) >= 2 && validBox(fields[1]) {
-		box = fields[1]
+		held.box = fields[1]
 	}
-	return pid, box
+	if len(fields) == 3 && cleanLine(fields[2], maxLockLine) == fields[2] {
+		if server, err := checkServer(fields[2]); err == nil && server == fields[2] {
+			held.server = server
+		}
+	}
+	return held
+}
+
+// serves reports whether the lock says that its run serves box on server. Such a run takes a new
+// enrollment for them from the configuration (runner.reload).
+func (h lockHeld) serves(box, server string) bool { return h.box == box && h.server == server }
+
+func (h lockHeld) String() string {
+	if h.pid > 0 {
+		return fmt.Sprintf("another ct-agent run (process %d)", h.pid)
+	}
+	return "another ct-agent run"
+}
+
+// restartText says what the open run serves, what the configuration names now, and how to restart
+// the agent so it serves that. supervised says that another program passes run its box token.
+func (h lockHeld) restartText(env Env, box, server string, supervised bool) string {
+	what := " is serving " + h.box + " on " + h.server
+	switch {
+	case h.box == "":
+		what = " is open, and its lock file does not say which box it serves"
+	case h.server == "":
+		what = " is serving " + h.box + ", and its lock file does not say on which gateway (ct-agent before 0.1.23 leaves that out)"
+	}
+	return fmt.Sprintf("%s%s. %s now names %s on %s. To serve that, restart ct-agent:\n%s", h, what, env.ConfigPath, box, server,
+		restartSteps(env, supervised))
+}
+
+// restartSteps are the commands that restart the agent for this configuration: stop, which ends the
+// run whether a terminal or the service started it, then the installed service or run. A plain run
+// may have no box token when a supervisor passes it, so then that program does the second step.
+func restartSteps(env Env, supervised bool) string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "ct-agent"
+	}
+	config, isDefault := env.ConfigPath, false
+	if def, err := DefaultConfigPath(); err == nil && config == def {
+		config, isDefault = "", true
+	}
+	if supervised {
+		return "  " + agentCommand(runtime.GOOS, exe, "stop", config) +
+			"\nThen start ct-agent run again from the program that supervises it, which passes the box token with " + supervisorFlags + "."
+	}
+	service := ""
+	if home, err := os.UserHomeDir(); err == nil {
+		if path, err := serviceUnitPath(runtime.GOOS, home); err == nil {
+			if unit, err := os.ReadFile(path); err == nil && unitServes(runtime.GOOS, string(unit), env.ConfigPath, isDefault) { //nolint:gosec // G304: the agent's own service unit under the home folder
+				_, service = installedServiceHint()
+			}
+		}
+	}
+	return restartCommands(runtime.GOOS, exe, config, service)
+}
+
+// unitServes reports whether a service unit that ServiceInstall wrote runs config. A unit that names
+// no configuration runs the default one, which isDefault says config is.
+func unitServes(goos, unit, config string, isDefault bool) bool {
+	switch {
+	case !strings.Contains(unit, "--config"):
+		return isDefault
+	case goos == "darwin":
+		return strings.Contains(unit, "<string>"+xmlEscape(config)+"</string>")
+	}
+	return strings.Contains(unit, " --config "+systemdQuote(config)+"\n")
+}
+
+// restartCommands writes the steps as goos's shell takes them. service is the command that restarts
+// the installed service, "" for none. A unit file can be there with no service loaded from it, so run
+// follows it as the way out.
+func restartCommands(goos, exe, config, service string) string {
+	cmd := func(verb string) string { return agentCommand(goos, exe, verb, config) }
+	if service != "" {
+		return "  " + cmd("stop") + "\n  " + service +
+			"\nThe second command restarts the installed service. If it finds no service, run this in its place:\n  " + cmd("run")
+	}
+	return "  " + cmd("stop") + "\n  " + cmd("run")
+}
+
+// agentCommand is one ct-agent command as goos's shell takes it; config "" is the default one.
+func agentCommand(goos, exe, verb, config string) string {
+	s := shellWord(goos, exe) + " " + verb
+	if goos == "windows" && strings.HasPrefix(s, `"`) {
+		s = "& " + s // PowerShell runs a quoted path only after &
+	}
+	if config != "" {
+		s += " --config " + shellWord(goos, config)
+	}
+	return s
+}
+
+// shellWord quotes s for a POSIX shell, or for PowerShell on Windows, when it holds more than the
+// characters every path has.
+func shellWord(goos, s string) string {
+	const plain = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+:@"
+	if goos == "windows" {
+		if strings.Trim(s, plain+`\`) == "" {
+			return s
+		}
+		return `"` + strings.NewReplacer("`", "``", "$", "`$").Replace(s) + `"`
+	}
+	if s != "" && strings.Trim(s, plain) == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Stop finds the ct-agent run process holding the configuration's lock file and asks it to shut
@@ -61,7 +185,8 @@ func Stop(ctx context.Context, env Env) error {
 // release. It reports whether a running agent was found and stopped.
 func stopRunning(ctx context.Context, env Env) (bool, error) {
 	lockPath := env.ConfigPath + ".lock"
-	pid, box, running, err := lockHolder(lockPath)
+	held, running, err := lockHolder(lockPath)
+	pid, box := held.pid, held.box
 	if err != nil {
 		return false, fmt.Errorf("checking %s: %w", lockPath, err)
 	}
@@ -76,7 +201,7 @@ func stopRunning(ctx context.Context, env Env) (bool, error) {
 	}
 	deadline := env.Now().Add(stopWait)
 	for {
-		_, _, stillRunning, err := lockHolder(lockPath)
+		_, stillRunning, err := lockHolder(lockPath)
 		if err != nil || !stillRunning {
 			if box != "" {
 				env.printf("Stopped ct-agent for %s (process %d).\n", box, pid)

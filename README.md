@@ -130,6 +130,15 @@ Start a local model (Ollama, LM Studio, vLLM or llama-server), get a one-time co
 curl -fsSL https://communitytokens.org/install.sh | sh -s -- CODE
 ```
 
+**Choose your gateway.** The enrollment form lists the community gateways, and so does `ct-agent gateways`, which also times each one from your computer. You pick, and `ct-agent` never changes it by itself. An invite works only on the gateway that made it. With `ct-agent` installed, join a listed gateway with a code from its own page:
+
+```sh
+ct-agent gateways
+ct-agent enroll CODE --gateway ID
+```
+
+To move a box while `ct-agent` is open, enroll on the new gateway, then restart the agent with the two commands it prints. A second gateway on one computer takes a second `--config PATH` ([ADR 0063](docs/adr/0063-a-person-chooses-the-gateway-and-the-hub-vouches-for-its-address.md)).
+
 **Instructions for Windows:** see [docs/windows.md](docs/windows.md) for Windows 10/11 PowerShell setup.
 
 ---

@@ -177,6 +177,13 @@
     <div class="flow">
       <p id="referral-note" class="note" hidden></p>
       <form id="enroll-form" class="panel" novalidate>
+        <div class="gateway-choice" role="group" aria-labelledby="gateway-choice-title">
+          <h3 id="gateway-choice-title">Choose your gateway</h3>
+          <ul id="gateway-list" class="gateway-list"></ul>
+          <p id="gateway-status" class="hint" role="status">Loading the list of gateways.</p>
+          <p class="hint">An invite code works only on the gateway that made it. Choosing another opens that gateway's own page, and what you typed here stays here.</p>
+          <p id="enroll-gateway" class="note"></p>
+        </div>
         <div class="fields four">
           <div class="field">
             <label for="invite">Invite code</label>

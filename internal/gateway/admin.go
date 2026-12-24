@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -71,7 +72,15 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS UTC days, today included (default 7)
   tool-refusals            count refusals by key label and step, with every box that vouched for each key
-  gateway-invite NOTE      make a one-time invite for another community gateway to enroll in the Constellation
+  gateway-invite NOTE --id ID --url https://HOST
+                           make a one-time invite for another community gateway to enroll in the Constellation, tied to that one id
+                           and that one address together
+  gateway-invite NOTE --untied
+                           make one tied to neither: whoever holds it picks the id and the address, a city's id excepted
+  gateway-invites          list the unused gateway invites with the id and the address each is tied to; a REF stands for the invite
+  withdraw-gateway-invite REF
+                           withdraw an unused gateway invite, by the REF gateway-invites shows
+  gateway-url ID URL       move an enrolled Constellation gateway to another address; its heartbeats must name the approved one
   gateways                 list enrolled Constellation gateways with opt-in, status, and URL
   disable-gateway ID       disable an enrolled Constellation gateway (hides it and refuses heartbeats)
   enable-gateway ID        re-enable a disabled Constellation gateway
@@ -91,6 +100,122 @@ func tokens(n int) string {
 // nothing else secret.
 func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
 	return runAdmin(ctx, st, args, out, time.Now)
+}
+
+// InviteNote says where an invite from this database works: the name the site shows, and its address,
+// both from what serve recorded (Gateway.RecordSite). The admin command prints it on standard error
+// beside a new invite, so standard output still holds the invite alone for a script to read.
+func InviteNote(ctx context.Context, st *store.Store) (string, error) {
+	var set, served, origin string
+	for _, s := range []struct {
+		key string
+		to  *string
+	}{{settingGatewayName, &set}, {settingServedName, &served}, {settingSiteOrigin, &origin}} {
+		var err error
+		if *s.to, err = st.Setting(ctx, s.key); err != nil {
+			return "", err
+		}
+	}
+	name := shownGatewayName(set, served)
+	if origin == "" {
+		return "This invite works on " + name + " alone. Its address shows here once ct-gateway serve has started.", nil
+	}
+	return "This invite works on " + name + " alone. Use it at " + origin, nil
+}
+
+// stewardURL checks an address the hub's steward typed, as enrollment checks a gateway's own. http
+// passes only when serve recorded an http origin, as a local run does.
+func stewardURL(ctx context.Context, st *store.Store, raw string) (string, error) {
+	origin, err := st.Setting(ctx, settingSiteOrigin)
+	if err != nil {
+		return "", err
+	}
+	return validConstellationURL(raw, strings.HasPrefix(origin, "http://"))
+}
+
+// gatewayInviteForms ends each refusal of gateway-invite's arguments.
+const gatewayInviteForms = "gateway-invite takes NOTE --id ID --url https://HOST, or NOTE --untied"
+
+// newGatewayInvite reads gateway-invite's arguments into an invite that lacks its Code and its time.
+// The id and the address go together, and an invite tied to neither takes --untied, so a mistyped
+// flag or a bare address is refused and never ends up in the note of an untied invite.
+func newGatewayInvite(ctx context.Context, st *store.Store, rest []string) (store.GatewayInvite, error) {
+	bad := func(why string) (store.GatewayInvite, error) {
+		return store.GatewayInvite{}, errors.New(why + ": " + gatewayInviteForms)
+	}
+	var words []string
+	flags := map[string]string{}
+	untied := false
+	for i := 0; i < len(rest); i++ {
+		word := rest[i]
+		if !strings.HasPrefix(word, "-") {
+			if strings.Contains(word, "://") {
+				return bad("an address goes after --url")
+			}
+			words = append(words, word)
+			continue
+		}
+		name, v, joined := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(word, "-"), "-"), "=")
+		switch {
+		case name == "untied" && !joined && !untied:
+			untied = true
+			continue
+		case name != "id" && name != "url", flags[name] != "":
+			return bad(fmt.Sprintf("%q is unknown or given twice", word))
+		case !joined && i+1 < len(rest):
+			i++
+			v = rest[i]
+		}
+		if v = strings.TrimSpace(v); v == "" {
+			return bad("--" + name + " needs a value")
+		}
+		flags[name] = v
+	}
+	note := clip(strings.Join(words, " "))
+	switch {
+	case note == "":
+		return bad("the invite needs a NOTE that says who it is for")
+	case untied && len(flags) == 0:
+		return store.GatewayInvite{Note: note}, nil
+	case untied:
+		return bad("--untied goes without --id and --url")
+	case len(flags) != 2:
+		return bad("an invite is tied to an id and an address together")
+	}
+	id := strings.ToLower(flags["id"])
+	if !validConstellationID(id) {
+		return bad("--id must be 3 to 32 lowercase letters, digits or hyphens, and self, gateway, www and api are taken")
+	}
+	approved, err := stewardURL(ctx, st, flags["url"])
+	if err != nil {
+		return store.GatewayInvite{}, fmt.Errorf("gateway-invite --url: %w", err)
+	}
+	return store.GatewayInvite{Note: note, ApprovedID: id, PublicURL: approved}, nil
+}
+
+// GatewayInviteNote says what the invite that gateway-invite made from rest, its arguments, is tied
+// to. The admin command prints it on standard error, so standard output holds the invite alone.
+func GatewayInviteNote(ctx context.Context, st *store.Store, rest []string) (string, error) {
+	inv, err := newGatewayInvite(ctx, st, rest)
+	if err != nil {
+		return "", err
+	}
+	tied := "This gateway invite is tied to the id " + inv.ApprovedID + " at " + inv.PublicURL + ", and enrolls that pair alone."
+	if inv.ApprovedID == "" {
+		tied = "This gateway invite is tied to no id and no address: whoever holds it picks both, except for the ids " +
+			strings.Join(slices.Sorted(maps.Keys(cityNames)), ", ") + "."
+	}
+	return tied + " gateway-invites lists it while it is unused, and withdraw-gateway-invite takes it back.", nil
+}
+
+// gatewayInviteRef is how the admin commands name an invite: the first 12 hex digits of its hash,
+// which tell nothing of the invite.
+func gatewayInviteRef(inv store.GatewayInvite) string { return inv.Code[:min(12, len(inv.Code))] }
+
+// unusedGatewayInvites lists the invites that can still enroll a gateway, newest first.
+func unusedGatewayInvites(ctx context.Context, st *store.Store) ([]store.GatewayInvite, error) {
+	invites, err := st.ListGatewayInvites(ctx)
+	return slices.DeleteFunc(invites, func(inv store.GatewayInvite) bool { return inv.UsedAt != nil }), err
 }
 
 // runAdmin is Admin with now as the clock that dates awards and revokes.
@@ -577,7 +702,7 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		return adminTimings(ctx, st, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
 		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals",
-		"gateway-invite", "gateways", "disable-gateway", "enable-gateway", "remove-gateway":
+		"gateway-invite", "gateway-invites", "withdraw-gateway-invite", "gateway-url", "gateways", "disable-gateway", "enable-gateway", "remove-gateway":
 		return adminTools(ctx, st, cmd, rest, out, now)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
@@ -824,15 +949,75 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 			}
 		}
 	case "gateway-invite":
-		note := strings.TrimSpace(strings.Join(rest, " "))
-		if note == "" {
-			return fmt.Errorf("gateway-invite needs NOTE\n%s", AdminUsage)
+		inv, err := newGatewayInvite(ctx, st, rest)
+		if err != nil {
+			return fmt.Errorf("%w\n%s", err, AdminUsage)
 		}
 		code := newSecret(prefixGatewayInvite)
-		if err := st.AddGatewayInvite(ctx, hashSecret(code), clip(note), now()); err != nil {
+		inv.Code, inv.CreatedAt = hashSecret(code), now()
+		if err := st.AddGatewayInvite(ctx, inv); err != nil {
 			return err
 		}
 		return done("%s\n", code)
+	case "gateway-invites":
+		if err := noArgs(); err != nil {
+			return err
+		}
+		invites, err := unusedGatewayInvites(ctx, st)
+		if err != nil {
+			return err
+		}
+		if err := done("REF           MADE                  ID                        URL                                       NOTE\n"); err != nil {
+			return err
+		}
+		tiedTo := func(s string) string {
+			if s == "" {
+				return "any"
+			}
+			return s
+		}
+		for _, inv := range invites {
+			if err := done("%s  %s  %-24s  %-40s  %s\n", gatewayInviteRef(inv), inv.CreatedAt.Format(time.RFC3339),
+				tiedTo(inv.ApprovedID), tiedTo(inv.PublicURL), inv.Note); err != nil {
+				return err
+			}
+		}
+	case "withdraw-gateway-invite":
+		a, err := args(1, "REF")
+		if err != nil {
+			return err
+		}
+		invites, err := unusedGatewayInvites(ctx, st)
+		if err != nil {
+			return err
+		}
+		// The message leaves the argument out: it could be an invite, pasted in place of its REF.
+		unknown := errors.New("no unused gateway invite has that REF: gateway-invites lists them")
+		i := slices.IndexFunc(invites, func(inv store.GatewayInvite) bool { return gatewayInviteRef(inv) == a[0] })
+		if i < 0 {
+			return unknown
+		}
+		if err := st.WithdrawGatewayInvite(ctx, invites[i].Code); errors.Is(err, store.ErrNoRows) {
+			return unknown // used since the list was read
+		} else if err != nil {
+			return err
+		}
+		return done("gateway invite %s (%s) withdrawn: it enrolls nothing from now on\n", a[0], invites[i].Note)
+	case "gateway-url":
+		a, err := args(2, "ID and URL")
+		if err != nil {
+			return err
+		}
+		approved, err := stewardURL(ctx, st, a[1])
+		if err != nil {
+			return fmt.Errorf("gateway-url: %w", err)
+		}
+		if err := st.SetConstellationURL(ctx, a[0], approved); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", a[0])
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s moved to %s; its heartbeats are refused until its beacon names that address\n", a[0], approved)
 	case "gateways":
 		if err := noArgs(); err != nil {
 			return err

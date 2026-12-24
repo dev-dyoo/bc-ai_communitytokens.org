@@ -37,7 +37,7 @@ func TestConstellationEnrollHeartbeatLeaveAndDirectory(t *testing.T) {
 
 	// 1. Admin issues a one-time gateway invite.
 	var out bytes.Buffer
-	if err := runAdmin(t.Context(), e.st, []string{"gateway-invite", "Fraser Valley Steward"}, &out, fc.Now); err != nil {
+	if err := runAdmin(t.Context(), e.st, []string{"gateway-invite", "Fraser Valley Steward", "--untied"}, &out, fc.Now); err != nil {
 		t.Fatalf("gateway-invite: %v", err)
 	}
 	invite := strings.TrimSpace(out.String())

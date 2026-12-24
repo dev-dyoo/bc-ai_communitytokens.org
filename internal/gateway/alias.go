@@ -33,7 +33,7 @@ func (g *Gateway) SetAlias(host string) error {
 	if host == apex || host == "www."+apex || host == "gateway."+apex {
 		return fmt.Errorf("alias %q: the gateway answers that address already", host)
 	}
-	if name, ok := strings.CutSuffix(host, "."+apex); ok && !reservedNames[name] {
+	if name, ok := strings.CutSuffix(host, "."+apex); ok && !reservedName(name) {
 		return fmt.Errorf("alias %q: a box can take that address; reserve the name first", host)
 	}
 	g.alias = host

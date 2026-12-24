@@ -327,3 +327,103 @@ func TestVersionLine(t *testing.T) {
 		t.Errorf("stamped versionLine() = %q", got)
 	}
 }
+
+// TestAdminInviteSaysWhereItWorks: admin invite prints the invite alone on standard output, where
+// scripts read it, and beside it on standard error the gateway's name and the address serve was
+// given. Another command prints no such note.
+func TestAdminInviteSaysWhereItWorks(t *testing.T) {
+	run := adminDB(t, "--domain", "frankfurt.communitytokens.org")
+	if _, note := run("gateway-name", "Frankfurt Community Gateway"); note != "" {
+		t.Errorf("gateway-name noted %q", note)
+	}
+	out, note := run("invite", "a producer")
+	if !strings.HasPrefix(out, "cti_") || strings.Count(out, "\n") != 1 || strings.Contains(out, " ") {
+		t.Errorf("standard output holds %q, want the invite alone", out)
+	}
+	if !strings.Contains(note, "Frankfurt Community Gateway") || !strings.Contains(note, "https://frankfurt.communitytokens.org") ||
+		strings.Contains(note, strings.TrimSpace(out)) {
+		t.Errorf("note %q", note)
+	}
+}
+
+// adminDB makes a database as serve leaves it when started with args, and returns a function that
+// runs an admin command on it and gives its standard output and standard error.
+func adminDB(t *testing.T, args ...string) func(args ...string) (string, string) {
+	t.Helper()
+	db := filepath.Join(t.TempDir(), "ct.db")
+	cfg, err := parseServe(append([]string{"--db", db}, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub, nodes, _, err := newSite(t.Context(), st, cfg, testKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.Close()
+	nodes.Close()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return func(args ...string) (string, string) {
+		t.Helper()
+		var out, note bytes.Buffer
+		if err := admin(t.Context(), append([]string{"--db", db}, args...), &out, &note); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		return out.String(), note.String()
+	}
+}
+
+// TestAdminInviteNamesServesGateway: a gateway named by serve --gateway-name, as the regional
+// deploys name theirs, has no gateway_name setting. The invite's note names it all the same, and
+// admin gateway-name still wins.
+func TestAdminInviteNamesServesGateway(t *testing.T) {
+	run := adminDB(t, "--domain", "frankfurt.communitytokens.org", "--gateway-name", "Frankfurt Community Gateway")
+	if _, note := run("invite", "a producer"); !strings.Contains(note, "works on Frankfurt Community Gateway alone") ||
+		!strings.Contains(note, "https://frankfurt.communitytokens.org") {
+		t.Errorf("with --gateway-name the note is %q", note)
+	}
+	run("gateway-name", "Main River Gateway")
+	if _, note := run("invite", "a producer"); !strings.Contains(note, "works on Main River Gateway alone") {
+		t.Errorf("after admin gateway-name the note is %q", note)
+	}
+	run("gateway-name", "--clear")
+	if _, note := run("invite", "a producer"); !strings.Contains(note, "works on Frankfurt Community Gateway alone") {
+		t.Errorf("after --clear the note is %q", note)
+	}
+	if _, note := adminDB(t)("invite", "a producer"); !strings.Contains(note, "works on Vancouver Community Gateway alone") {
+		t.Errorf("with no name given the note is %q", note)
+	}
+}
+
+// TestAdminGatewayInviteSaysWhatItIsTiedTo: gateway-invite prints the invite alone on standard
+// output, which the runbook pipes to the beacon, and on standard error the id and the address the
+// invite is tied to, or that it is tied to neither.
+func TestAdminGatewayInviteSaysWhatItIsTiedTo(t *testing.T) {
+	run := adminDB(t)
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"gateway-invite", "Frankfurt", "--id", "frankfurt", "--url", "https://Frankfurt.example.org/"},
+			[]string{"tied to the id frankfurt at https://frankfurt.example.org,"}},
+		{[]string{"gateway-invite", "Fraser", "--untied"}, []string{"tied to no id and no address", "frankfurt, singapore, vancouver"}},
+	} {
+		out, note := run(c.args...)
+		if !strings.HasPrefix(out, "ctgi_") || strings.Count(out, "\n") != 1 || strings.Contains(out, " ") {
+			t.Errorf("%q: standard output holds %d bytes, want the invite alone", c.args, len(out))
+		}
+		for _, want := range c.want {
+			if !strings.Contains(note, want) {
+				t.Errorf("%q: note %q lacks %q", c.args, note, want)
+			}
+		}
+		if strings.Contains(note, strings.TrimSpace(out)) || strings.Count(note, "\n") != 1 {
+			t.Errorf("%q: the note shows the invite or takes %d lines", c.args, strings.Count(note, "\n"))
+		}
+	}
+}

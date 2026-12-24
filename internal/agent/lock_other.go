@@ -6,10 +6,10 @@ import "errors"
 
 // lockRun takes no lock where neither flock nor LockFileEx is used; ct-agent ships for macOS, Linux
 // and Windows.
-func lockRun(string, string) (func(), string, error) { return func() {}, "", nil }
+func lockRun(string, string, string) (func(), lockHeld, error) { return func() {}, lockHeld{}, nil }
 
-func lockHolder(string) (int, string, bool, error) {
-	return 0, "", false, errors.New("lock inspection is unsupported on this operating system")
+func lockHolder(string) (lockHeld, bool, error) {
+	return lockHeld{}, false, errors.New("lock inspection is unsupported on this operating system")
 }
 
 func stopProcess(int) error {

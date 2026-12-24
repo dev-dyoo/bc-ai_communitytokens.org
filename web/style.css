@@ -843,6 +843,61 @@ button:disabled {
   gap: 0.5rem 1rem;
 }
 
+/* Choose your gateway */
+
+.gateway-choice {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.gateway-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gateway-option {
+  display: grid;
+  gap: 0.15rem;
+  align-content: start;
+  height: 100%;
+  min-width: 0;
+  padding: 0.6rem 0.8rem;
+  border: 3px solid;
+  border-color: var(--white) var(--dark) var(--dark) var(--white);
+  background: var(--grey);
+  color: var(--black);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.gateway-option[aria-current="true"] {
+  border-color: var(--navy);
+  background: var(--white);
+  color: var(--black);
+}
+
+.gateway-name {
+  font-weight: 700;
+}
+
+a.gateway-option .gateway-name {
+  text-decoration: underline;
+}
+
+.gateway-id,
+.gateway-host {
+  font-family: var(--mono);
+}
+
+.gateway-chosen {
+  font-weight: 700;
+}
+
 /* Fields */
 
 .fields {

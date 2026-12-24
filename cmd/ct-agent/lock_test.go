@@ -16,9 +16,10 @@ import (
 )
 
 // TestRunWhileAnotherServes: install.sh ends with `exec ct-agent run`, so its exit status is run's.
-// Run again while another run holds the configuration's lock for the same box, as after the
-// install command runs again in a second terminal, run says the open run keeps serving and exits
-// 0. For another box it exits 1. Neither reaches the engine or the gateway: the lock comes first.
+// Run again while another run holds the configuration's lock for the same box on the same gateway, as
+// after the install command runs again in a second terminal, run says the open run keeps serving
+// and exits 0. For another box or gateway, or a lock that names no gateway, it exits 1 with the
+// commands that restart the agent. None reaches the engine or a gateway: the lock comes first.
 func TestRunWhileAnotherServes(t *testing.T) {
 	dir := t.TempDir()
 	config := filepath.Join(dir, "config.json")
@@ -32,8 +33,11 @@ func TestRunWhileAnotherServes(t *testing.T) {
 		out    string
 		errOut string
 	}{
-		{"sevslaptop", 0, "is already serving sevslaptop from " + config + " and takes any new enrollment saved there, so this run ends here\n", ""},
-		{"studio", 1, "", "is serving studio from " + config + ", which now names sevslaptop: stop it, then run ct-agent run again"},
+		{"sevslaptop https://communitytokens.org", 0, "is already serving sevslaptop from " + config + " and takes any new enrollment saved there, so this run ends here\n", ""},
+		{"studio https://communitytokens.org", 1, "", "is serving studio on https://communitytokens.org. " + config +
+			" now names sevslaptop on https://communitytokens.org. To serve that, restart ct-agent:\n"},
+		{"sevslaptop https://frankfurt.example.org", 1, "", "is serving sevslaptop on https://frankfurt.example.org. "},
+		{"sevslaptop", 1, "", "is serving sevslaptop, and its lock file does not say on which gateway"},
 	} {
 		f, err := os.OpenFile(config+".lock", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // G304: the test's own temporary folder
 		if err != nil {

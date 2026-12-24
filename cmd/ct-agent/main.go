@@ -1,6 +1,7 @@
 // Command ct-agent shares a model on this computer through communitytokens.org.
 //
-//	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token]
+//	ct-agent gateways [--json] [--config PATH]
+//	ct-agent enroll CODE [--server URL | --gateway ID] [--engine URL] [--model NAME] [--no-save-token]
 //	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]
 //	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]
 //	ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N]
@@ -34,9 +35,13 @@ const usage = `ct-agent shares a model on this computer through communitytokens.
 It forwards only to an engine bound on loopback (127.0.0.1 or ::1) on this computer.
 
 Usage:
-  ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME]
+  ct-agent gateways [--json]                           list the community gateways, with the time to each from here;
+                                                       you choose one, and ct-agent never changes it by itself
+  ct-agent enroll CODE [--server URL | --gateway ID] [--engine URL] [--model NAME]
                   [--no-save-token] [--token-stdin | --token-fd N]
-                                                       enroll this computer with the code from the page
+                                                       enroll this computer with the code from the page;
+                                                       --gateway ID joins a gateway from that list, with a code
+                                                       from its own page
   ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
   ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N]
                                                        serve the box until Ctrl-C; Ollama keeps each
@@ -55,7 +60,8 @@ Usage:
   ct-agent uninstall [--yes]                           stop the agent and remove local files under ~/.communitytokens
   ct-agent version
 
-Each command takes --config PATH (default ~/.communitytokens/config.json).
+Each command takes --config PATH (default ~/.communitytokens/config.json). One configuration holds one
+box on one gateway: a second gateway on this computer takes a second --config.
 
 After uninstall, local files and the box token on this computer are gone.
 Public ledger rows stay public, and the box card stays listed offline until an operator releases the name.
@@ -69,8 +75,8 @@ enroll, configure and run take --engine-key-fd N: a supervisor whose engine want
 on the first line of inherited descriptor N. ct-agent sends it as a bearer
 token to the engine alone, and never prints or saves it; enroll and configure need --engine with it.
 
-A program that runs ct-agent can read JSON lines on standard output: enroll and configure take
---json, and write their result or an error with a stable code, and ask nothing; run takes
+A program that runs ct-agent can read JSON lines on standard output: gateways, enroll and
+configure take --json, and write their result or an error with a stable code, and ask nothing; run takes
 --events json, and writes one line per event. The human lines go to standard error then.
 
 SIGTERM drains a run: new calls get 503, the calls in flight finish, and run stops once none is
@@ -91,6 +97,9 @@ const defaultRescanEvery = 30 * time.Second
 // enrollAgent enrolls this computer; tests stand in for it.
 var enrollAgent = agent.Enroll
 
+// listGateways shows the community gateways; tests stand in for it.
+var listGateways = agent.Gateways
+
 // stdin is where --token-stdin reads; nil is os.Stdin. Tests stand in for it.
 var stdin io.Reader
 
@@ -105,7 +114,8 @@ var updateAgent = agent.Update
 var recommendAgent = agent.Recommend
 
 var synopsis = map[string]string{
-	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
+	"gateways": "ct-agent gateways [--json] [--config PATH]",
+	"enroll": "ct-agent enroll CODE [--server URL | --gateway ID] [--engine URL] [--model NAME] [--no-save-token] " +
 		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]",
 	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]",
 	"run": "ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N] " +
@@ -154,7 +164,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
-	case "enroll", "configure", "run", "status", "stop", "service", "update", "recommend", "uninstall":
+	case "gateways", "enroll", "configure", "run", "status", "stop", "service", "update", "recommend", "uninstall":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -166,10 +176,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.SetOutput(stdout)
 	}
 	configPath := fs.String("config", "", "configuration `file` (default ~/.communitytokens/config.json)")
-	server, engineURL := new(string), new(string)
+	server, gatewayID, engineURL := new(string), new(string), new(string)
 	var models []string
 	if cmd == "enroll" {
 		fs.StringVar(server, "server", agent.DefaultServer, "the gateway's `URL`")
+		fs.StringVar(gatewayID, "gateway", "", "the `id` of a community gateway, as ct-agent gateways lists them; it takes the place of --server")
 	}
 	if cmd == "update" {
 		fs.StringVar(server, "server", "", "the gateway's `URL` (defaults to config.json server or "+agent.DefaultServer+")")
@@ -207,7 +218,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			"on a line that starts with \"ct-box-token: \", for a supervisor to keep")
 	}
 	jsonOut, eventsFormat := new(bool), new(string)
-	if cmd == "enroll" || cmd == "configure" || cmd == "update" || cmd == "recommend" {
+	if cmd == "gateways" || cmd == "enroll" || cmd == "configure" || cmd == "update" || cmd == "recommend" {
 		fs.BoolVar(jsonOut, "json", false, "write the result, or an error with a stable code, as JSON lines on standard output "+
 			"and the human lines on standard error, for a program that runs ct-agent; ask nothing")
 	}
@@ -292,7 +303,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *slots < 0 || *slots > 2 {
 		return usageError("--slots must be between 0 and 2")
 	}
-	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, tokenFDSet, engineKeyFDSet bool
+	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, tokenFDSet, engineKeyFDSet, serverSet, gatewaySet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "token-fd":
@@ -305,8 +316,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			allowEndpointsSet = true
 		case "vouched-only":
 			vouchedOnlySet = true
+		case "server":
+			serverSet = true
+		case "gateway":
+			gatewaySet = true
 		}
 	})
+	if gatewaySet {
+		switch {
+		case serverSet:
+			return usageError("name the gateway with one of --gateway and --server")
+		case strings.TrimSpace(*gatewayID) == "":
+			return usageError("--gateway takes a gateway's id, such as frankfurt: ct-agent gateways lists them")
+		}
+		*server = "" // the hub's list gives the address
+	}
 	allowEndpoints, epErr := parseEndpointsFlag(*allowEndpointsRaw)
 	if epErr != nil {
 		return usageError(epErr.Error())
@@ -324,7 +348,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if msg != "" {
 		return usageError(msg)
 	}
-	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "update": 0, "recommend": 0, "uninstall": 0}[cmd]
+	want := map[string]int{"gateways": 0, "enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "update": 0, "recommend": 0, "uninstall": 0}[cmd]
 	if len(pos) != want {
 		return failed(2, &event.Failure{Code: event.CodeUsage, Message: "Usage: " + synopsis[cmd]},
 			func() { _, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd]) })
@@ -355,6 +379,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	env := agent.Env{
 		ConfigPath:        *configPath,
 		Out:               stdout,
+		Gateway:           *gatewayID,
 		EngineURL:         *engineURL,
 		KeepAlive:         *keepAlive,
 		Preload:           !*noPreload,
@@ -383,6 +408,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		env.Out = stderr
 	}
 	switch cmd {
+	case "gateways":
+		err = listGateways(ctx, env)
 	case "enroll":
 		in, done := ask()
 		env.In = in
