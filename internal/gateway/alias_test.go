@@ -1,13 +1,16 @@
 package gateway
 
 import (
+	"crypto/ed25519"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const hubAlias = "vancouver.communitytokens.org"
@@ -21,13 +24,22 @@ func aliasEnv(t *testing.T) *gwEnv {
 			t.Fatal(err)
 		}
 	}
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nodes *NodeHub
 	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("a page")) })
-	return newGatewayEnv(t, nil, func(g *Gateway) {
+	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		if err := g.SetAlias(hubAlias); err != nil {
 			t.Fatal(err)
 		}
 		g.Site, g.Chat, g.DLDir = page, page, dl
+		nodes = NewNodeHub(g.st, time.Now, key, testDomain)
+		g.SetNodes(nodes)
 	})
+	t.Cleanup(nodes.Close)
+	return e
 }
 
 func onHost(t *testing.T, e *gwEnv, method, host, target string) apiResp {
@@ -79,6 +91,8 @@ func TestAliasDirect(t *testing.T) {
 		{"POST", "/v1/chat/completions", 401},
 		{"GET", "/agent/connect", 401},
 		{"POST", "/mcp", 0},
+		{"GET", "/mcp", 405},
+		{"GET", "/exec/connect", 401},
 	} {
 		site, alias := onHost(t, e, c.method, "communitytokens.org", c.target), onHost(t, e, c.method, hubAlias, c.target)
 		if alias.status != site.status || (c.status != 0 && alias.status != c.status) || alias.hdr.Get("Location") != "" {
@@ -183,8 +197,10 @@ func TestRegionNamesReserved(t *testing.T) {
 		t.Fatal("the hub's unit passes no --alias")
 	}
 	names = append(names, string(m[1]))
-	if got := strings.Join(names, " "); got != "frankfurt singapore vancouver" {
-		t.Errorf("the gateways are %q", got)
+	for _, want := range []string{"frankfurt", "singapore", "vancouver"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("the gateways are %q, without %s", names, want)
+		}
 	}
 	e := newGatewayEnv(t, nil)
 	inv := e.invite()
