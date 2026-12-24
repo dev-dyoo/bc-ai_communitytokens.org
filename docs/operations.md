@@ -281,7 +281,7 @@ box was created. The figures are the operator's, as the timings are (ADR
   from the box's slot. Its total adds them to the served and failed calls.
 - `CANCELS` is the other calls the caller left: sooner, after an answer began,
   from the queue, or an image, audio or video call. They do not move a box.
-- `OTHER` is bad requests, 429, planned rests (503 with `Retry-After`) and
+- `OTHER` is bad requests, 429, 409 from a busy engine, planned rests (503 with `Retry-After`) and
   calls that the gateway or the steward cut short. They do not move a box.
 - `CHATS` is the streamed chats behind `P50 MS` and `P90 MS`, the time from
   the box's slot to the first answer word, by nearest rank.
