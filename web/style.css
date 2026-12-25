@@ -3609,6 +3609,37 @@ td.none {
   height: 620px;
 }
 
+.play-live-screen {
+  position: relative;
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  border: 2px solid var(--dark);
+  background: var(--night);
+  /* no text */
+}
+
+.play-live-screen img {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.play-live-screen .button {
+  position: absolute;
+  left: 50%;
+  bottom: 8%;
+  transform: translateX(-50%);
+}
+
+.play-live-screen iframe {
+  display: block;
+  width: 100%;
+  height: min(50rem, 90vh);
+  border: 0;
+}
+
 .showcase-sandbox-note {
   margin: 0.25rem 0 0;
   padding-top: 0.65rem;

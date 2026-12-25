@@ -112,6 +112,7 @@ func read(t *testing.T, name string) string {
 // links are the only addresses on another site a page may carry: anchors a reader follows. The
 // browser loads nothing from them (a <link rel="license"> is not fetched).
 var links = map[string]bool{
+	"https://fighters.app.communitytokens.org/":              true, // Box Fighters, our own app (ADR 0066)
 	"https://economyofwisdom.org/compute-community-centre/":  true,
 	"https://github.com/economyofwisdom/communitytokens.org": true,
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
@@ -1356,6 +1357,32 @@ func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
 	}
 	if strings.Contains(index, `id="home-hero-boxes"`) {
 		t.Error("index.html should not render the redundant Featured Hero Boxes strip inside CommunityShowcase.exe")
+	}
+}
+
+// TestPlayLiveCard: the landing page and the showcase carry the same Box Fighters card. It works as
+// a link without scripts, and common.js loads the game when the visitor presses Play here (ADR 0066).
+func TestPlayLiveCard(t *testing.T) {
+	card := regexp.MustCompile(`(?s)<article class="showcase-card play-live".*?</article>`)
+	home, showcase := card.FindString(read(t, "index.html")), card.FindString(read(t, "showcase.html"))
+	if home == "" || home != showcase {
+		t.Fatalf("the card on the landing page and on the showcase differ:\n%s\n%s", home, showcase)
+	}
+	for _, want := range []string{
+		`href="https://fighters.app.communitytokens.org/" target="_blank" rel="noopener noreferrer"`, `<button type="button" class="button go" data-play-live>Play here</button>`,
+		`srcset="/img/box-fighters.webp"`, `src="/img/box-fighters.png"`,
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("the card lacks %q", want)
+		}
+	}
+	if strings.Contains(home, "<iframe") {
+		t.Error("the game loads before anyone asks for it")
+	}
+	for _, f := range []string{"app.js", "showcase.js"} {
+		if !strings.Contains(read(t, f), "CT.playLive()") {
+			t.Errorf("%s does not start the card", f)
+		}
 	}
 }
 

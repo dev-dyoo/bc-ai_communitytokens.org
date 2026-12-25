@@ -369,6 +369,7 @@
 
   if (window.CT && typeof window.CT.siteInfo === "function") {
     window.CT.siteInfo();
+    window.CT.playLive();
   }
   if (refreshBtn) {
     refreshBtn.addEventListener("click", function () { loadShowcase(true); });
