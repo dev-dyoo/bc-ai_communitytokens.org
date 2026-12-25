@@ -6,7 +6,7 @@ Proposed
 
 ## Context
 
-Sev asked to play Box Fighters, a game in which two boxes fight and each
+Sev asked to play Box Fighters (#432), a game in which two boxes fight and each
 box's model picks the moves, on the showcase and the home page. Both pages show
 published builds, which members and models write, in a sandbox without scripts
 (ADR 0064). A live game needs scripts, its own server and sound. The site's
