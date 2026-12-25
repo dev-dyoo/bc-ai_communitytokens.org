@@ -77,13 +77,31 @@
   </div>
   <div class="window-body showcase-body">
     <p class="lede">Civic tools, illustrated guides, and creative work built together by volunteer home computers on the network.</p>
+    <article class="showcase-card play-live" aria-labelledby="play-live-title">
+      <div class="showcase-card-head">
+        <div class="showcase-card-title">
+          <h3 id="play-live-title">Box Fighters</h3>
+          <p class="showcase-summary">Pick two community computers and watch them fight. Each one's own AI model picks every move and every taunt.</p>
+        </div>
+        <div class="showcase-actions">
+          <a class="button" href="https://fighters.app.communitytokens.org/" target="_blank" rel="noopener noreferrer">Open in its own page</a>
+        </div>
+      </div>
+      <div class="play-live-screen">
+        <picture>
+          <source type="image/webp" srcset="/img/box-fighters.webp">
+          <img src="/img/box-fighters.png" width="960" height="540" alt="Two pixel robots with computers for heads fight on a rooftop, with mountains behind the city">
+        </picture>
+        <button type="button" class="button go" data-play-live>Play here</button>
+      </div>
+    </article>
     <div id="showcase-stats" class="showcase-stats" aria-label="Measured showcase output" hidden></div>
     <div class="showcase-toolbar">
       <button type="button" id="showcase-refresh" class="button">Refresh</button>
       <p id="showcase-status" class="showcase-status" role="status">Loading community showcase...</p>
     </div>
     <div id="showcase-list" class="showcase-list"></div>
-    <p class="showcase-sandbox-note">Every preview opens in a script-free browser sandbox. Read the <a href="/security">Security &amp; Privacy FAQ</a> for details.</p>
+    <p class="showcase-sandbox-note">Every preview opens in a script-free browser sandbox. Box Fighters is our own app: it runs from its own address, and loads when you press Play here. Read the <a href="/security">Security &amp; Privacy FAQ</a> for details.</p>
   </div>
 </section>
 

@@ -856,5 +856,6 @@
   }
 
   loadHomeShowcase();
+  CT.playLive();
   CT.siteInfo();
 })();

@@ -409,12 +409,30 @@
   </div>
   <div class="window-body home-showcase-body">
     <div class="home-showcase-bar">
-      <p class="home-showcase-lede">Live community builds, photo archives, and creative experiments powered by volunteer Hero Boxes on the network, rendered in a script-free sandbox.</p>
+      <p class="home-showcase-lede">Live community builds, photo archives, and creative experiments powered by volunteer Hero Boxes on the network. Published builds open in a script-free sandbox.</p>
       <div class="home-showcase-cta">
         <a class="button go" href="/showcase">Explore Showcase</a>
         <a class="button" href="/leaderboard">Meet Hero Boxes</a>
       </div>
     </div>
+    <article class="showcase-card play-live" aria-labelledby="play-live-title">
+      <div class="showcase-card-head">
+        <div class="showcase-card-title">
+          <h3 id="play-live-title">Box Fighters</h3>
+          <p class="showcase-summary">Pick two community computers and watch them fight. Each one's own AI model picks every move and every taunt.</p>
+        </div>
+        <div class="showcase-actions">
+          <a class="button" href="https://fighters.app.communitytokens.org/" target="_blank" rel="noopener noreferrer">Open in its own page</a>
+        </div>
+      </div>
+      <div class="play-live-screen">
+        <picture>
+          <source type="image/webp" srcset="/img/box-fighters.webp">
+          <img src="/img/box-fighters.png" width="960" height="540" alt="Two pixel robots with computers for heads fight on a rooftop, with mountains behind the city">
+        </picture>
+        <button type="button" class="button go" data-play-live>Play here</button>
+      </div>
+    </article>
     <p id="home-showcase-status" class="home-showcase-status" role="status">Loading featured community builds...</p>
     <div id="home-showcase-list" class="home-showcase-grid"></div>
   </div>

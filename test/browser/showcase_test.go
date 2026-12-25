@@ -140,7 +140,7 @@ func TestShowcaseGallery(t *testing.T) {
 		p := newTab(t, vp)
 		p.do("open /showcase", chromedp.Navigate(origin+"/showcase"))
 		p.wait("showcase cards loaded", `document.fonts.status === "loaded" &&
-			document.querySelectorAll(".showcase-card").length === 3 &&
+			document.querySelectorAll("#showcase-list .showcase-card").length === 3 &&
 			document.querySelector("#showcase-stats") &&
 			!document.querySelector("#showcase-stats").hidden`, 10*time.Second)
 
@@ -257,7 +257,7 @@ func TestShowcaseGallery(t *testing.T) {
 		p := newTab(t, vp)
 		p.do("open /showcase on mobile", chromedp.Navigate(origin+"/showcase"))
 		p.wait("mobile showcase cards loaded", `document.fonts.status === "loaded" &&
-			document.querySelectorAll(".showcase-card").length === 3`, 10*time.Second)
+			document.querySelectorAll("#showcase-list .showcase-card").length === 3`, 10*time.Second)
 
 		var mobile struct {
 			Overflow     float64  `json:"overflow"`
@@ -280,8 +280,8 @@ func TestShowcaseGallery(t *testing.T) {
 			const gridCards = [...document.querySelectorAll(".showcase-grid .showcase-card")];
 			const g0 = gridCards[0].getBoundingClientRect();
 			const g1 = gridCards[1].getBoundingClientRect();
-			const btns = [...document.querySelectorAll(".showcase-actions a.button")];
-			const buttonsValid = btns.length === 6 && btns.every((b) => {
+			const btns = [...document.querySelectorAll(".showcase-actions a.button")]; // two for each build, one for Box Fighters
+			const buttonsValid = btns.length === 7 && btns.every((b) => {
 				const r = b.getBoundingClientRect();
 				return r.width > 40 && r.height >= 36 && r.left >= 0 && r.right <= W + 1;
 			});

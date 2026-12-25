@@ -249,7 +249,7 @@ func TestDashboardPolicy(t *testing.T) {
 		fc.Advance(2 * time.Second)
 		return e.do("GET", path, nil).hdr.Get("Content-Security-Policy")
 	}
-	base := policy("/")
+	base := policy("/badges") // the landing page and the showcase add one frame (TestLiveAppFrame)
 	const own = "connect-src 'self' https://*.communitytokens.org"
 	if !strings.Contains(base, own+";") {
 		t.Fatalf("the site's policy is %q", base)
@@ -262,7 +262,7 @@ func TestDashboardPolicy(t *testing.T) {
 		if got, want := policy("/dashboard"), with(origins...); got != want {
 			t.Errorf("%s: the dashboard's policy is\n%s\nwant\n%s", what, got, want)
 		}
-		for _, path := range []string{"/", "/badges", "/leaderboard", "/api/boxes"} {
+		for _, path := range []string{"/badges", "/leaderboard", "/api/boxes"} {
 			if got := policy(path); got != base {
 				t.Errorf("%s: %s has the policy %q", what, path, got)
 			}

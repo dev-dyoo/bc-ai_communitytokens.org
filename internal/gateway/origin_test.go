@@ -17,6 +17,9 @@ func wantCSP(connect string) string {
 		"media-src 'self' blob:; connect-src 'self' " + connect + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
+// wantLiveAppFrame is what the policy of / and /showcase adds (ADR 0066).
+const wantLiveAppFrame = "; frame-src 'self' https://fighters.app.communitytokens.org"
+
 // localEnv is a gateway on the .localhost domain with the local origin, as
 // `ct-gateway serve --domain communitytokens.localhost --origin http://communitytokens.localhost:8080` runs.
 func localEnv(t *testing.T) *gwEnv {
@@ -64,7 +67,11 @@ func TestOrigin(t *testing.T) {
 		if got.status != 200 {
 			t.Fatalf("%s: %d %s", path, got.status, got.body)
 		}
-		if csp := got.hdr.Get("Content-Security-Policy"); csp != wantCSP("http://*.communitytokens.localhost:8080") {
+		want := wantCSP("http://*.communitytokens.localhost:8080")
+		if path == "/" {
+			want += wantLiveAppFrame
+		}
+		if csp := got.hdr.Get("Content-Security-Policy"); csp != want {
 			t.Errorf("%s: CSP %q", path, csp)
 		}
 		if rp := got.hdr.Get("Referrer-Policy"); rp != "no-referrer" {
@@ -90,7 +97,7 @@ func TestOriginDefault(t *testing.T) {
 	r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 	r.Host = "communitytokens.org"
 	got := e.serve(r)
-	if csp := got.hdr.Get("Content-Security-Policy"); csp != wantCSP("https://*.communitytokens.org") {
+	if csp := got.hdr.Get("Content-Security-Policy"); csp != wantCSP("https://*.communitytokens.org")+wantLiveAppFrame {
 		t.Errorf("CSP %q", csp)
 	}
 	if got := e.proxy.AllowOrigin; got != "https://communitytokens.org" {
