@@ -667,20 +667,34 @@ func TestChatRoomsTakeAKey(t *testing.T) {
 }
 
 // TestChatRoomLiveText: the room bar tells a stream the gateway refused, which an EventSource
-// never opens again, from one that dropped and reconnects. TestChatRoomStreamRefused in
-// test/browser walks it in Chrome.
+// never opens again, from one that dropped and reconnects. The browser hides why a stream was
+// refused, so the page reads the room once and words its advice by that answer.
+// TestChatRoomStreamRefused in test/browser walks it in Chrome.
 func TestChatRoomLiveText(t *testing.T) {
 	js := readChat(t, "messenger.js")
-	live := chatFunc(t, js, "roomLiveText")
-	for _, want := range []string{"EventSource.CLOSED", "EventSource.CONNECTING", `"Live updates stopped. Leave the room, wait a minute, then join again."`,
-		`"Reconnecting..."`, `"Connected live"`} {
-		if !strings.Contains(live, want) {
-			t.Errorf("roomLiveText lacks %s", want)
-		}
-	}
-	for _, name := range []string{"joinRoom", "postToRoom"} {
-		if !strings.Contains(chatFunc(t, js, name), "updateRoomUI(roomLiveText());") {
-			t.Errorf("%s does not ask the stream how it is", name)
+	for name, want := range map[string][]string{
+		"roomLiveText": {
+			`readyState === EventSource\.CLOSED\) \{\s+return state\.room\.stopped \|\| "Live updates stopped\."`,
+			`readyState === EventSource\.CONNECTING \? "Reconnecting\.\.\." : "Connected live"`,
+		},
+		"roomStoppedText": {
+			`status === 404\) \{\s+return "This room has closed\. Copy what you want to keep: leaving clears it from this page\."`,
+			`status === 429\) \{\s+return "Live updates stopped\. Leave the room, wait a minute, then join again\."`,
+			`status === 200\) \{\s+return "Live updates stopped\. Too many people may be watching from this address\. Leave the room and join again later\."`,
+			`return "Live updates stopped, and this room may have closed\. Copy what you want to keep: leaving clears it from this page\."`,
+		},
+		"joinRoom": {
+			`addEventListener\("error", \(\) => roomStreamError\(es, snap\.code\)\);`,
+			`state\.room\.es\.close\(\);[^\n]*\n\s+\}\n\s+const es = new EventSource`,
+		},
+		"roomStreamError": {`updateRoomUI\(roomLiveText\(\)\);`},
+		"postToRoom":      {`updateRoomUI\(roomLiveText\(\)\);`},
+	} {
+		body := chatFunc(t, js, name)
+		for _, re := range want {
+			if !regexp.MustCompile(re).MatchString(body) {
+				t.Errorf("%s does not match %s", name, re)
+			}
 		}
 	}
 }

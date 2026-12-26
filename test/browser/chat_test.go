@@ -24,12 +24,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -491,6 +493,14 @@ func (p *chatTab) expect(path string, status int64) {
 	p.expected = append(p.expected, chatExpected{path, status})
 }
 
+// expectRoomReads allows status as the answer to a read of any one room.
+func (p *chatTab) expectRoomReads(status int64) {
+	p.expect(chatAnyRoom, status)
+}
+
+// chatAnyRoom stands for the path of any one room in expect.
+const chatAnyRoom = "/api/rooms/*"
+
 func (p *chatTab) isExpected(rawURL string, status int64) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -499,7 +509,7 @@ func (p *chatTab) isExpected(rawURL string, status int64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, e := range p.expected {
-		if u.Path == e.path && (status == 0 || status == e.status) {
+		if ok, _ := path.Match(e.path, u.Path); ok && (status == 0 || status == e.status) {
 			return true
 		}
 	}
@@ -1650,66 +1660,170 @@ func TestChatRooms(t *testing.T) {
 	}
 }
 
-// roomReads is how often one address may read Co-Create rooms in a minute (#373).
-const roomReads = 300
+// roomReads is how often one address may read Co-Create rooms in a minute, and roomStreams how many
+// room streams it may hold open (#373).
+const (
+	roomReads   = 300
+	roomStreams = 150
+)
 
-// TestChatRoomStreamRefused: the address has one room read left when the page joins, so the page
-// reads the room and the gateway refuses its stream. An EventSource that is refused stays closed,
-// so the room bar says that live updates stopped and how to get them back. A post still goes
-// through, and the room bar keeps saying so.
-func TestChatRoomStreamRefused(t *testing.T) {
-	if os.Getenv("CT_BROWSER") != "1" {
-		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
-	}
-	s := startChatSiteWith(t, func(h http.Handler) http.Handler { return h })
+// chatRoomTab opens the messenger on the room contact with a new key in use. It returns the tab and
+// the key.
+func chatRoomTab(t *testing.T, s *chatSite, name string) (*chatTab, string) {
+	t.Helper()
 	var k struct {
 		Key string `json:"key"`
 	}
-	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": "refused stream"}, nil, &k)
-	var rm struct {
-		Code string `json:"code"`
-	}
-	chatPost(t, s, "/api/rooms", map[string]string{"title": "Refused"}, map[string]string{"Authorization": "Bearer " + k.Key}, &rm)
-
-	p := newChatTab(t, chatViewport{name: "room stream refused", width: 1920, height: 1080, scale: 1})
+	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": name}, nil, &k)
+	p := newChatTab(t, chatViewport{name: name, width: 1920, height: 1080, scale: 1})
 	p.open(s.origin + "/messenger")
 	p.wait("the room contact", `document.querySelector('.contact[data-preset="group"]').offsetParent !== null`, 5*time.Second)
 	p.click(`.contact[data-preset="group"]`)
 	p.typeInto("#room-handle", "Sev")
 	p.typeInto("#key", k.Key)
 	p.click("#key-use")
-	p.typeInto("#room-code-in", rm.Code)
+	return p, k.Key
+}
 
-	for i := range roomReads - 1 {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/rooms/"+rm.Code, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = io.Copy(io.Discard, resp.Body)
+func chatOpenRoom(t *testing.T, s *chatSite, key string) string {
+	t.Helper()
+	var rm struct {
+		Code string `json:"code"`
+	}
+	chatPost(t, s, "/api/rooms", map[string]string{"title": "Limits"}, map[string]string{"Authorization": "Bearer " + key}, &rm)
+	return rm.Code
+}
+
+// chatGetRoom reads path under /api/rooms/ from the page's own address and wants a 200. The caller
+// closes the body.
+func chatGetRoom(t *testing.T, s *chatSite, path string) io.ReadCloser {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/rooms/"+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("read %d: status %d", i+1, resp.StatusCode)
-		}
+		t.Fatalf("GET /api/rooms/%s: status %d", path, resp.StatusCode)
 	}
-	p.expect("/api/rooms/"+rm.Code+"/stream", http.StatusTooManyRequests)
-	p.click("#room-join")
+	return resp.Body
+}
 
-	const stopped = `document.querySelector("#room-meta").textContent.startsWith("Live updates stopped. Leave the room, wait a minute, then join again.")`
-	p.wait("the room bar to say live updates stopped", stopped, 5*time.Second)
-	p.send("anyone here?", false)
-	p.wait("the member list to show my post", `/#[a-z2-7]{5}/.test(document.querySelector("#room-meta").textContent)`, 10*time.Second)
-	if !p.check("the room bar after a post", stopped) {
-		t.Errorf("after a post the room bar says %q", p.text("#room-meta"))
+func chatSpendRoomReads(t *testing.T, s *chatSite, code string, n int) {
+	t.Helper()
+	for range n {
+		body := chatGetRoom(t, s, code)
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, pr := range p.problems {
-		t.Error(pr)
+}
+
+// TestChatRoomStreamRefused: the page joins a room and the gateway refuses its stream. An
+// EventSource that is refused stays closed, so the room bar says that live updates stopped and what
+// to do, which depends on why.
+func TestChatRoomStreamRefused(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
 	}
+	for _, c := range []struct {
+		name string
+		// before runs with the page ready to join; gone sends the page's stream, and each room read
+		// after it, to a code that opens no room.
+		before func(t *testing.T, s *chatSite, code string)
+		gone   bool
+		status int64 // the stream's answer
+		again  int64 // the answer to the read that follows it
+		want   string
+	}{
+		{name: "too many reads", status: http.StatusTooManyRequests, again: http.StatusTooManyRequests,
+			before: func(t *testing.T, s *chatSite, code string) { chatSpendRoomReads(t, s, code, roomReads-1) },
+			want:   "Live updates stopped. Leave the room, wait a minute, then join again."},
+		{name: "too many streams", status: http.StatusTooManyRequests, again: http.StatusOK,
+			before: func(t *testing.T, s *chatSite, code string) {
+				for range roomStreams {
+					body := chatGetRoom(t, s, code+"/stream")
+					t.Cleanup(func() { _ = body.Close() })
+				}
+			},
+			want: "Live updates stopped. Too many people may be watching from this address. Leave the room and join again later."},
+		{name: "room gone", status: http.StatusNotFound, again: http.StatusNotFound, gone: true,
+			want: "This room has closed. Copy what you want to keep: leaving clears it from this page."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var gone atomic.Bool
+			s := startChatSiteWith(t, func(h http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if rest, ok := strings.CutPrefix(r.URL.Path, "/api/rooms/"); ok && c.gone && r.Method == http.MethodGet {
+						_, sub, stream := strings.Cut(rest, "/")
+						if stream {
+							gone.Store(true)
+							sub = "/" + sub
+						}
+						if gone.Load() {
+							r = r.Clone(r.Context())
+							r.URL.Path = "/api/rooms/cedar-22222222" + sub
+						}
+					}
+					h.ServeHTTP(w, r)
+				})
+			})
+			p, key := chatRoomTab(t, s, "room stream refused")
+			code := chatOpenRoom(t, s, key)
+			p.typeInto("#room-code-in", code)
+			if c.before != nil {
+				c.before(t, s, code)
+			}
+			p.expect("/api/rooms/"+code+"/stream", c.status)
+			p.expect("/api/rooms/"+code, c.again)
+			p.click("#room-join")
+
+			says := fmt.Sprintf(`document.querySelector("#room-meta").textContent.startsWith(%q)`, c.want)
+			if !p.waitOr("the room bar to say what to do", says, 5*time.Second) {
+				t.Fatalf("the room bar says %q, want %q", p.text("#room-meta"), c.want)
+			}
+			if !c.gone {
+				p.send("anyone here?", false)
+				p.wait("the member list to show my post", `/#[a-z2-7]{5}/.test(document.querySelector("#room-meta").textContent)`, 10*time.Second)
+				if !p.check("the room bar after a post", says) {
+					t.Errorf("after a post the room bar says %q", p.text("#room-meta"))
+				}
+			}
+			p.done()
+		})
+	}
+}
+
+// TestChatRoomKeepsCodeWhenRefused: opening a room spends no read, so a person at the read limit
+// opens one and is refused its first read. The code stays in the box, ready to join a minute later,
+// for a new room and for an invite link.
+func TestChatRoomKeepsCodeWhenRefused(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startChatSite(t)
+	p, key := chatRoomTab(t, s, "room code kept")
+	code := chatOpenRoom(t, s, key)
+	chatSpendRoomReads(t, s, code, roomReads)
+
+	const refused = `document.querySelector("#room-meta").textContent.startsWith("too many room reads from this address")`
+	const field = `document.querySelector("#room-code-in").value`
+	p.expectRoomReads(http.StatusTooManyRequests)
+	p.click("#room-new")
+	p.wait("the new room's read to be refused", refused, 5*time.Second)
+	if !p.check("the new room's code in the box", `/^[a-z]+-[2-9a-z]{8}$/.test(`+field+`)`) {
+		t.Error("the new room's code is not in the code box")
+	}
+
+	p.open(s.origin + "/messenger?invite#room=" + code)
+	p.wait("the invited room's read to be refused", refused, 5*time.Second)
+	if !p.check("the invited room's code in the box", field+` === "`+code+`"`) {
+		t.Error("the invite's code is not in the code box")
+	}
+	p.done()
 }
 
 // roomGap is longer than the gateway's gap between one key's room posts (400 ms).

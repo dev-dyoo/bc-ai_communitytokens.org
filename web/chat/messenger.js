@@ -284,7 +284,7 @@
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
       isSessionKey: false,
       sessionRemembered: false,
-      room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null, myTag: "" },
+      room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null, stopped: "", myTag: "" },
       personaDraft: { truncated: false, box: "", model: "", writtenAt: "", sourceContact: "" },
     };
 
@@ -6476,14 +6476,47 @@
       showButtons();
     }
 
-    // roomLiveText says how the room's stream is. The gateway can refuse a stream, for too many reads
-    // or for a room that is gone, and an EventSource never opens a refused one again.
+    // roomLiveText says how the room's stream is. An EventSource never opens a refused stream again.
     function roomLiveText() {
       const es = state.room.es;
       if (es && es.readyState === EventSource.CLOSED) {
-        return "Live updates stopped. Leave the room, wait a minute, then join again.";
+        return state.room.stopped || "Live updates stopped.";
       }
       return es && es.readyState === EventSource.CONNECTING ? "Reconnecting..." : "Connected live";
+    }
+
+    // roomStoppedText is the advice for a refused stream, by the answer to a read of its room: the
+    // browser hides the stream's own answer. A room that is gone lives on this page alone.
+    function roomStoppedText(status) {
+      if (status === 404) {
+        return "This room has closed. Copy what you want to keep: leaving clears it from this page.";
+      }
+      if (status === 429) {
+        return "Live updates stopped. Leave the room, wait a minute, then join again.";
+      }
+      if (status === 200) {
+        return "Live updates stopped. Too many people may be watching from this address. Leave the room and join again later.";
+      }
+      return "Live updates stopped, and this room may have closed. Copy what you want to keep: leaving clears it from this page.";
+    }
+
+    // roomStreamError shows a dropped stream as reconnecting, and asks why a refused one was refused.
+    async function roomStreamError(es, code) {
+      if (state.room.es !== es) {
+        return;
+      }
+      updateRoomUI(roomLiveText());
+      if (es.readyState !== EventSource.CLOSED) {
+        return;
+      }
+      let status = 0;
+      try {
+        status = (await getJSON("/api/rooms/" + encodeURIComponent(code))).status;
+      } catch (e) {}
+      if (state.room.es === es) {
+        state.room.stopped = roomStoppedText(status);
+        updateRoomUI(roomLiveText());
+      }
     }
 
     // roomNeedsKey tells a person who holds no key, in the room bar and by the key field, to get
@@ -6580,6 +6613,7 @@
         state.room.es.close();
         state.room.es = null;
       }
+      ui.roomCodeIn.value = code; // a refused join can be tried again, for a new room and an invite too
       updateRoomUI("Joining " + code + "...");
       const r = await getJSON("/api/rooms/" + encodeURIComponent(code));
       if (!r.ok || !r.data) {
@@ -6598,8 +6632,12 @@
       for (const m of Array.isArray(snap.messages) ? snap.messages : []) {
         appendRoomMessage(m);
       }
+      if (state.room.es) {
+        state.room.es.close(); // a second press on Join opened it while this one read the room
+      }
       const es = new EventSource("/api/rooms/" + encodeURIComponent(snap.code) + "/stream");
       state.room.es = es;
+      state.room.stopped = "";
       es.addEventListener("snapshot", (ev) => {
         try {
           const s = JSON.parse(ev.data);
@@ -6618,9 +6656,7 @@
           updateRoomUI("Connected live");
         } catch (e) {}
       });
-      es.addEventListener("error", () => {
-        updateRoomUI(roomLiveText());
-      });
+      es.addEventListener("error", () => roomStreamError(es, snap.code));
       updateRoomUI("Connected live");
       ui.message.focus();
     }

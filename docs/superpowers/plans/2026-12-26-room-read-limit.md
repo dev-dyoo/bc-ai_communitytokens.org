@@ -86,7 +86,7 @@
 **Interfaces:**
 - `function roomLiveText()`: returns `"Live updates stopped. Leave the room, wait a minute, then join again."` when `state.room.es` is closed (`EventSource.CLOSED`), `"Reconnecting..."` when it is connecting, and `"Connected live"` otherwise
 
-The advice works in both cases: after a 429 the join succeeds a minute later, and after a restart the join answers "room not found or expired".
+Changed after the branch review: that advice is wrong for a room that is gone, since leaving clears the last copy of its messages, and for the stream cap, where a join a minute later can be refused again. The browser hides the stream's status, so the page reads the room once and `roomStoppedText(status)` words the advice: 404 says the room has closed and to copy first, 429 keeps the text above, 200 says too many people may be watching from this address, and any other answer says the room may have closed and to copy first. `joinRoom` also puts the code in the code box, so a refused first read keeps a new room's code (`TestChatRoomKeepsCodeWhenRefused`), and it closes a stream that a second press on Join opened.
 
 - [ ] **Step 1: Write the failing tests.**
   - `TestChatRoomStreamRefused` in `test/browser`: the test spends 299 reads against the test site, then the page joins. Its read is the 300th, and its stream the 301st. Within 5 seconds `#room-meta` starts with "Live updates stopped." The page then posts a line, and `#room-meta` still starts with that text. `p.expect` allows the 429 on the stream's path.
