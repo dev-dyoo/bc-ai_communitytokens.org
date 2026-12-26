@@ -540,9 +540,9 @@ const (
 )
 
 // roomGet is a GET that reaches the gateway through Caddy from the client at addr.
-func roomGet(t *testing.T, ctx context.Context, addr, path string) *http.Request {
+func roomGet(t *testing.T, addr, path string) *http.Request {
 	t.Helper()
-	r := roomReq(t, http.MethodGet, path, "", "").WithContext(ctx)
+	r := roomReq(t, http.MethodGet, path, "", "")
 	r.RemoteAddr = "127.0.0.1:40000"
 	r.Header.Set("X-Forwarded-For", addr)
 	return r
@@ -554,22 +554,21 @@ func (e *gwEnv) readRoomFrom(addr, path string) apiResp {
 	e.t.Helper()
 	ctx, cancel := context.WithCancel(e.t.Context())
 	cancel()
-	return e.serve(roomGet(e.t, ctx, addr, path))
+	return e.serve(roomGet(e.t, addr, path).WithContext(ctx))
 }
 
-// holdStream opens code's stream from addr and leaves it open. ended closes when the gateway ends
-// it; stop ends it from this side.
-func (e *gwEnv) holdStream(addr, code string) (ended <-chan struct{}, stop func()) {
+// holdStream opens code's stream from addr and leaves it open. stop ends it from this side.
+func (e *gwEnv) holdStream(addr, code string) (stop func()) {
 	e.t.Helper()
 	ctx, cancel := context.WithCancel(e.t.Context())
-	r := roomGet(e.t, ctx, addr, "/api/rooms/"+code+"/stream")
+	r := roomGet(e.t, addr, "/api/rooms/"+code+"/stream").WithContext(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		e.gw.ServeHTTP(httptest.NewRecorder(), r)
 	}()
 	e.t.Cleanup(func() { cancel(); <-done })
-	return done, cancel
+	return cancel
 }
 
 // wantRoomLimit checks a refused read: 429, Retry-After 60 and a message that holds msg.
@@ -685,7 +684,7 @@ func TestRoomStreamsCappedPerAddress(t *testing.T) {
 		waitFor(t, "the open streams to be counted", func() bool { return e.roomSubs(a.Code)+e.roomSubs(b.Code) == want })
 	}
 
-	_, stop := e.holdStream(addr, a.Code)
+	stop := e.holdStream(addr, a.Code)
 	for i := range wantRoomStreams - 1 {
 		e.holdStream(addr, []string{a.Code, b.Code}[i%2])
 	}
