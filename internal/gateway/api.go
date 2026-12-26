@@ -117,6 +117,7 @@ type Gateway struct {
 	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts per client address
+	roomReadIP        *rateWindow        // bounds Co-Create room reads per client address
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -136,6 +137,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		ownerReenroll:     newRateWindow(24 * time.Hour),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
+		roomReadIP:        newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
 	m := g.mux

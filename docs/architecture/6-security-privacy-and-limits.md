@@ -165,7 +165,8 @@ These name things and open nothing.
 |---|---|---|---|
 | A room, in gateway memory | the code, the title, the id of the key that opened it, a 16-byte random salt, up to 32 members as `Name #tag`, and the last 80 messages, each with its author, kind, text, box, model, tag and time | anyone with the code reads the title, members and messages through `GET /api/rooms/{code}` and its stream; the opener's key id and the salt go in no answer. A room closes after 45 minutes without a post, a restart drops every room, and SQLite and the logs hold none of it | `internal/gateway/rooms.go` |
 | A message's tag | 5 lowercase base32 characters of SHA-256 of the room's salt and the poster's key id | anyone with the code; one key's tag differs from room to room and shares nothing with the key's ledger label | `internal/gateway/rooms.go` |
-| The post gap | each key id that has posted, with the time of its last post, until the first post on the gateway 400 ms or more after it; rooms keep no client address | the gateway | `internal/gateway/rooms.go` |
+| The post gap | each key id that has posted, with the time of its last post, until the first post on the gateway 400 ms or more after it | the gateway | `internal/gateway/rooms.go` |
+| The room read limits | each client address that read a room, with the times of its reads in the last minute and the number of streams it holds open. The times go within two minutes while rooms are being read, and otherwise at the next room read; the number goes when its last stream ends; a restart drops both, and SQLite and the logs hold neither | the gateway | `internal/gateway/rooms.go`; `internal/gateway/ratewindow.go` |
 
 ### What stays out of storage
 
@@ -272,6 +273,8 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Open rooms per key | 3; a fourth open from that key gets 429 | `internal/gateway/rooms.go` |
 | Open rooms on the gateway | 32. A full gateway first drops rooms idle for more than 45 minutes, then closes the least recently touched room that has no live stream; when every room has a stream, the open gets 503 `every room is in use: try again later` | `internal/gateway/rooms.go` |
 | Gap between posts | 400 ms per key id; a post inside it gets 429 | `internal/gateway/rooms.go` |
+| Room reads per client address | 300 a minute, over every room and code; opening a stream counts as one. The next gets 429 with `Retry-After: 60` | `internal/gateway/rooms.go` (`allowRoomRead`) |
+| Open room streams per client address | 150, over every room; the next gets 429 with `Retry-After: 60` | `internal/gateway/rooms.go` (`streamRoom`) |
 | Room lifetime | 45 minutes from the last post; a gateway restart drops every room | `internal/gateway/rooms.go` |
 | Messages and members a room keeps | the last 80 messages; 32 members | `internal/gateway/rooms.go` |
 | Sizes | title 64 characters, typed name 32, message 4,000, model 64; a typed name and a model lose `#` and the signs that read as one (U+FE5F, U+FF03 and U+266F); request body 64 KiB | `internal/gateway/rooms.go`; `internal/gateway/api.go:38` |

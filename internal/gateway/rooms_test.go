@@ -532,3 +532,184 @@ func TestRoomCodeSpace(t *testing.T) {
 		t.Fatalf("room code space %.3g, want at least 2^40", space)
 	}
 }
+
+// The limits on reading rooms, per client address.
+const (
+	wantRoomReads   = 300 // a minute
+	wantRoomStreams = 150 // open at once
+)
+
+// roomGet is a GET that reaches the gateway through Caddy from the client at addr.
+func roomGet(t *testing.T, ctx context.Context, addr, path string) *http.Request {
+	t.Helper()
+	r := roomReq(t, http.MethodGet, path, "", "").WithContext(ctx)
+	r.RemoteAddr = "127.0.0.1:40000"
+	r.Header.Set("X-Forwarded-For", addr)
+	return r
+}
+
+// readRoomFrom reads path from addr. The request's context is already done, so a stream the
+// gateway lets in returns after its snapshot.
+func (e *gwEnv) readRoomFrom(addr, path string) apiResp {
+	e.t.Helper()
+	ctx, cancel := context.WithCancel(e.t.Context())
+	cancel()
+	return e.serve(roomGet(e.t, ctx, addr, path))
+}
+
+// holdStream opens code's stream from addr and leaves it open. ended closes when the gateway ends
+// it; stop ends it from this side.
+func (e *gwEnv) holdStream(addr, code string) (ended <-chan struct{}, stop func()) {
+	e.t.Helper()
+	ctx, cancel := context.WithCancel(e.t.Context())
+	r := roomGet(e.t, ctx, addr, "/api/rooms/"+code+"/stream")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.gw.ServeHTTP(httptest.NewRecorder(), r)
+	}()
+	e.t.Cleanup(func() { cancel(); <-done })
+	return done, cancel
+}
+
+// wantRoomLimit checks a refused read: 429, Retry-After 60 and a message that holds msg.
+func wantRoomLimit(t *testing.T, r apiResp, msg string) {
+	t.Helper()
+	r.wantError(t, http.StatusTooManyRequests, msg)
+	if got := r.hdr.Get("Retry-After"); got != "60" {
+		t.Fatalf("Retry-After = %q, want 60", got)
+	}
+}
+
+const (
+	tooManyRoomReads   = "too many room reads from this address: try again in a minute"
+	tooManyRoomStreams = "too many open room streams from this address: close one and try again"
+)
+
+// TestRoomReadsLimitedPerAddress: an address reads rooms 300 times a minute (#373). Another
+// address, and a post from the same one, go through.
+func TestRoomReadsLimitedPerAddress(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	_, k := newRoomKey(t, e, false)
+	var rm roomSnapshot
+	e.openRoom(k, `{"title":"Reads"}`).want(t, http.StatusOK).decode(t, &rm)
+	const addr, other = "203.0.113.7", "203.0.113.8"
+	path := "/api/rooms/" + rm.Code
+
+	for range wantRoomReads {
+		e.readRoomFrom(addr, path).want(t, http.StatusOK)
+	}
+	wantRoomLimit(t, e.readRoomFrom(addr, path), tooManyRoomReads)
+	e.readRoomFrom(other, path).want(t, http.StatusOK)
+	post := roomReq(t, http.MethodPost, path+"/messages", k, `{"author":"A","text":"still here"}`)
+	post.RemoteAddr = "127.0.0.1:40000"
+	post.Header.Set("X-Forwarded-For", addr)
+	e.serve(post).want(t, http.StatusOK)
+
+	fc.Advance(time.Minute)
+	e.readRoomFrom(addr, path).want(t, http.StatusOK)
+}
+
+// TestRoomStreamSpendsOneRead: opening a stream spends one read, and a refused stream joins no
+// room.
+func TestRoomStreamSpendsOneRead(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock())
+	_, k := newRoomKey(t, e, false)
+	var rm roomSnapshot
+	e.openRoom(k, `{"title":"Stream"}`).want(t, http.StatusOK).decode(t, &rm)
+	const addr = "203.0.113.7"
+	path := "/api/rooms/" + rm.Code
+
+	e.readRoomFrom(addr, path+"/stream").want(t, http.StatusOK)
+	for range wantRoomReads - 1 {
+		e.readRoomFrom(addr, path).want(t, http.StatusOK)
+	}
+	wantRoomLimit(t, e.readRoomFrom(addr, path), tooManyRoomReads)
+	wantRoomLimit(t, e.readRoomFrom(addr, path+"/stream"), tooManyRoomReads)
+	if n := e.roomSubs(rm.Code); n != 0 {
+		t.Fatalf("the room has %d streams, want 0", n)
+	}
+}
+
+// TestRoomGuessesSpendReads: a read of a code that opens no room, or is no code, spends a read.
+func TestRoomGuessesSpendReads(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock())
+	_, k := newRoomKey(t, e, false)
+	var rm roomSnapshot
+	e.openRoom(k, `{"title":"Guess"}`).want(t, http.StatusOK).decode(t, &rm)
+	const addr = "203.0.113.7"
+
+	for range wantRoomReads / 2 {
+		e.readRoomFrom(addr, "/api/rooms/cedar-22222222").want(t, http.StatusNotFound)
+		e.readRoomFrom(addr, "/api/rooms/no_code/stream").want(t, http.StatusBadRequest)
+	}
+	wantRoomLimit(t, e.readRoomFrom(addr, "/api/rooms/"+rm.Code), tooManyRoomReads)
+}
+
+// TestRoomPageStaysUnderReadLimit: a venue of 150 people behind one address joins a room within a
+// minute, each page reading the room and opening its stream. In the next minute one page
+// reconnects every 3 seconds. The gateway refuses none of them.
+func TestRoomPageStaysUnderReadLimit(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	_, k := newRoomKey(t, e, false)
+	var rm roomSnapshot
+	e.openRoom(k, `{"title":"Venue"}`).want(t, http.StatusOK).decode(t, &rm)
+	const addr = "203.0.113.7"
+	path := "/api/rooms/" + rm.Code
+
+	for range wantRoomStreams {
+		e.readRoomFrom(addr, path).want(t, http.StatusOK)
+		e.readRoomFrom(addr, path+"/stream").want(t, http.StatusOK)
+	}
+	fc.Advance(time.Minute)
+	for range 20 {
+		e.readRoomFrom(addr, path+"/stream").want(t, http.StatusOK)
+		fc.Advance(3 * time.Second)
+	}
+}
+
+// TestRoomStreamsCappedPerAddress: an address holds 150 room streams open at once, over every
+// room. A stream gives its place back when its reader leaves and when its room closes.
+func TestRoomStreamsCappedPerAddress(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	_, k := newRoomKey(t, e, false)
+	var a, b roomSnapshot
+	e.openRoom(k, `{"title":"A"}`).want(t, http.StatusOK).decode(t, &a)
+	e.openRoom(k, `{"title":"B"}`).want(t, http.StatusOK).decode(t, &b)
+	const addr, other = "203.0.113.7", "203.0.113.8"
+	open := func(want int) {
+		t.Helper()
+		waitFor(t, "the open streams to be counted", func() bool { return e.roomSubs(a.Code)+e.roomSubs(b.Code) == want })
+	}
+
+	_, stop := e.holdStream(addr, a.Code)
+	for i := range wantRoomStreams - 1 {
+		e.holdStream(addr, []string{a.Code, b.Code}[i%2])
+	}
+	open(wantRoomStreams)
+	e.gw.rooms.mu.Lock()
+	held := e.gw.rooms.streamsBy[addr]
+	e.gw.rooms.mu.Unlock()
+	if held != wantRoomStreams {
+		t.Fatalf("the address holds %d streams, want %d over both rooms", held, wantRoomStreams)
+	}
+	wantRoomLimit(t, e.readRoomFrom(addr, "/api/rooms/"+b.Code+"/stream"), tooManyRoomStreams)
+	e.readRoomFrom(addr, "/api/rooms/"+b.Code).want(t, http.StatusOK)
+	e.readRoomFrom(other, "/api/rooms/"+b.Code+"/stream").want(t, http.StatusOK)
+
+	stop()
+	open(wantRoomStreams - 1)
+	e.readRoomFrom(addr, "/api/rooms/"+b.Code+"/stream").want(t, http.StatusOK)
+
+	// Both rooms go idle, and the next open drops them with their streams.
+	fc.Advance(roomTTL + time.Second)
+	e.openRoom(k, `{"title":"Next"}`).want(t, http.StatusOK)
+	waitFor(t, "every address to leave the stream count", func() bool {
+		e.gw.rooms.mu.Lock()
+		defer e.gw.rooms.mu.Unlock()
+		return len(e.gw.rooms.streamsBy) == 0
+	})
+}

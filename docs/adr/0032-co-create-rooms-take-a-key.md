@@ -4,6 +4,8 @@
 
 Proposed
 
+Amended 2026-12-26 (#373): room reads have two limits per client address, 300 a minute and 150 open streams.
+
 ## Context
 
 Co-Create rooms let people and community models chat together on `/messenger`. They shipped on
@@ -44,12 +46,18 @@ Ruling 1 of that ledger, quoted because ledgers are untracked:
   `EventSource`, which cannot send an `Authorization` header, and a key in the stream's address
   would reach any log that keeps a request's address. The code grows long enough that a scan
   cannot find a room.
+- **Two limits on reads, per client address** (added 2026-12-26, #373). An address reads rooms 300
+  times a minute. Opening a stream counts as one read, and so does asking for a code that opens no
+  room. An address holds at most 150 streams open, over every room. Past either limit the read gets
+  429 with `Retry-After: 60`. A page reads the room once and opens one stream, so 150 people behind
+  one venue address can join inside a minute and stay. A rate alone would let streams build up:
+  before the cap, one address with no key held 1,000 open at once in a test on loopback.
 - **Codes a scan cannot find.** A code is one of 16 words, a hyphen and 8 characters drawn with
   `crypto/rand` from `23456789abcdefghjkmnpqrstuvwxyz`, the lowercase letters and digits less 0,
   1, i, l and o, which read alike. That gives 16 times 31^8 codes, about 2^43.6, as in
   `cedar-k7m2p9qx`. `validRoomCode` accepts the old shape and the new one.
-- **The post gap counts per key.** `roomPostGap` (400 ms) counts per key id. Rooms read and keep
-  no client address. Each post drops the entries 400 ms old or older, so the map stays bounded:
+- **The post gap counts per key.** `roomPostGap` (400 ms) counts per key id, and a post reads and
+  keeps no client address. Each post drops the entries 400 ms old or older, so the map stays bounded:
   a key id stays until the first post on the gateway 400 ms or more after its own.
 - **Three open rooms per key.** A key holds at most 3 open rooms. A fourth open from that key gets
   429 with a message that says to use an open room or wait until one is idle for 45 minutes.
@@ -84,6 +92,10 @@ Ruling 1 of that ledger, quoted because ledgers are untracked:
 - The post gap holds a key id and the time of its last post until the first post on the gateway
   400 ms or more later. On a gateway where nobody posts, the last ids stay until the next post or
   a restart.
+- The read limits hold a reader's client address in memory, with the times of its reads in the last
+  minute and the number of its open streams. The times go within two minutes while rooms are being
+  read, and otherwise at the next room read. The number goes when its last stream ends. A restart
+  drops both, and SQLite and the logs hold neither.
 - Anyone with the code can read the title, the members and the messages. The messenger's note on
   joining says so: "Messages stay in the gateway's memory until the room is idle for 45 minutes,
   and anyone with the room code can read them."
@@ -101,8 +113,10 @@ Ruling 1 of that ledger, quoted because ledgers are untracked:
 - Eleven keys can fill all 32 rooms. Kept watched, and posted in at least once every 45 minutes,
   those rooms turn every new open away with 503 until the operator disables the keys and their
   rooms go idle.
-- A stream needs no key, so watching a room costs a connection alone, and the gateway sets no
-  limit on streams per room.
+- A stream needs no key, so watching a room costs a connection alone. The gateway caps the streams
+  one address holds and sets no limit on streams per room.
+- People behind one address share its limits. The 151st person watching from one venue is refused
+  until another leaves.
 - A gateway restart, which each deploy brings, drops every room, so a code made before this change
   stops working at the deploy that ships it.
 - A model call from a room goes from the asker's page to the box with the asker's key, so that
@@ -122,6 +136,8 @@ Ruling 1 of that ledger, quoted because ledgers are untracked:
   access log, but its error lines carry a request's address, and its filter deletes only the
   query names `deploy/Caddyfile` lists. `EventSource` fetches the stream without a navigation, so
   the key would stay out of the browser's history and address bar.
+- **A read limit in Caddy** (2026-12-26). It needs a Caddy built with a third-party module, and the
+  server installs the stock release.
 - **Showing the ledger label as the tag.** The label sits in the public ledger beside every call
   the key made, so a tag drawn from it would link a person's room messages to their calls. A
   salted tag per room links nothing outside the room.

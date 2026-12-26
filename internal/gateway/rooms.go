@@ -19,7 +19,7 @@ import (
 )
 
 // Co-Create rooms (ADR 0032): opening a room and posting in one take an enabled key; reading a
-// room and its stream take the room code alone.
+// room and its stream take the room code alone, inside two limits per client address (#373).
 const (
 	maxRooms        = 32
 	maxRoomsPerKey  = 3
@@ -31,10 +31,14 @@ const (
 	maxRoomText     = 4000
 	maxRoomModel    = 64
 	roomPostGap     = 400 * time.Millisecond
-	roomKeepalive   = 20 * time.Second
-	roomSaltBytes   = 16
-	roomTagLen      = 5
-	roomCodeLen     = 8
+	// A page reads the room once and opens one stream, so 150 people behind one venue address can
+	// join inside a minute and stay.
+	roomReadsIPPerMinute = 300
+	maxRoomStreamsPerIP  = 150
+	roomKeepalive        = 20 * time.Second
+	roomSaltBytes        = 16
+	roomTagLen           = 5
+	roomCodeLen          = 8
 	// roomCodeAlphabet is the lowercase letters and digits less 0, 1, i, l and o, which read
 	// alike. A word and 8 of these give 16 * 31^8 codes, about 2^43.6.
 	roomCodeAlphabet = "23456789abcdefghjkmnpqrstuvwxyz"
@@ -91,6 +95,8 @@ type roomState struct {
 	mu     sync.Mutex
 	rooms  map[string]*chatRoom
 	lastBy map[string]time.Time // key id -> last post time, dropped by the first post a gap or more later
+	// streamsBy counts the open streams of each client address. An address with none is not in it.
+	streamsBy map[string]int
 }
 
 func randomRoomCode() string {
@@ -344,8 +350,22 @@ func (g *Gateway) createRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snap)
 }
 
+// allowRoomRead spends one of the client address's room reads, whatever code it asks for. It
+// answers 429 and reports false when the address has none left this minute.
+func (g *Gateway) allowRoomRead(w http.ResponseWriter, r *http.Request) bool {
+	if g.roomReadIP.allow(clientIP(r), g.now(), roomReadsIPPerMinute, 0) {
+		return true
+	}
+	w.Header().Set("Retry-After", "60")
+	writeError(w, http.StatusTooManyRequests, "too many room reads from this address: try again in a minute")
+	return false
+}
+
 // getRoom returns the current snapshot of a room (GET /api/rooms/{code}).
 func (g *Gateway) getRoom(w http.ResponseWriter, r *http.Request) {
+	if !g.allowRoomRead(w, r) {
+		return
+	}
 	code := strings.ToLower(strings.TrimSpace(r.PathValue("code")))
 	if !validRoomCode(code) {
 		writeError(w, http.StatusBadRequest, "invalid room code")
@@ -478,8 +498,12 @@ func (g *Gateway) postRoomMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, msg)
 }
 
-// streamRoom streams room updates over Server-Sent Events (GET /api/rooms/{code}/stream).
+// streamRoom streams room updates over Server-Sent Events (GET /api/rooms/{code}/stream). Opening
+// one spends a room read and holds one of its address's open streams until it ends.
 func (g *Gateway) streamRoom(w http.ResponseWriter, r *http.Request) {
+	if !g.allowRoomRead(w, r) {
+		return
+	}
 	code := strings.ToLower(strings.TrimSpace(r.PathValue("code")))
 	if !validRoomCode(code) {
 		writeError(w, http.StatusBadRequest, "invalid room code")
@@ -491,6 +515,7 @@ func (g *Gateway) streamRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := g.now().UTC()
+	addr := clientIP(r)
 	ch := make(chan roomMessage, 16)
 
 	g.rooms.mu.Lock()
@@ -500,6 +525,16 @@ func (g *Gateway) streamRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "room not found or expired")
 		return
 	}
+	if g.rooms.streamsBy[addr] >= maxRoomStreamsPerIP {
+		g.rooms.mu.Unlock()
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "too many open room streams from this address: close one and try again")
+		return
+	}
+	if g.rooms.streamsBy == nil {
+		g.rooms.streamsBy = map[string]int{}
+	}
+	g.rooms.streamsBy[addr]++
 	rm.subs[ch] = struct{}{}
 	snap := rm.snapshot()
 	g.rooms.mu.Unlock()
@@ -508,6 +543,9 @@ func (g *Gateway) streamRoom(w http.ResponseWriter, r *http.Request) {
 		g.rooms.mu.Lock()
 		if cur, ok := g.rooms.rooms[code]; ok {
 			delete(cur.subs, ch)
+		}
+		if g.rooms.streamsBy[addr]--; g.rooms.streamsBy[addr] == 0 {
+			delete(g.rooms.streamsBy, addr)
 		}
 		g.rooms.mu.Unlock()
 	}()
