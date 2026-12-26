@@ -1650,5 +1650,67 @@ func TestChatRooms(t *testing.T) {
 	}
 }
 
+// roomReads is how often one address may read Co-Create rooms in a minute (#373).
+const roomReads = 300
+
+// TestChatRoomStreamRefused: the address has one room read left when the page joins, so the page
+// reads the room and the gateway refuses its stream. An EventSource that is refused stays closed,
+// so the room bar says that live updates stopped and how to get them back. A post still goes
+// through, and the room bar keeps saying so.
+func TestChatRoomStreamRefused(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startChatSiteWith(t, func(h http.Handler) http.Handler { return h })
+	var k struct {
+		Key string `json:"key"`
+	}
+	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": "refused stream"}, nil, &k)
+	var rm struct {
+		Code string `json:"code"`
+	}
+	chatPost(t, s, "/api/rooms", map[string]string{"title": "Refused"}, map[string]string{"Authorization": "Bearer " + k.Key}, &rm)
+
+	p := newChatTab(t, chatViewport{name: "room stream refused", width: 1920, height: 1080, scale: 1})
+	p.open(s.origin + "/messenger")
+	p.wait("the room contact", `document.querySelector('.contact[data-preset="group"]').offsetParent !== null`, 5*time.Second)
+	p.click(`.contact[data-preset="group"]`)
+	p.typeInto("#room-handle", "Sev")
+	p.typeInto("#key", k.Key)
+	p.click("#key-use")
+	p.typeInto("#room-code-in", rm.Code)
+
+	for i := range roomReads - 1 {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/rooms/"+rm.Code, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("read %d: status %d", i+1, resp.StatusCode)
+		}
+	}
+	p.expect("/api/rooms/"+rm.Code+"/stream", http.StatusTooManyRequests)
+	p.click("#room-join")
+
+	const stopped = `document.querySelector("#room-meta").textContent.startsWith("Live updates stopped. Leave the room, wait a minute, then join again.")`
+	p.wait("the room bar to say live updates stopped", stopped, 5*time.Second)
+	p.send("anyone here?", false)
+	p.wait("the member list to show my post", `/#[a-z2-7]{5}/.test(document.querySelector("#room-meta").textContent)`, 10*time.Second)
+	if !p.check("the room bar after a post", stopped) {
+		t.Errorf("after a post the room bar says %q", p.text("#room-meta"))
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, pr := range p.problems {
+		t.Error(pr)
+	}
+}
+
 // roomGap is longer than the gateway's gap between one key's room posts (400 ms).
 const roomGap = 500 * time.Millisecond

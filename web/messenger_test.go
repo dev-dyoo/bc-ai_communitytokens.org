@@ -666,6 +666,25 @@ func TestChatRoomsTakeAKey(t *testing.T) {
 	}
 }
 
+// TestChatRoomLiveText: the room bar tells a stream the gateway refused, which an EventSource
+// never opens again, from one that dropped and reconnects. TestChatRoomStreamRefused in
+// test/browser walks it in Chrome.
+func TestChatRoomLiveText(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	live := chatFunc(t, js, "roomLiveText")
+	for _, want := range []string{"EventSource.CLOSED", "EventSource.CONNECTING", `"Live updates stopped. Leave the room, wait a minute, then join again."`,
+		`"Reconnecting..."`, `"Connected live"`} {
+		if !strings.Contains(live, want) {
+			t.Errorf("roomLiveText lacks %s", want)
+		}
+	}
+	for _, name := range []string{"joinRoom", "postToRoom"} {
+		if !strings.Contains(chatFunc(t, js, name), "updateRoomUI(roomLiveText());") {
+			t.Errorf("%s does not ask the stream how it is", name)
+		}
+	}
+}
+
 // TestChatCouncilSupport verifies /council fans out across online chat boxes via callBox and
 // synthesizes a consensus answer without adding extra fetch sites.
 func TestChatCouncilSupport(t *testing.T) {

@@ -6476,6 +6476,16 @@
       showButtons();
     }
 
+    // roomLiveText says how the room's stream is. The gateway can refuse a stream, for too many reads
+    // or for a room that is gone, and an EventSource never opens a refused one again.
+    function roomLiveText() {
+      const es = state.room.es;
+      if (es && es.readyState === EventSource.CLOSED) {
+        return "Live updates stopped. Leave the room, wait a minute, then join again.";
+      }
+      return es && es.readyState === EventSource.CONNECTING ? "Reconnecting..." : "Connected live";
+    }
+
     // roomNeedsKey tells a person who holds no key, in the room bar and by the key field, to get
     // one first: opening a room and posting in one take a key. It returns true when no key is held.
     function roomNeedsKey() {
@@ -6609,7 +6619,7 @@
         } catch (e) {}
       });
       es.addEventListener("error", () => {
-        updateRoomUI("Reconnecting...");
+        updateRoomUI(roomLiveText());
       });
       updateRoomUI("Connected live");
       ui.message.focus();
@@ -6650,7 +6660,7 @@
           state.room.myTag = r.data.tag; // this key's tag in this room
         }
         appendRoomMessage(r.data);
-        updateRoomUI("Connected live");
+        updateRoomUI(roomLiveText());
         return true;
       } catch (e) {
         note(groupPreset, "system", "Could not reach the room.");
