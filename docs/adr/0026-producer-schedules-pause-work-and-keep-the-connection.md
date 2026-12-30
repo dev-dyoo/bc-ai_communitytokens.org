@@ -77,11 +77,12 @@ not know (`Hub.read`).
 - A pool call hears of a pause only when every box that fits it is paused. The
   503 then gives the first time one of them is back, when one is known.
 - The card in the public API carries the schedule (declared), the status
-  `paused` and the next change. The pages do not draw the hours yet. The dashboard, the profile page and the messenger say that the box
-  is paused, and when it is back in the reader's own time zone. The shelf of
-  heroes, the leaderboard and the map's list and summary say that it is
-  paused. The map draws it dark, as it draws a box that is offline. Where
-  tabs show the boxes online or offline, a paused box is under All alone.
+  `paused` and the next change. The pages do not draw the hours yet. The
+  dashboard, the profile page and the messenger say that the box is paused,
+  and when it is back in the reader's own time zone. The shelf of heroes, the
+  leaderboard and the map's list and summary say that it is paused. The map
+  draws it dark, as it draws a box that is offline. Where tabs show the boxes
+  online or offline, a paused box is under All alone.
 - The parser lives in `internal/schedule`, apart from the agent, so ct-exec
   (ADR 0017) can use it.
 

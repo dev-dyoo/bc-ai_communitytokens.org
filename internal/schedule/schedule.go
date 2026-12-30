@@ -65,6 +65,9 @@ func Parse(spec string) (Schedule, error) {
 		rules = append(rules, text)
 	}
 	s.text = strings.Join(rules, "; ")
+	if len(s.text) > maxBytes { // it is saved and sent in this form, and read again
+		return Schedule{}, fmt.Errorf("the schedule is over %d bytes written out as %q", maxBytes, s.text)
+	}
 	s.full = s.noGap()
 	return s, nil
 }

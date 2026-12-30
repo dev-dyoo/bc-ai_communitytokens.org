@@ -83,6 +83,14 @@ func TestParseRefuses(t *testing.T) {
 	if _, err := Parse("08:00-08:00"); err == nil || !strings.Contains(err.Error(), "00:00-24:00") {
 		t.Errorf("a window of no length: %v, want 00:00-24:00 suggested", err)
 	}
+	// Written out, with its spaces, this one passes the limit: 253 bytes become 266.
+	var long string
+	for _, d := range []string{"Mo", "Tu", "We", "Th", "Fr", "Sa"} {
+		long += d + "08:00-12:00,13:00-17:00,18:00-20:00;"
+	}
+	if s, err := Parse(long + "Su10:00-12:00,14:00-16:00"); err == nil || !strings.Contains(err.Error(), "written out") {
+		t.Errorf("a schedule that grows past the limit: %q, %v", s, err)
+	}
 	at256 := strings.Repeat(" ", 256-len("22:00-07:00")) + "22:00-07:00"
 	mustParse(t, at256)
 	if _, err := Parse(" " + at256); err == nil {

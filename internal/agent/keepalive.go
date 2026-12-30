@@ -59,9 +59,9 @@ func (rl *relay) forget(model string) {
 }
 
 // refreshDue reports whether a call through /v1 for model is due a refresh: the engine is Ollama,
-// the keep-alive is above 0, the box is inside its sharing hours, and the model's last refresh or native chat is at least half the
-// keep-alive old. A refresh that is due counts from now, so calls that end together send one.
-// forwardMethod asks before the call's end frame.
+// the keep-alive is above 0, the box is inside its sharing hours, and the model's last refresh or
+// native chat is at least half the keep-alive old. A refresh that is due counts from now, so calls
+// that end together send one. forwardMethod asks before the call's end frame.
 func (rl *relay) refreshDue(model string) bool {
 	if !rl.ollama || rl.keepAlive <= 0 || rl.resting.Load() {
 		return false
