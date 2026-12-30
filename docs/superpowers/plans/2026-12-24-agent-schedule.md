@@ -217,7 +217,7 @@ func (s Schedule) String() string                    // normalized; "24/7" for t
 
 ### Task 6: End to end, docs and version
 
-**Files:** create `test/integration/schedule_test.go`; modify the design, ADR 0026, `web/security.html` (its FAQ says scheduling is planned) and `web/security_test.go`, `docs/architecture/3-components-agent.md`, `docs/windows.md`, `agent.go` and `cmd/ct-agent/main_test.go` (Version).
+**Files:** create `test/integration/schedule_test.go`; modify the design, ADR 0026, `docs/architecture/3-components-agent.md`, `docs/windows.md`, `agent.go` and `cmd/ct-agent/main_test.go` (Version).
 
 - [ ] **Step 1:** `TestScheduleEndToEnd`: a gateway and an agent on loopback. `configure --online` with a window that excludes now pauses a running agent; the API says `paused` with `schedule` and `next_change`, and a chat gets 503; `--online 24/7` brings it back and a chat is answered.
 - [ ] **Step 2:** Try the unload against Ollama on this computer: `/api/ps` lists the model before the pause and leaves it out after.

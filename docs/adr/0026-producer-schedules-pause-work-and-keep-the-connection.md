@@ -5,7 +5,8 @@
 Proposed. Amended 2026-12-24 (#229): one message carries the state with a reason, a drain uses
 it too, and the pages show a paused box. Amended 2026-12-30: the pages of
 ADR 0094 show it on the shelf of heroes, the leaderboard and the map's list
-too.
+too. Amended 2026-12-30 (#229), with the schedule built: where the schedule
+travels, what a pause unloads, and how far ahead a change is looked for.
 
 ## Context
 
@@ -34,7 +35,20 @@ not know (`Hub.read`).
   `opening_hours` syntax, such as `Mo-Fr 18:00-08:00; Sa,Su 00:00-24:00`,
   on the computer's local clock. `config.json` keeps it, and a running agent
   reads it again every 30 seconds. `enroll`, `configure` and `run` each
-  write the flag to the file, so the latest write wins.
+  write the flag to the file, so the latest write wins. `run` writes it
+  before it takes the run lock, so a second `run --online` still changes the
+  hours of the first. `configure --online` with no other setting saves the
+  hours alone. Enrolling again without the flag keeps them.
+- The agent reads the computer's time zone again at each look too, so the
+  hours follow a laptop to another zone.
+- The schedule travels in one place, `avail`, as `spec` and `zone`. The
+  gateway parses it, keeps the normalized form on the card it stores, and
+  drops one that does not read.
+- A change is looked for 15 days ahead. Daylight saving can skip the one gap
+  in a week, and the next change is then almost 14 days away.
+- When the hours end and the last call has ended, the agent asks Ollama to
+  unload the models it had Ollama keep, and leaves those another program
+  loaded. A drain unloads none.
 - Outside the schedule the agent keeps its websocket and takes no work. It
   reports its state in one field, `avail`, on the first hello of a connection
   and on a new `avail` frame: `serving` or `paused`, the reason for a pause,
@@ -62,8 +76,8 @@ not know (`Hub.read`).
   resumes with an `avail` frame or with a new connection that serves.
 - A pool call hears of a pause only when every box that fits it is paused. The
   503 then gives the first time one of them is back, when one is known.
-- The card carries the schedule (declared), the status `paused` and the next
-  change. The dashboard, the profile page and the messenger say that the box
+- The card in the public API carries the schedule (declared), the status
+  `paused` and the next change. The pages do not draw the hours yet. The dashboard, the profile page and the messenger say that the box
   is paused, and when it is back in the reader's own time zone. The shelf of
   heroes, the leaderboard and the map's list and summary say that it is
   paused. The map draws it dark, as it draws a box that is offline. Where
@@ -87,6 +101,17 @@ not know (`Hub.read`).
 - With an older gateway a paused box answers 503 itself, and its online
   hours include paused time until the gateway updates.
 - A schedule change takes up to 30 seconds to apply.
+- Anyone can read a box's hours in the public API, so they show when its
+  producer shares the computer.
+- A `ct-agent configure` from before this change drops the `online` field
+  when it saves, so going back a version opens the box all day.
+- A gateway that crashes while a box is paused leaves the box's `last_seen`
+  at the pause.
+- Windows tells the agent its offset from UTC and no zone name. There, and
+  where `/etc/localtime` is a copied file, a zone change takes a restart of
+  the agent.
+- Sharing only while the computer is idle was weighed as the next step and is
+  dropped.
 - The gateway holds every box's schedule, so setting it from the site later
   needs one new frame from gateway to agent, and this decision stands as
   written.
