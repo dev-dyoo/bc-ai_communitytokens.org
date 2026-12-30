@@ -122,7 +122,7 @@ func TestPreloadFlag(t *testing.T) {
 	var out bytes.Buffer
 	help := func() string { return strings.Join(strings.Fields(out.String()), " ") }
 	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
-		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--events json] [--config PATH]") ||
+		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N] [--online SCHEDULE] [--engine-key-fd N] [--events json] [--config PATH]") ||
 		!strings.Contains(help(), "-no-preload leave the first shared model unloaded until a call needs it") ||
 		!strings.Contains(help(), "a large model holds the computer's memory while it stays loaded") {
 		t.Errorf("run --help: exit %d\n%s", code, out.String())
@@ -180,7 +180,7 @@ func TestKeepAliveFlag(t *testing.T) {
 	var out bytes.Buffer
 	help := func() string { return strings.Join(strings.Fields(out.String()), " ") }
 	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
-		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--events json] [--config PATH]") ||
+		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N] [--online SCHEDULE] [--engine-key-fd N] [--events json] [--config PATH]") ||
 		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") ||
 		!strings.Contains(help(), "how long Ollama keeps a shared model loaded after each call") ||
 		!strings.Contains(help(), "after a call through Ollama's OpenAI-compatible API, ct-agent sends it in a short call of its own") ||
@@ -240,8 +240,8 @@ func TestRunCommands(t *testing.T) {
 		code        int
 		out, errOut string
 	}{
-		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL | --gateway ID] [--engine URL] [--model NAME] [--no-save-token] [--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]", ""},
-		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]", ""},
+		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL | --gateway ID] [--engine URL] [--model NAME] [--no-save-token] [--token-stdin | --token-fd N] [--online SCHEDULE] [--engine-key-fd N] [--json] [--config PATH]", ""},
+		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--online SCHEDULE] [--engine-key-fd N] [--json] [--config PATH]", ""},
 		{[]string{"update", "--help"}, 0, "Usage: ct-agent update [--server URL] [--check] [--no-restart] [--json] [--config PATH]", ""},
 		{[]string{"recommend", "--help"}, 0, "Usage: ct-agent recommend [--modality NAME] [--json] [--config PATH]", ""},
 		{[]string{"gateways", "--help"}, 0, "Usage: ct-agent gateways [--json] [--config PATH]", ""},

@@ -104,6 +104,8 @@ type Config struct {
 	AllowTools     bool     `json:"allow_tools,omitempty"`
 	AllowEndpoints []string `json:"allow_endpoints,omitempty"`
 	VouchedOnly    bool     `json:"vouched_only,omitempty"`
+	// Online is the weekly hours the box shares in, as internal/schedule writes them. "" is always.
+	Online string `json:"online,omitempty"`
 }
 
 // TokenLinePrefix starts the one line enroll --no-save-token prints with the new box token, so the
@@ -316,6 +318,12 @@ type Env struct {
 	// VouchedOnlySet records that VouchedOnly was explicitly passed on the command line, overriding
 	// Config.VouchedOnly.
 	VouchedOnlySet bool
+	// Online is --online, the box's weekly sharing hours, and OnlineSet records that it was passed.
+	// Enroll, configure and run save it in Config.Online; "24/7" clears what is saved.
+	Online    string
+	OnlineSet bool
+	// Zone reads this computer's time zone and its IANA name, "" when it gives none; nil is localZone.
+	Zone func() (*time.Location, string)
 	// RescanEvery is how often run reads the engine's model list again and sends the gateway the
 	// models it shares now, since most engines tell no one their models changed. 0 polls nothing;
 	// ct-agent run passes 30 s unless --rescan-every says otherwise.
@@ -394,6 +402,9 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.After == nil {
 		e.After = time.After
+	}
+	if e.Zone == nil {
+		e.Zone = localZone
 	}
 	if e.WarmAfter == nil {
 		e.WarmAfter = time.After
@@ -989,6 +1000,9 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
+	if err := env.readOnline(); err != nil {
+		return err
+	}
 	if env.Gateway != "" && server != "" {
 		return event.WithCode(event.CodeUsage, errors.New("name the gateway with one of --gateway and --server"))
 	}
@@ -1153,7 +1167,8 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return err
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: picks, ShareAll: shareAll, EngineBaseURL: info.BaseURL,
-		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly}
+		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly, Online: old.Online}
+	env.setOnline(&cfg)
 	if env.NoSaveToken {
 		cfg.Token, cfg.TokenFromSupervisor = "", true
 	}
@@ -1175,10 +1190,14 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 
 // Configure updates the saved engine address and shared model for an already-enrolled box without
 // burning a new enrollment code. Server, box name and box token stay unchanged; the next ct-agent
-// run sends the refreshed hardware, engine and model card to the gateway in its opening hello.
+// run sends the refreshed hardware, engine and model card to the gateway in its opening hello. With
+// --online and no other setting it saves the hours alone and reads no engine.
 func Configure(ctx context.Context, env Env, model string) error {
 	env, err := env.withDefaults()
 	if err != nil {
+		return err
+	}
+	if err := env.readOnline(); err != nil {
 		return err
 	}
 	cfg, err := LoadConfig(env.ConfigPath)
@@ -1188,6 +1207,14 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if cfg.Box == "" || (cfg.Token == "" && !cfg.TokenFromSupervisor) || cfg.Server == "" {
 		return event.WithCode(event.CodeConfigInvalid,
 			fmt.Errorf("%s lacks a box, token or server: enroll again from %s", env.ConfigPath, enrollPage(cfg.Server)))
+	}
+	if env.onlineAlone(model) {
+		env.setOnline(&cfg)
+		if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+			return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+		}
+		env.report(&event.Configured{Box: cfg.Box, Config: env.ConfigPath, HoursAlone: true})
+		return nil
 	}
 	found, err := detectEngine(ctx, env, model)
 	if err != nil {
@@ -1253,6 +1280,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if env.VouchedOnlySet || env.VouchedOnly {
 		cfg.VouchedOnly = env.VouchedOnly
 	}
+	env.setOnline(&cfg)
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
@@ -1384,6 +1412,7 @@ func Status(ctx context.Context, env Env) error {
 	}, false) {
 		env.printf("%s\n", line)
 	}
+	env.printHours(cfg)
 	switch {
 	case badAddress:
 		env.printf("Engine: %v\n", engineErr)
@@ -1446,6 +1475,9 @@ func Run(ctx context.Context, env Env) error {
 	if err != nil {
 		return err
 	}
+	if err := env.readOnline(); err != nil {
+		return err
+	}
 	cfg, err := LoadConfig(env.ConfigPath)
 	if err != nil {
 		return err
@@ -1460,6 +1492,18 @@ func Run(ctx context.Context, env Env) error {
 	if cfg.Box == "" {
 		return event.WithCode(event.CodeConfigInvalid,
 			fmt.Errorf("%s lacks a box: enroll again from %s", env.ConfigPath, enrollPage(server)))
+	}
+	// The hours go in the file before the lock is asked for, so an open run takes up those of a run that
+	// ends here, and before a supervisor's token is in cfg, which the file must not hold.
+	if env.OnlineSet {
+		env.setOnline(&cfg)
+		if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+			return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+		}
+	}
+	if _, err := savedHours(cfg); err != nil {
+		return event.WithCode(event.CodeConfigInvalid,
+			fmt.Errorf("%s: %w; set the hours again with ct-agent configure --online", env.ConfigPath, err))
 	}
 	supervised := env.Token != ""
 	switch {
@@ -1907,6 +1951,7 @@ func (r *runner) reload(ctx context.Context) error {
 	}
 	was := r.cfg // takes the new fields one kind at a time; once it equals cfg, that kind is all that changed
 	was.Server, was.Token, was.TokenFromSupervisor = cfg.Server, cfg.Token, cfg.TokenFromSupervisor
+	was.Online = cfg.Online // the open connection's own poll follows the hours
 	if slices.Equal(was.Models, cfg.Models) {
 		was.Models = cfg.Models // [] and null both share no model, and DeepEqual tells them apart
 	}
