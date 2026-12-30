@@ -80,8 +80,8 @@ descriptor N at each start.
 
 enroll, configure and run take --online SCHEDULE, the weekly hours the box shares in, on this
 computer's clock: "22:00-07:00", or "Mo-Fr 18:00-08:00; Sa,Su 00:00-24:00". Outside them the box stays
-connected, takes no calls and shows as paused, and its card shows the hours. --online 24/7 clears
-them. ct-agent configure --online changes them while the agent runs.
+connected, takes no calls and shows as paused. Anyone can read the hours in the box's public card,
+at /api/boxes. --online 24/7 clears them. ct-agent configure --online changes them while the agent runs.
 
 enroll, configure and run take --engine-key-fd N: a supervisor whose engine wants a key passes it
 on the first line of inherited descriptor N. ct-agent sends it as a bearer
@@ -221,7 +221,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.BoolVar(allowTools, "allow-tools", false, "allow client-side OpenAI tool-calling fields (tools, tool_choice, functions, function_call); off by default")
 		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions,videos, or all)")
 		fs.StringVar(online, "online", "", "the box's weekly sharing `hours` on this computer's clock, such as \""+schedule.Example+"\"; "+
-			"outside them it takes no calls, its card shows them, and 24/7 clears them")
+			"outside them it takes no calls, its public card in the API holds them, and 24/7 clears them")
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
 	}
 	tokenStdin, tokenFD, noSaveToken := new(bool), new(int), new(bool)

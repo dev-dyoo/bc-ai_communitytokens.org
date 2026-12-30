@@ -291,7 +291,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | A box the steward switched off (`ct-gateway admin box-off NAME`) | from that moment the box host and the pool send it no new call and no call that was waiting for a slot, and such a call to its box host gets 503 "box offline" with a 503 ledger row; a call already running goes on until it ends or the connection closes. Its connection closes at the next heartbeat, within 15 s, and each reconnect gets 503 "box switched off by the gateway steward", which ct-agent tries again after 1, 2, 4 ... up to 30 s. The card stays, offline, and the ledger keeps its rows. `box-on NAME` lets the next try in (ADR 0036) | `internal/gateway/admin.go`; `internal/gateway/hub.go`; `internal/gateway/proxy.go`; `internal/gateway/unified.go` |
 | Each frame written to an agent | 10 s | `internal/gateway/hub.go:110` |
 | Cards from one connection | the first `hello` always sets the card; a later one replaces it at most once every 10 s | `internal/gateway/hub.go:62`, `:110`, `:287-317`, `:513-516` |
-| `avail` frames from one connection | 10 a minute; one more closes the connection. A return time that is past or more than 8 days ahead is dropped | `internal/gateway/avail.go` |
+| `avail` frames from one connection | 10 a minute; one more closes the connection. A return time that is past or more than 15 days ahead is dropped | `internal/gateway/avail.go` |
 | Hardware figures on a card | memory 0 to 16,384 GB and GPU cores 0 to 1,024; a figure outside that is stored as 0, and the pages show it blank | `internal/gateway/api.go:666-688`; `internal/gateway/hub.go:292-297` |
 
 ### Per shared browser tab (gateway)

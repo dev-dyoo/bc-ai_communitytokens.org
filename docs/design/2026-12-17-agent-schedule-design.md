@@ -206,7 +206,7 @@ imports nothing from the agent:
   the row of the one after it.
 - `ServeAgent` reads `avail` from the first hello. It opens a connection row
   only for a serving box.
-- `until` is dropped when it is past or more than 8 days ahead.
+- `until` is dropped when it is past or more than 15 days ahead.
 - `Hub.read` handles `avail` and applies each one at once: the state,
   `until`, and the schedule on the card (in memory and in `card_json`). An
   `avail` that repeats the state writes no connection row. An honest agent

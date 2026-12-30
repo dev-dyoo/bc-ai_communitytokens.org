@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/schedule"
 )
 
 // ErrPaused is the error of a call to a box that is connected and takes no new work.
@@ -23,9 +25,14 @@ func (e *pausedError) Error() string { return ErrPaused.Error() }
 func (e *pausedError) Unwrap() error { return ErrPaused }
 
 const (
-	availPerMinute = 10                 // an agent sends a few avail frames a day; more in a minute ends the connection
-	availAhead     = 8 * 24 * time.Hour // a week's schedule changes within 7 days, and clocks differ
+	availPerMinute = 10 // an agent sends a few avail frames a day; more in a minute ends the connection
+	// availAhead is how far off a change may be. Daylight saving can skip the one gap of a week's
+	// schedule, and the next is then almost 14 days away; clocks differ.
+	availAhead = 15 * 24 * time.Hour
 )
+
+// zoneRE is the form of a schedule's zone: an IANA name, or an offset from UTC.
+var zoneRE = regexp.MustCompile(`^[A-Za-z0-9_+:/-]{1,64}$`)
 
 // tooManyAvailsReason is why the hub closes a connection that sends more than availPerMinute.
 var tooManyAvailsReason = fmt.Sprintf("the agent sent more than %d avail frames in a minute", availPerMinute)
@@ -55,6 +62,20 @@ func availabilityOf(a *proto.Avail, now time.Time) (v availability, ok bool) {
 		v.until = a.Until.UTC()
 	}
 	return v, true
+}
+
+// scheduleOf is the sharing hours a gives, normalized, for the box's public card: nil when it gives
+// none, when they leave no gap, and when the hours or the zone do not read. The state a gives applies
+// all the same.
+func scheduleOf(a *proto.Avail) *proto.ScheduleInfo {
+	if a == nil || a.Schedule == nil || !zoneRE.MatchString(a.Schedule.Zone) {
+		return nil
+	}
+	s, err := schedule.Parse(a.Schedule.Spec)
+	if err != nil || s.Always() {
+		return nil
+	}
+	return &proto.ScheduleInfo{Spec: s.String(), Zone: a.Schedule.Zone}
 }
 
 // Serving reports whether box is connected and takes new work.
@@ -97,9 +118,10 @@ func (b *boxState) turnAway() {
 	})
 }
 
-// setAvail applies an avail frame from ac to its box. The connection rows count the time a box
-// serves, so a pause closes ac's row and a resume opens one. A frame from a connection the box no
-// longer uses counts for nothing. Only ac's reader calls it.
+// setAvail applies an avail frame from ac to its box: its state, and its sharing hours, which go on the
+// card at once. The connection rows count the time a box serves, so a pause closes ac's row and a
+// resume opens one. A frame from a connection the box no longer uses counts for nothing. Only ac's
+// reader calls it.
 func (h *Hub) setAvail(ctx context.Context, ac *agentConn, a *proto.Avail) {
 	v, ok := availabilityOf(a, h.now())
 	if !ok {
@@ -118,7 +140,18 @@ func (h *Hub) setAvail(ctx context.Context, ac *agentConn, a *proto.Avail) {
 		b.loaded = nil
 		b.turnAway()
 	}
+	var card *proto.Card // the card to save, when the hours on it changed
+	if hours := scheduleOf(a); b.card != nil && !sameSchedule(b.card.Schedule, hours) {
+		c := *b.card // a stored card is never changed
+		c.Schedule = hours
+		b.card, card = &c, &c
+	}
 	h.mu.Unlock()
+	if card != nil {
+		if err := h.saveCard(ctx, ac.box, card); err != nil {
+			log.Printf("box %s: saving its hours: %v", ac.box, err)
+		}
+	}
 	switch {
 	case v.paused && !was:
 		h.logf("box %s: paused", ac.box)
@@ -128,6 +161,10 @@ func (h *Hub) setAvail(ctx context.Context, ac *agentConn, a *proto.Avail) {
 		h.logf("box %s: serving again", ac.box)
 		h.openRow(ctx, ac)
 	}
+}
+
+func sameSchedule(a, b *proto.ScheduleInfo) bool {
+	return a == b || a != nil && b != nil && *a == *b
 }
 
 // resumeIf notes on b, which is box, whether it is paused, and ends its rests in the pool when it was

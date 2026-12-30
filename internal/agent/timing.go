@@ -56,6 +56,13 @@ func callOf(ctx context.Context) *callRecord {
 	return tm
 }
 
+// closed reports whether an end or error frame went out for the call.
+func (tm *callRecord) closed() bool {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return tm.last != ""
+}
+
 // note keeps what f says of the call: the head's status, and the end or error that closed it.
 func (tm *callRecord) note(f proto.Frame) {
 	tm.mu.Lock()

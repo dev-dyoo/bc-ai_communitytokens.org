@@ -573,7 +573,8 @@ func TestAvailLimits(t *testing.T) {
 	}{
 		{"an hour ahead", now.Add(time.Hour), true},
 		{"a week and an hour ahead", now.Add(7*24*time.Hour + time.Hour), true},
-		{"nine days ahead", now.Add(9 * 24 * time.Hour), false},
+		{"14 days ahead", now.Add(14 * 24 * time.Hour), true}, // a week's one gap that daylight saving skips
+		{"16 days ahead", now.Add(16 * 24 * time.Hour), false},
 		{"in the past", now.Add(-time.Minute), false},
 	} {
 		a := e.connectAvail("box-one", en.token, true, &card, availOf(proto.StatePaused, proto.ReasonDrain, tc.until))

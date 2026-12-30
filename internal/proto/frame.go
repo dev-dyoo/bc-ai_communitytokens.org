@@ -55,6 +55,15 @@ type Avail struct {
 	State  string     `json:"state"`            // StateServing or StatePaused
 	Reason string     `json:"reason,omitempty"` // why it is paused: one of the Reason constants
 	Until  *time.Time `json:"until,omitempty"`  // when the state changes next, in UTC, when the agent knows
+	// Schedule is the weekly hours the producer set, nil when they set none. The gateway puts them on
+	// the box's public card.
+	Schedule *ScheduleInfo `json:"schedule,omitempty"`
+}
+
+// ScheduleInfo is a box's weekly sharing hours, on the clock of the producer's computer.
+type ScheduleInfo struct {
+	Spec string `json:"spec"` // as internal/schedule writes them
+	Zone string `json:"zone"` // the clock's IANA zone, or its offset from UTC, such as -07:00
 }
 
 // The values of Avail.State. A gateway leaves the state as it is for any other.
@@ -63,9 +72,12 @@ const (
 	StatePaused  = "paused"
 )
 
-// ReasonDrain is why a box is paused, on Avail.Reason, or why a call was ended, on Frame.Reason: the
-// agent is stopping. A paused box with a reason the gateway does not know is paused all the same.
-const ReasonDrain = "drain"
+// Why a box is paused, on Avail.Reason, or why a call was ended, on Frame.Reason. A paused box with a
+// reason the gateway does not know is paused all the same.
+const (
+	ReasonDrain    = "drain"    // the agent is stopping
+	ReasonSchedule = "schedule" // the producer's sharing hours are over
+)
 
 // Notice is a gateway-to-agent message explaining an available update, an unsupported agent
 // version, or another operator notice so box providers and supervisors know why a node cannot
@@ -176,6 +188,9 @@ type Card struct {
 	// VouchedOnly reports whether the producer restricts callers to peer-vouched keys or active
 	// enrolled box owners. Default false (open to every valid key).
 	VouchedOnly bool `json:"vouched_only,omitempty"`
+	// Schedule is the box's sharing hours on the card the gateway stores, from Avail.Schedule. An
+	// agent sends none here, and the gateway drops one that comes.
+	Schedule *ScheduleInfo `json:"schedule,omitempty"`
 }
 
 type Hardware struct {

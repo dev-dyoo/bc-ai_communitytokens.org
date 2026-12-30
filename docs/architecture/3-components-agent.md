@@ -344,11 +344,11 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 | `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}`, with the engine's `Retry-After` when the status is 503 or 429 and the value is whole seconds (`proto.RetryAfter`) | `internal/agent/agent.go:2461-2470`; `internal/agent/ollama_native.go:906`, `:924-927`; `internal/proto/frame.go:305-316` |
 | `body` | agent to gateway | `id`, `b` | `internal/agent/agent.go:1816`; `internal/agent/ollama_native.go:976` |
 | `end` | agent to gateway | `id`; `timing` when the request reached the engine: `engine_sent_ms` and `engine_first_byte_ms`, milliseconds from the `req` frame's arrival to the request sent to the engine and to the first byte of the engine's answer body, on the agent's clock. A refusal the agent answers itself ends without `timing`, and so does every `end` from an agent before this field (ADR 0035) | `internal/agent/agent.go:1914`; `internal/agent/ollama_native.go:1013`; `internal/agent/timing.go:31-36`, `:51-66` |
-| `error` | agent to gateway | `id`, `e`: `engine unavailable`, `engine stopped mid-answer`, or `engine sent an answer ct-agent cannot read` | `internal/agent/agent.go:1686`; `internal/agent/ollama_native.go:983`, `:934` |
+| `error` | agent to gateway | `id`, `e`: `engine unavailable`, `engine stopped mid-answer`, or `engine sent an answer ct-agent cannot read`; or `the box's sharing hours are over`, with `reason` `schedule`, for a call the agent ended after its hours | `internal/agent/agent.go:1686`; `internal/agent/ollama_native.go:983`, `:934` |
 | `cancel` | gateway to agent | `id` | `internal/agent/agent.go:1454-1460` |
 | `ping` | both ways | `t` | `internal/agent/agent.go:1404`, `:1428` |
 | `pong` | both ways | `t` | `internal/agent/agent.go:1433` |
-| `avail` | agent to gateway | `avail`: `state` (`serving` or `paused`), optional `reason` and `until`. A drain sends `paused` with the reason `drain` before it refuses a call (ADR 0026) | `internal/agent/avail.go` |
+| `avail` | agent to gateway | `avail`: `state` (`serving` or `paused`), optional `reason` (`schedule` or `drain`), `until` and `schedule` (`spec`, `zone`). With sharing hours the first `hello` carries it too. A pause and a drain send `paused` before the agent refuses a call (ADR 0026) | `internal/agent/avail.go` |
 | `loaded` | agent to gateway | `loaded`: the shared models Ollama has loaded, in card order, left out when none is; on Ollama, at each connection's start and whenever the list changes | `internal/agent/warm.go:134-139` |
 
 The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the agent does not handle are ignored (`internal/agent/agent.go:1427-1461`).

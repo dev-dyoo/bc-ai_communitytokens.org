@@ -715,6 +715,8 @@ type cardView struct {
 	Status      string `json:"status"`       // the box's: online, paused or offline
 	// NextChange is when the status changes next, as the agent said; null when unknown or offline.
 	NextChange *time.Time `json:"next_change"`
+	// Schedule is the weekly hours the producer set, on their computer's clock; null when they set none.
+	Schedule *proto.ScheduleInfo `json:"schedule"`
 	// EnrolledAt is when the box joined, as its row among the founding players has it. A box that
 	// enrolls again keeps it.
 	EnrolledAt time.Time `json:"enrolled_at"`
@@ -1095,7 +1097,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name}, Models: modelsOf(c.Models),
-		Capabilities: caps, AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly,
+		Capabilities: caps, AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly, Schedule: c.Schedule,
 		Usage: totalsOf(t), Badges: badgeViews(b.Name, as), ModalityStickers: stickerViews(caps), Test: isTest(b.Name)}
 	v.Usage.Box = ""
 	v.Status, v.NextChange = g.hub.state(b.Name)
@@ -1847,8 +1849,8 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 	return v, nil
 }
 
-// boxEventsServed is how long /api/activity serves a box_online or box_offline event, so the
-// journal publishes no producer's schedule.
+// boxEventsServed is how long /api/activity serves a box_online or box_offline event, so the journal
+// shows no habits of a producer who set no hours. Hours a producer sets are on the card (cardView).
 const boxEventsServed = 24 * time.Hour
 
 // Activity events. Every event has id, ts and kind; box events add the box and its declared

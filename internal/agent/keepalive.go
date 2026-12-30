@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -58,11 +59,11 @@ func (rl *relay) forget(model string) {
 }
 
 // refreshDue reports whether a call through /v1 for model is due a refresh: the engine is Ollama,
-// the keep-alive is above 0, and the model's last refresh or native chat is at least half the
+// the keep-alive is above 0, the box is inside its sharing hours, and the model's last refresh or native chat is at least half the
 // keep-alive old. A refresh that is due counts from now, so calls that end together send one.
 // forwardMethod asks before the call's end frame.
 func (rl *relay) refreshDue(model string) bool {
-	if !rl.ollama || rl.keepAlive <= 0 {
+	if !rl.ollama || rl.keepAlive <= 0 || rl.resting.Load() {
 		return false
 	}
 	rl.keptMu.Lock()
@@ -80,19 +81,42 @@ func (rl *relay) refreshDue(model string) bool {
 // while the preloaded model sits idle (warm.go). A refresh that fails prints one status line and
 // changes nothing else; one that a stop or a dropped connection cuts short prints none.
 func (rl *relay) refresh(ctx context.Context, model string) {
-	rl.ask(ctx, model, refreshWait, "keep it loaded", "asked Ollama to keep it loaded for "+spoken(rl.keepAlive))
+	rl.ask(ctx, model, rl.keepAlive, refreshWait, "keep it loaded", "asked Ollama to keep it loaded for "+spoken(rl.keepAlive))
 }
 
-// ask sends Ollama POST /api/generate with model and the keep-alive and no prompt, within wait,
+// unloadKept asks Ollama to unload each model that is loaded for the agent's own keep-alive, once the
+// box's sharing hours are over. A call within half a keep-alive of the last one the agent sent goes
+// without (refreshDue) and restarts it at Ollama, so one can last a keep-alive and a half. A model
+// loaded after that is another program's, and stays.
+func (rl *relay) unloadKept(ctx context.Context) {
+	rl.keptMu.Lock()
+	var models []string
+	for m, at := range rl.keptAt {
+		if rl.now().Sub(at) < rl.keepAlive*3/2 {
+			models = append(models, m)
+		} else {
+			delete(rl.keptAt, m)
+		}
+	}
+	rl.keptMu.Unlock()
+	slices.Sort(models)
+	for _, m := range models {
+		if rl.ask(ctx, m, 0, refreshWait, "unload it", "asked Ollama to unload it until the sharing hours begin again") {
+			rl.forget(m)
+		}
+	}
+}
+
+// ask sends Ollama POST /api/generate with model, the keep-alive keep and no prompt, within wait,
 // and prints one line with the model's name: done when Ollama answers 200, else that asking it to
-// do what failed. It reports false, and prints nothing, when ctx ended first: a stop or a dropped
-// connection cut the call short. A model a rescan withdrew gets no such call: Ollama may pass it on
-// to another computer now (ADR 0103).
-func (rl *relay) ask(ctx context.Context, model string, wait time.Duration, what, done string) bool {
+// do what failed. It reports false, and prints nothing, when ctx ended first: a stop, a dropped
+// connection or a change of the sharing hours cut the call short. A model a rescan withdrew gets no
+// such call, an unload included: Ollama may pass it on to another computer now (ADR 0103).
+func (rl *relay) ask(ctx context.Context, model string, keep, wait time.Duration, what, done string) bool {
 	if !rl.isShared(model) {
 		return false
 	}
-	status, err := rl.askToKeep(ctx, model, wait)
+	status, err := rl.askToKeep(ctx, model, keep, wait)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return false
@@ -107,11 +131,11 @@ func (rl *relay) ask(ctx context.Context, model string, wait time.Duration, what
 }
 
 // askToKeep sends the call ask describes and returns Ollama's status. Ollama loads the model
-// when it is not loaded, answers once it is, and keeps it for the keep-alive.
-func (rl *relay) askToKeep(ctx context.Context, model string, wait time.Duration) (int, error) {
+// when it is not loaded, answers once it is, and keeps it for keep. With 0 it unloads the model.
+func (rl *relay) askToKeep(ctx context.Context, model string, keep, wait time.Duration) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	b, _ := json.Marshal(refreshRequest{Model: model, KeepAlive: rl.keepAlive.String()})
+	b, _ := json.Marshal(refreshRequest{Model: model, KeepAlive: keep.String()})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rl.base+"/api/generate", bytes.NewReader(b))
 	if err != nil {
 		return 0, err

@@ -89,6 +89,7 @@
       "node_kind": "dedicated",
       "queue": 0,
       "slots": 2,
+      "schedule": null,
       "status": "online",
       "test": false,
       "usage": {
@@ -213,6 +214,7 @@
           "node_kind": "dedicated",
           "queue": 0,
           "slots": 2,
+          "schedule": null,
           "status": "online",
           "test": false,
           "usage": {
@@ -306,6 +308,7 @@
           "node_kind": "dedicated",
           "queue": 0,
           "slots": 2,
+          "schedule": null,
           "status": "offline",
           "test": false,
           "usage": {

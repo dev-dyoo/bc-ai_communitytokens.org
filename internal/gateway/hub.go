@@ -345,7 +345,8 @@ func (h *Hub) snapshots(paused bool) []boxSnapshot {
 // what a computer can have (plausibleHardware). The hello that opens a connection always sets the
 // card (opening is true); a later hello sets it only CardEvery or more after the box's card was
 // last set, and is dropped otherwise, so an agent cannot keep the one database connection busy
-// writing cards.
+// writing cards. The box's sharing hours come from its avail frames alone (setAvail), so a later hello
+// leaves those on the card as they are.
 func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bool) {
 	card := *c
 	card.Hardware = plausibleHardware(card.Hardware)
@@ -360,17 +361,27 @@ func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bo
 		h.mu.Unlock()
 		return
 	}
+	if !opening {
+		card.Schedule = nil
+		if b.card != nil {
+			card.Schedule = b.card.Schedule
+		}
+	}
 	b.card, b.cardAt = &card, now
 	h.mu.Unlock()
-	js, err := json.Marshal(&card)
-	if err == nil {
-		err = h.st.SetBoxCard(ctx, box, string(js))
-	}
-	if err != nil {
+	if err := h.saveCard(ctx, box, &card); err != nil {
 		log.Printf("box %s: saving card: %v", box, err)
 		return
 	}
 	h.checkBox(ctx, box) // the card may report a GPU
+}
+
+func (h *Hub) saveCard(ctx context.Context, box string, card *proto.Card) error {
+	js, err := json.Marshal(card)
+	if err != nil {
+		return err
+	}
+	return h.st.SetBoxCard(ctx, box, string(js))
 }
 
 // computerIDRE is the form of the id that ct-agent sends of its computer (proto.Frame.ComputerID).
@@ -602,6 +613,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		h.logf("box %s: refused unsupported ct-agent %q (min %s)", box.Name, hello.Card.AgentVersion, h.MinAgentVersion)
 		return
 	}
+	hello.Card.Schedule = scheduleOf(hello.Avail)
 	h.setCard(ctx, box.Name, hello.Card, true)
 	h.setComputer(ctx, box, hello.ComputerID)
 	welcome := proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}
