@@ -36,6 +36,10 @@ clearer than before, put the old one back.
 **5. Stay true.** Promise what is built, leave out praise of ourselves, and give a limit as plainly as a feature. The page
 that opens a visitor's email app is called "Message": "Messages" would promise an inbox.
 
+**A question is one that a person would ask,** and the answer talks to them: "Is it right for my child?" When it asks two
+things, the short answer has both. A bare "It is not." shuts the door: "Community Tokens is not a cryptocurrency" says
+the same and goes on.
+
 ## Word list
 
 `TestVoice` in `web/voice_test.go` fails on the words in the middle.

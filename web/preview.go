@@ -249,5 +249,5 @@ func withPreview(r *http.Request, page file, path string) file {
 		}
 		s.own = &p
 	}
-	return newFile(WithVisits(r, tagged(page.body, s.own.Tags(s.site))), page.ctype).pack()
+	return newFile(WithVisits(r, tagged(withRates(r, page.body), s.own.Tags(s.site))), page.ctype).pack()
 }

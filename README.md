@@ -43,6 +43,16 @@ AI models on computers that people share think for all seven. Press a picture to
 
 Books and pictures stand on the shelves too. **[See the whole Showcase](https://communitytokens.org/showcase)**, or [put your own work there](https://communitytokens.org/showcase#add).
 
+## Like what you see?
+
+<p align="center">
+  <a href="https://github.com/economyofwisdom/communitytokens.org"><img src="docs/img/give-a-star.webp" width="300" alt="Give a star: a smiling pixel star on a blue button"></a>
+  <a href="https://communitytokens.org/donate"><img src="web/img/donate/donate-button-880.webp" width="300" alt="Donate: two hands hold a heart with a green sprout, over the skyline of a city"></a>
+</p>
+
+- **Give a star.** Press **Star** at the top of this page, beside the project's name. On a phone it stands under the name. A star is free, takes a GitHub account, and helps other people to find us.
+- **Donate.** Donations help to pay for running Community Tokens, which stays free for everybody.
+
 ## How it works
 
 <table>

@@ -103,3 +103,20 @@ func TestReadmeShelf(t *testing.T) {
 		}
 	}
 }
+
+// TestReadmeHelp: the README says how to give a star and leads to the donation page, below the first screen.
+func TestReadmeHelp(t *testing.T) {
+	first, rest, _ := strings.Cut(readmeText(t), "\n## ")
+	for _, want := range []string{
+		`<a href="https://github.com/economyofwisdom/communitytokens.org"><img src="docs/img/give-a-star.webp"`,
+		`<a href="https://communitytokens.org/donate"><img src="web/img/donate/donate-button-880.webp"`,
+		"Press **Star**",
+	} {
+		if !strings.Contains(rest, want) {
+			t.Errorf("README.md lacks %s", want)
+		}
+		if strings.Contains(first, want) {
+			t.Errorf("README.md has %s before its first heading", want)
+		}
+	}
+}

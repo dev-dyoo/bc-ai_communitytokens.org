@@ -109,8 +109,7 @@ func TestBrowserNodeAndRecentFeaturesE2E(t *testing.T) {
 	// Confirm /dashboard now reflects Calls: 1, Tokens: 16, aggregate tab count, and aggregate tokens_all.
 	p.do("reopen /dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 	waitText("#dash-bn-list", "Calls: 1 · Tokens: 16")
-	waitText("#dash-bn-summary", "Online now: 1 · Tabs added all time: 1")
-	waitText(`[data-stat="browser_tabs_text"]`, "+ 1/1 tab")
+	waitText("#dash-bn-summary", "Online now: 1")
 	waitText(`[data-stat="tokens_all"]`, "16")
 
 	// 5. Open /leaderboard: verify player hero links are crisp white (never blue-on-blue).

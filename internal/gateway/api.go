@@ -354,7 +354,21 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if r.URL.Path == "/faq" {
+		r = g.allowing(r)
+	}
 	g.Site.ServeHTTP(w, web.Nowhere(web.At(r, g.baseURL()), g.notFound))
+}
+
+// allowing is r with the limits of a key, for a page that says them. While they cannot be read the page leaves
+// them out.
+func (g *Gateway) allowing(r *http.Request) *http.Request {
+	perMin, perDay, err := g.proxy.rateLimits(context.WithoutCancel(r.Context()))
+	if err != nil {
+		log.Printf("rate limit setting: %v", err)
+		return r
+	}
+	return web.Allowing(r, grouped(int64(perMin)), grouped(int64(perDay)))
 }
 
 // SetOrigin sets the site's public URL: http or https on the gateway's domain, with an optional

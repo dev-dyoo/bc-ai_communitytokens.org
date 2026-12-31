@@ -36,8 +36,10 @@ book is open at a time.
   through which the style sheet steps. The first frame tells the idea, and whoever takes no motion sees that one. The 29
   pictures weigh 78 KB. The scripts in `docs/art/faq/` draw them. A page may cut 14 of the 160 dots on each side, and the
   drawings keep nothing there that matters.
-- **The page writes no figure that a gateway sets.** The limits of a key come from `/api/site`, and the address for programs
-  gets the page's own host, since the same page stands on every gateway (ADR 0062).
+- **The page's file holds no figure that a gateway sets,** since the same page stands on every gateway (ADR 0062). Each
+  gateway writes the limits of its keys into the answer as it sends the page, so whoever has no script and a search
+  engine read them too (`TestFAQRateLimits`). When it cannot read them, the script asks `/api/site`. The address for
+  programs gets the page's own host.
 - **The source of each answer stands above it** in `web/faq.html`, in a comment that the site does not send. Whoever
   changes a fact there changes the answer in the same pull request. `TestFAQMemory` holds the sizes of models to the
   catalogue.

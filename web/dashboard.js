@@ -198,13 +198,9 @@ function main(handed, takeKey) {
     window.CTFrame.awake(s.boxes_online); // the count in the taskbar is the one on the page
     stat("boxes_online", n(s.boxes_online));
     stat("boxes_total_text", finite(s.boxes_total) ? "of " + num(s.boxes_total) + " enrolled" : "");
-    stat("browser_tabs_text", finite(s.browser_tabs_online) && finite(s.browser_tabs_all)
-      ? "+ " + num(s.browser_tabs_online) + "/" + num(s.browser_tabs_all) + (s.browser_tabs_all === 1 ? " tab" : " tabs")
-      : "");
-    const bnSummary = $("dash-bn-summary");
-    if (bnSummary && finite(s.browser_tabs_online) && finite(s.browser_tabs_all)) {
-      setText(bnSummary, "Online now: " + num(s.browser_tabs_online) + " · Tabs added all time: " + num(s.browser_tabs_all));
-    }
+    const tabs = finite(s.browser_tabs_online) && s.browser_tabs_online > 0; // the empty shelf speaks for none
+    show("dash-bn-count", tabs);
+    setText($("dash-bn-summary"), tabs ? "Online now: " + num(s.browser_tabs_online) : "");
     stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : DASH);
     stat("memory_gb_total_text", finite(s.memory_gb_total) ? "of " + num(s.memory_gb_total) + " GB total" : "");
     stat("gpus_shared", n(s.gpus_shared));
