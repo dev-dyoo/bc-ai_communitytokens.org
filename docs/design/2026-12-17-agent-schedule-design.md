@@ -1,6 +1,6 @@
 # Producer schedules for ct-agent
 
-Status: proposed, for review. ADR 0026 records the decision. The work comes in
+Status: built, for review. ADR 0026 records the decision. The work comes in
 two pull requests (`docs/superpowers/plans/2026-12-24-agent-schedule.md`): the
 first lets a connected box say that it takes no new work, and a drain uses it;
 the second adds the schedule.
@@ -115,6 +115,8 @@ Mo-Th 19:00-07:00; Fr 17:00-24:00; Sa 00:00-24:00; Su 00:00-20:00
 - `24/7` means always. Anything outside the subset is refused with a message
   that quotes the part it could not read and gives an example. Months,
   holidays, `off`, week numbers and sunrise times are outside the subset.
+- A window whose start equals its end is refused, with `00:00-24:00` as the
+  suggestion. So is a schedule over 256 bytes.
 - The schedule runs on the computer's local clock and time zone. Daylight
   saving changes follow the zone: a window that starts at 02:30 on the night
   the clock skips 02:00 to 03:00 starts at 03:00.
@@ -124,7 +126,10 @@ imports nothing from the agent:
 
 - `Parse(spec string) (Schedule, error)`
 - `(Schedule) At(t time.Time) (open bool, next time.Time)`: the state at `t`
-  in `t`'s location, and when it next changes. `next` is zero for `24/7`.
+  in `t`'s location, and when it next changes, looked for 15 days ahead. `next`
+  is zero for `24/7` and when that range holds no change. A week with one gap,
+  Sunday 02:00 to 03:00, loses it on the night the clocks go forward, so the
+  next change can be almost 14 days away.
 - `(Schedule) String() string`: the normalized form, which is what the agent
   saves and reports.
 
@@ -134,13 +139,18 @@ imports nothing from the agent:
   three writes it to `config.json` as `"online"` (an `OnlineSet` field on
   `Env` records that it was passed). `--online 24/7` clears a saved
   schedule. A box with no schedule serves whenever it runs, as today.
+  Enrolling again without the flag keeps the saved schedule.
+- `configure --online` with no other setting saves the hours alone. It reads no
+  engine and picks no model, so it works with the engine off. With another
+  setting it runs in full and saves the hours too.
 - **`config.json` is the one source of the schedule.** `run` lays
   `--allow-tools` and `--vouched-only` over the file in memory and saves
   neither (`agent.go:1197-1200`, `1224-1227`); only `Enroll` and `Configure`
   call `SaveConfig`. A schedule held that way would lose to the 30-second
   poll below, which reads the file: `run --online "22:00-07:00"` with
   nothing saved would serve all day after 30 seconds. So `run --online`
-  writes the schedule to `config.json` before the runner starts, and the
+  writes the schedule to `config.json` before it takes the run lock, so it
+  counts beside an agent that already runs, and the
   latest write wins: a later `configure --online` replaces it, and the
   running agent applies that within 30 seconds. A `run` without `--online`
   leaves the saved schedule as it is.
@@ -151,15 +161,19 @@ imports nothing from the agent:
   takes effect on a running box within 30 seconds. A poll works on every OS
   ct-agent builds for; SIGHUP has no Windows equivalent. The read takes the
   schedule only: a changed token, engine or model list keeps today's rules
-  (`runner.reload`).
+  (`runner.reload`). A file that does not read leaves the hours as they are,
+  and one line says so. The agent reads the computer's time zone at each look
+  too, so the hours follow a laptop that travels.
 - **Start of a window (resume):** the agent sends `avail` with state
   `serving` and takes calls.
 - **End of a window (pause):** the agent sends `avail` with state `paused`.
-  It answers each new `req` with 503 and the message "box is off schedule
-  until HH:MM", apart from the reads of a video job it already took (see
+  It answers each new `req` with 503, the message "box is outside its sharing
+  hours" and a `Retry-After`, apart from the reads of a video job it already took (see
   Routing below), which it answers as today. Calls in flight get a grace of 2 minutes. After the grace the
   agent cancels the calls still running, and each ends with an `error`
-  frame. The websocket, its pings and its pongs carry on.
+  frame. The websocket, its pings and its pongs carry on. Once the last call
+  has ended, the agent asks Ollama to unload each model it had Ollama keep,
+  and leaves those another program loaded. A resume preloads again.
 - **Connecting:** the hello carries the state at that moment (below), so the
   gateway never routes a call to a box that connects while paused.
 - **A schedule change** sends `avail` with the new schedule, even when the
@@ -169,21 +183,23 @@ imports nothing from the agent:
 - **The producer's own calls** are refused while paused, the same as every
   caller's. A producer who wants to test a paused box sets
   `--online 24/7` for the test.
-- Status lines, in the existing format: `18:00:00 paused by schedule;
-  serving again at 08:00 Mon` and `08:00:00 serving by schedule; pausing at
-  18:00`.
+- Status lines, in the existing format: `08:00:00 paused by schedule;
+  serving again Mon 18:00` and `18:00:00 serving by schedule; pausing Tue
+  08:00`.
 
 ### Protocol (`internal/proto`)
 
-- `Card.Schedule *ScheduleInfo`, JSON `schedule`, omitted when empty:
+- `Avail.Schedule *ScheduleInfo`, JSON `schedule`, omitted when empty. It
+  travels in `avail` alone, since a rescan's later hello could bring an old one
+  back. The gateway parses it, normalizes it and puts it on the card it stores:
 
   ```json
   {"spec": "Mo-Fr 18:00-08:00; Sa,Su 00:00-24:00", "zone": "America/Edmonton"}
   ```
 
   `zone` is the IANA name from `TZ` or the target of `/etc/localtime` on
-  Unix, and the zone Windows reports mapped to its IANA name there; when
-  none is found it is the UTC offset, such as `-07:00`. The card is stored
+  Unix. When none is found, as on Windows, it is the UTC offset, such as
+  `-07:00`, and a zone change takes a restart of the agent. The card is stored
   in `boxes.card_json`, so the gateway keeps the schedule while the box is
   offline.
 - `Frame.Avail`, JSON `avail`, holds the box's state: `state` (`serving` or
@@ -206,7 +222,7 @@ imports nothing from the agent:
   the row of the one after it.
 - `ServeAgent` reads `avail` from the first hello. It opens a connection row
   only for a serving box.
-- `until` is dropped when it is past or more than 8 days ahead.
+- `until` is dropped when it is past or more than 15 days ahead.
 - `Hub.read` handles `avail` and applies each one at once: the state,
   `until`, and the schedule on the card (in memory and in `card_json`). An
   `avail` that repeats the state writes no connection row. An honest agent

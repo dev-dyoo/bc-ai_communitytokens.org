@@ -77,13 +77,14 @@ func (rl *relay) loadedModels(ctx context.Context, shared []string) (loaded []st
 	return loaded, len(ps.Models), true
 }
 
-// warm runs beside the heartbeat for one connection until ctx ends, on Ollama only. It sends the
-// preload when one is due, then reports the loaded models to the gateway at once, after each call
-// (poke) and every loadedEvery, and refreshes the preloaded model while Ollama lists it.
+// warm runs beside the heartbeat while a connection is open and the box is inside its sharing hours,
+// until ctx ends, on Ollama only. It sends the preload when one is due, then reports the loaded models
+// to the gateway at once, after each call (poke) and every loadedEvery, and refreshes the preloaded
+// model while Ollama lists it.
 //
-// The run's first connection preloads at once. A later one preloads when its first read of
-// /api/ps lists no model at all, as after a sleep that outlasted the keep-alive: then the load
-// pushes no other model out.
+// The run's first warm preloads at once. A later one, on a new connection or as the hours begin
+// again, preloads when its first read of /api/ps lists no model at all, as after a sleep that
+// outlasted the keep-alive: then the load pushes no other model out.
 func (r *runner) warm(ctx context.Context, send func(proto.Frame) error, poke <-chan struct{}) {
 	rl := r.relay
 	if !rl.ollama {
@@ -99,7 +100,7 @@ func (r *runner) warm(ctx context.Context, send func(proto.Frame) error, poke <-
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if rl.ask(ctx, model, preloadWait, "load it ahead of calls",
+			if rl.ask(ctx, model, rl.keepAlive, preloadWait, "load it ahead of calls",
 				"asked Ollama to load it ahead of calls and keep it loaded for "+spoken(rl.keepAlive)) {
 				rl.noteKept(model) // Ollama keeps it for the keep-alive from the load's end
 				r.preload = ""     // sent; one cut short goes again on the next connection

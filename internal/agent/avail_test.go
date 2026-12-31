@@ -26,7 +26,7 @@ func heldCall(t *testing.T) (c *gwConn, front *frontEngine, drain func(), stop f
 // TestDrainSendsAvail (#229): a drain tells the gateway that the box is paused, for a drain, with no
 // time it is back. A call that still arrives gets 503 with Retry-After, and the call in flight
 // finishes. The connection's end carries no second avail. The order of the avail and the first refusal,
-// microseconds apart, shows in sayDraining's place in serve alone.
+// microseconds apart, shows in sendAvail's place in shutDown alone.
 func TestDrainSendsAvail(t *testing.T) {
 	c, front, drain, stop := heldCall(t)
 	drain()

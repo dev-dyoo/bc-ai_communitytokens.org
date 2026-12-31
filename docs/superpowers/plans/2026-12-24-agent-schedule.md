@@ -43,6 +43,10 @@
 11. **The agent reads the computer's time zone again at each poll**, and uses that one zone for the hours and the report. Go reads it once per process, so a laptop that travelled would keep the old hours. Windows reports its UTC offset, and a zone change there takes a restart; the docs say so.
 12. **Enrolling again without `--online` keeps the saved schedule**, so a second run of the install command cannot open the box in the daytime.
 13. **A window whose start equals its end is refused**, with `00:00-24:00` as the suggestion. So is a spec over 256 bytes.
+14. **`configure --online` with no other setting saves the hours alone.** It reads no engine and picks no model, so it works with the engine off and leaves the shared models as they are. With another setting it runs in full and saves the hours too.
+15. **`At` looks 15 days ahead, and the gateway keeps an `until` up to 15 days away.** A week with one gap, Sunday 02:00 to 03:00, loses it on the night the clocks go forward, so the next change is almost 14 days away.
+16. **`run --online` saves before it takes the run lock**, and before the supervisor's token enters `cfg`. Beside an open run it would otherwise exit with success and lose the hours. The open run takes them up at its next poll.
+17. **The daylight saving tests use `America/Denver`.** Current zone data keeps Edmonton on one offset all year from November 2026.
 
 Left out: `ct-agent pause`, a busy reason, hours set from the site, an idle-only mode, holidays and dated exceptions.
 
@@ -51,7 +55,7 @@ Left out: `ct-agent pause`, a busy reason, hours set from the site, an idle-only
 - Flag: `--online SCHEDULE` on `enroll`, `configure` and `run`. `24/7` clears a saved schedule. Config field: `"online"`. A box with none serves whenever it runs, as today.
 - Grace for calls in flight at a schedule pause: 2 minutes. Poll of `config.json`: 30 seconds.
 - More than 10 `avail` frames in a minute close the connection.
-- `until` is dropped when it is past or more than 8 days ahead. `Retry-After` is whole seconds, at least 1, and absent without a valid `until`.
+- `until` is dropped when it is past or more than 15 days ahead. `Retry-After` is whole seconds, at least 1, and absent without a valid `until`.
 - Tests come first, reach loopback only and use injected clocks. Load the `test-writing` skill before the first one.
 - House prose rules and Canadian spelling apply to every message, comment and doc.
 
@@ -166,13 +170,14 @@ func (s Schedule) String() string                    // normalized; "24/7" for t
   - `TestParseNormalizes`: `mo-fr 18:00-08:00;sa,su 00:00-24:00` gives `Mo-Fr 18:00-08:00; Sa,Su 00:00-24:00`; `Sa-Mo` wraps the week.
   - `TestParseRefuses`: empty, `off`, `Mo`, `25:00-26:00`, `18:00`, `PH 10:00-12:00`, `08:00-08:00`, 257 bytes. Each error quotes the part it could not read and holds the example `Mo-Fr 18:00-08:00; Sa,Su 00:00-24:00`.
   - `TestAt`: inside, outside, and at each boundary (open at the start, closed at the end); `Fr 22:00-02:00` on Saturday at 01:59 and 02:00; `Mo-Fr 18:00-08:00; Fr 18:00-24:00` on Saturday at 01:00 is closed; adjoining windows report the end of the joined window.
-  - `TestAtDaylightSaving` in `America/Edmonton`, 2027: on 14 March a 02:30 start opens at 03:00 and `02:10-02:50` never opens; on 7 November `01:30-02:30` opens once and closes once.
+  - `TestAtDaylightSaving` in `America/Denver`, 2027: on 14 March a 02:30 start opens at 03:00 and `02:10-02:50` never opens; on 7 November `01:30-02:30` opens once and closes once; with Sunday 02:00 to 03:00 the one gap, the next change after 7 March at 03:00 is 21 March at 02:00.
   - `FuzzParse`: a spec that parses gives a `String` that parses to the same `String`, and `At` returns a `next` after `t` or zero.
   - `TestOnlineSaved`: each of the three commands writes the normalized spec; `24/7` removes the field; `run` and `enroll` without the flag keep a saved one; `run --online` with a supervisor's token leaves `token` out of the file.
+  - `TestConfigureOnlineAlone`: with the engine off, the hours are saved and the models, engine and controls stay. `TestConfigureOnlineWithModel`: both are saved. `TestRunOnlineBesideRunning`: a second `run --online` saves the hours.
   - `TestOnlineFlagRefused`: a bad spec exits 2 with the parser's message, before any file or network use.
   - `TestStatusShowsSchedule`, at a fixed `Now`: `Schedule: Mo-Fr 18:00-08:00 (America/Edmonton)` and `Hours: paused by schedule; serving again Mon 18:00`. A box with no schedule prints neither.
 - [ ] **Step 2:** Run them; they fail.
-- [ ] **Step 3: Implement.** A later rule replaces the windows of the days it names; the run past midnight belongs to the day it starts on. `At` builds the windows of the days from `t`-1 to `t`+8, drops empty ones, joins those that touch, and reads the answer off the list. Turn a wall time into an instant like this, so a skipped or repeated hour causes one change at most:
+- [ ] **Step 3: Implement.** A later rule replaces the windows of the days it names; the run past midnight belongs to the day it starts on. `At` builds the windows of the days from `t`-1 to `t`+15, drops empty ones, joins those that touch, and reads the answer off the list. Turn a wall time into an instant like this, so a skipped or repeated hour causes one change at most:
 
   ```go
   // instant is the earliest moment the clock in loc shows wall (given as UTC fields) or later.
@@ -182,13 +187,13 @@ func (s Schedule) String() string                    // normalized; "24/7" for t
   func instant(wall time.Time, loc *time.Location) time.Time
   ```
 
-  The flag's help says the box's card shows the hours. `Run` saves the flag after it holds the run lock and before it puts `env.Token` into `cfg`. A saved spec that does not parse ends `run` with `event.CodeConfigInvalid`.
+  The flag's help says the box's card shows the hours. `Run` saves the flag before it takes the run lock and before it puts `env.Token` into `cfg`. A saved spec that does not parse ends `run` with `event.CodeConfigInvalid`.
 - [ ] **Step 4:** `go test -race ./internal/schedule ./internal/agent ./cmd/ct-agent` passes; `go test -fuzz FuzzParse -fuzztime 20s ./internal/schedule` finds nothing.
 - [ ] **Step 5:** Commit `feat(agent): save a weekly schedule with --online`.
 
 ### Task 5: The agent follows its hours, and the card shows them
 
-**Files:** create `internal/agent/hours.go`, `hours_test.go`; modify `avail.go`, `agent.go` (`serve`), `warm.go`, `keepalive.go`, `internal/proto/frame.go`, `internal/gateway/avail.go`, `api.go`, and their tests.
+**Files:** modify `internal/agent/hours.go`, `hours_test.go`, `avail.go`, `agent.go` (`serve`), `warm.go`, `keepalive.go`, `internal/proto/frame.go`, `internal/gateway/avail.go`, `api.go`, and their tests.
 
 **Produces:** `proto.ScheduleInfo{Spec, Zone string}`, `Avail.Schedule *ScheduleInfo` and `Card.Schedule` (the stored copy); `schedule` on the public card, null without one; `Env.PauseGrace time.Duration` (0 is 2 min) and `Env.HoursAfter func(time.Duration) <-chan time.Time` (the schedule's waits; nil is `time.After`).
 
@@ -203,6 +208,7 @@ func (s Schedule) String() string                    // normalized; "24/7" for t
   - `TestZoneChange`: the zone file changes under a running agent, and the next poll uses it.
   - `TestDrainWhilePaused`: the run still ends, and a schedule change during a drain sends no `serving`.
   - `TestAvailSchedule`, on the gateway: a new schedule reaches the card inside `CardEvery` and the models stay; a rescan's hello keeps it; an offline box still shows it; a bad spec or zone is dropped and the state applies; an `avail` without one clears it.
+  - `TestAvailLimits`: a time 14 days ahead is kept and one 16 days ahead is dropped.
   - `TestPauseUnloads`: no preload or refresh while paused; after the last call ends, `/api/generate` gets `keep_alive` 0 for each model the agent kept and for no other; a resume preloads.
 - [ ] **Step 2:** Run them; they fail.
 - [ ] **Step 3: Implement.** The goroutine of Task 3 waits for the earlier of the next change and 30 s, reads the `online` field and the zone, and applies the result under `serve`'s mutex. A cut cancels with a pause cause (`context.CancelCauseFunc`), and `serve` sends the `error` frame when it sees that cause, since `relay.fail` sends none for a cancelled call. `warm` runs under a context of its own that a pause ends.
@@ -211,10 +217,10 @@ func (s Schedule) String() string                    // normalized; "24/7" for t
 
 ### Task 6: End to end, docs and version
 
-**Files:** create `test/integration/schedule_test.go`; modify the design, ADR 0026, `web/security.html` (its FAQ says scheduling is planned) and `web/security_test.go`, `docs/architecture/3-components-agent.md`, `docs/windows.md`, `agent.go` and `cmd/ct-agent/main_test.go` (Version).
+**Files:** create `test/integration/schedule_test.go`; modify the design, ADR 0026, `docs/architecture/3-components-agent.md`, `docs/windows.md`, `agent.go` and `cmd/ct-agent/main_test.go` (Version).
 
 - [ ] **Step 1:** `TestScheduleEndToEnd`: a gateway and an agent on loopback. `configure --online` with a window that excludes now pauses a running agent; the API says `paused` with `schedule` and `next_change`, and a chat gets 503; `--online 24/7` brings it back and a chat is answered.
 - [ ] **Step 2:** Try the unload against Ollama on this computer: `/api/ps` lists the model before the pause and leaves it out after.
-- [ ] **Step 3:** Amend the design and ADR 0026 with decisions 1 and 10 to 13. The docs also say: an older `ct-agent configure` drops the `online` field when it saves, so going back a version opens the box all day; a gateway crash while a box is paused leaves its `last_seen` at the pause.
+- [ ] **Step 3:** Amend the design and ADR 0026 with decisions 1 and 10 to 16. The docs also say: an older `ct-agent configure` drops the `online` field when it saves, so going back a version opens the box all day; a gateway crash while a box is paused leaves its `last_seen` at the pause.
 - [ ] **Step 4:** Rebase, run `./check.sh`, `./test.sh integration` and `./test.sh browser`, and have one fresh reviewer read the branch.
 - [ ] **Step 5:** Open the pull request. Its description asks Sev to deploy the gateway to the hub, Frankfurt and Singapore before the agent release.

@@ -2,10 +2,10 @@
 //
 //	ct-agent gateways [--json] [--config PATH]
 //	ct-agent enroll CODE [--server URL | --gateway ID] [--engine URL] [--model NAME] [--no-save-token]
-//	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]
-//	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]
+//	                     [--token-stdin | --token-fd N] [--online SCHEDULE] [--engine-key-fd N] [--json] [--config PATH]
+//	ct-agent configure [--engine URL] [--model NAME] [--online SCHEDULE] [--engine-key-fd N] [--json] [--config PATH]
 //	ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N]
-//	             [--engine-key-fd N] [--events json] [--config PATH]
+//	             [--online SCHEDULE] [--engine-key-fd N] [--events json] [--config PATH]
 //	ct-agent status [--config PATH]
 //	ct-agent stop [--config PATH]
 //	ct-agent service <install|remove> [--config PATH]
@@ -30,6 +30,7 @@ import (
 	"github.com/past5/communitytokens.org/internal/agent"
 	"github.com/past5/communitytokens.org/internal/agent/event"
 	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/schedule"
 )
 
 const usage = `ct-agent shares a model on this computer through communitytokens.org.
@@ -76,6 +77,11 @@ A program that supervises ct-agent can keep the box token out of config.json: en
 --no-save-token prints the token once, on a line that starts with "ct-box-token: ", and
 run --token-stdin or --token-fd N reads it from the first line of standard input or of
 descriptor N at each start.
+
+enroll, configure and run take --online SCHEDULE, the weekly hours the box shares in, on this
+computer's clock: "22:00-07:00", or "Mo-Fr 18:00-08:00; Sa,Su 00:00-24:00". Outside them the box stays
+connected, takes no calls and shows as paused. Anyone can read the hours in the box's public card,
+at /api/boxes. --online 24/7 clears them. ct-agent configure --online changes them while the agent runs.
 
 enroll, configure and run take --engine-key-fd N: a supervisor whose engine wants a key passes it
 on the first line of inherited descriptor N. ct-agent sends it as a bearer
@@ -125,10 +131,10 @@ var recommendAgent = agent.Recommend
 var synopsis = map[string]string{
 	"gateways": "ct-agent gateways [--json] [--config PATH]",
 	"enroll": "ct-agent enroll CODE [--server URL | --gateway ID] [--engine URL] [--model NAME] [--no-save-token] " +
-		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]",
-	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]",
+		"[--token-stdin | --token-fd N] [--online SCHEDULE] [--engine-key-fd N] [--json] [--config PATH]",
+	"configure": "ct-agent configure [--engine URL] [--model NAME] [--online SCHEDULE] [--engine-key-fd N] [--json] [--config PATH]",
 	"run": "ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N] " +
-		"[--engine-key-fd N] [--events json] [--config PATH]",
+		"[--online SCHEDULE] [--engine-key-fd N] [--events json] [--config PATH]",
 	"status":    "ct-agent status [--config PATH]",
 	"stop":      "ct-agent stop [--config PATH]",
 	"service":   "ct-agent service <install|remove> [--config PATH]",
@@ -207,13 +213,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	slots := new(int)
 	allowTools := new(bool)
 	allowEndpointsRaw := new(string)
-	vouchedOnly := new(bool)
+	vouchedOnly, online := new(bool), new(string)
 	engineKeyFD := new(int)
 	if cmd == "enroll" || cmd == "configure" || cmd == "run" {
 		fs.IntVar(engineKeyFD, "engine-key-fd", -1, "read the engine's key from the first line of inherited file `descriptor` N "+
 			"(on Windows, an inherited handle's value) and send it to the engine alone as a bearer token; never printed or saved")
 		fs.BoolVar(allowTools, "allow-tools", false, "allow client-side OpenAI tool-calling fields (tools, tool_choice, functions, function_call); off by default")
 		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions,videos, or all)")
+		fs.StringVar(online, "online", "", "the box's weekly sharing `hours` on this computer's clock, such as \""+schedule.Example+"\"; "+
+			"outside them it takes no calls, its public card in the API holds them and the time zone, and 24/7 clears them")
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
 	}
 	tokenStdin, tokenFD, noSaveToken := new(bool), new(int), new(bool)
@@ -313,7 +321,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *slots < 0 || *slots > 2 {
 		return usageError("--slots must be between 0 and 2")
 	}
-	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, tokenFDSet, engineKeyFDSet, serverSet, gatewaySet bool
+	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, onlineSet, tokenFDSet, engineKeyFDSet, serverSet, gatewaySet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "token-fd":
@@ -326,6 +334,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			allowEndpointsSet = true
 		case "vouched-only":
 			vouchedOnlySet = true
+		case "online":
+			onlineSet = true
 		case "server":
 			serverSet = true
 		case "gateway":
@@ -344,6 +354,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	allowEndpoints, epErr := parseEndpointsFlag(*allowEndpointsRaw)
 	if epErr != nil {
 		return usageError(epErr.Error())
+	}
+	if onlineSet {
+		if _, err := schedule.Parse(*online); err != nil {
+			return usageError("--online: " + err.Error())
+		}
 	}
 	msg := ""
 	switch {
@@ -401,6 +416,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		AllowEndpointsSet: allowEndpointsSet,
 		VouchedOnly:       *vouchedOnly,
 		VouchedOnlySet:    vouchedOnlySet,
+		Online:            *online,
+		OnlineSet:         onlineSet,
 		Token:             token,
 		NoSaveToken:       *noSaveToken,
 		EngineKey:         engineKey,

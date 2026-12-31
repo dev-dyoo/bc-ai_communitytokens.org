@@ -496,6 +496,7 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, takenMessage(e.Box))
 		return
 	}
+	req.Card.Schedule = nil // the hours come over the agent's connection (scheduleOf)
 	card, err := json.Marshal(req.Card)
 	if err != nil {
 		internalError(w, "enroll redeem", err)

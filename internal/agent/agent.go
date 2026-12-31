@@ -40,13 +40,14 @@ import (
 	"github.com/past5/communitytokens.org/internal/hw"
 	"github.com/past5/communitytokens.org/internal/privfile"
 	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/schedule"
 )
 
 // Version is the agent version on the card, and Revision the commit it was built from.
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.38"
+	Version  = "0.1.39"
 	Revision = "dev"
 )
 
@@ -104,6 +105,8 @@ type Config struct {
 	AllowTools     bool     `json:"allow_tools,omitempty"`
 	AllowEndpoints []string `json:"allow_endpoints,omitempty"`
 	VouchedOnly    bool     `json:"vouched_only,omitempty"`
+	// Online is the weekly hours the box shares in, as internal/schedule writes them. "" is always.
+	Online string `json:"online,omitempty"`
 }
 
 // TokenLinePrefix starts the one line enroll --no-save-token prints with the new box token, so the
@@ -316,6 +319,16 @@ type Env struct {
 	// VouchedOnlySet records that VouchedOnly was explicitly passed on the command line, overriding
 	// Config.VouchedOnly.
 	VouchedOnlySet bool
+	// Online is --online, the box's weekly sharing hours, and OnlineSet records that it was passed.
+	// Enroll, configure and run save it in Config.Online; "24/7" clears what is saved.
+	Online    string
+	OnlineSet bool
+	// HoursAfter is the wait until run looks at its sharing hours again, on Now's clock; nil is time.After.
+	HoursAfter func(time.Duration) <-chan time.Time
+	// PauseGrace is how long a call in flight may go on after the sharing hours end; 0 is 2 minutes.
+	PauseGrace time.Duration
+	// Zone reads this computer's time zone and its IANA name, "" when it gives none; nil is localZone.
+	Zone func() (*time.Location, string)
 	// RescanEvery is how often run reads the engine's model list again and sends the gateway the
 	// models it shares now, since most engines tell no one their models changed. 0 polls nothing;
 	// ct-agent run passes 30 s unless --rescan-every says otherwise.
@@ -394,6 +407,15 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.After == nil {
 		e.After = time.After
+	}
+	if e.Zone == nil {
+		e.Zone = localZone
+	}
+	if e.HoursAfter == nil {
+		e.HoursAfter = time.After
+	}
+	if e.PauseGrace <= 0 {
+		e.PauseGrace = 2 * time.Minute
 	}
 	if e.WarmAfter == nil {
 		e.WarmAfter = time.After
@@ -989,6 +1011,9 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
+	if err := env.readOnline(); err != nil {
+		return err
+	}
 	if env.Gateway != "" && server != "" {
 		return event.WithCode(event.CodeUsage, errors.New("name the gateway with one of --gateway and --server"))
 	}
@@ -1153,7 +1178,8 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return err
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: picks, ShareAll: shareAll, EngineBaseURL: info.BaseURL,
-		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly}
+		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly, Online: old.Online}
+	env.setOnline(&cfg)
 	if env.NoSaveToken {
 		cfg.Token, cfg.TokenFromSupervisor = "", true
 	}
@@ -1175,10 +1201,14 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 
 // Configure updates the saved engine address and shared model for an already-enrolled box without
 // burning a new enrollment code. Server, box name and box token stay unchanged; the next ct-agent
-// run sends the refreshed hardware, engine and model card to the gateway in its opening hello.
+// run sends the refreshed hardware, engine and model card to the gateway in its opening hello. With
+// --online and no other setting it saves the hours alone and reads no engine.
 func Configure(ctx context.Context, env Env, model string) error {
 	env, err := env.withDefaults()
 	if err != nil {
+		return err
+	}
+	if err := env.readOnline(); err != nil {
 		return err
 	}
 	cfg, err := LoadConfig(env.ConfigPath)
@@ -1188,6 +1218,14 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if cfg.Box == "" || (cfg.Token == "" && !cfg.TokenFromSupervisor) || cfg.Server == "" {
 		return event.WithCode(event.CodeConfigInvalid,
 			fmt.Errorf("%s lacks a box, token or server: enroll again from %s", env.ConfigPath, enrollPage(cfg.Server)))
+	}
+	if env.onlineAlone(model) {
+		env.setOnline(&cfg)
+		if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+			return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+		}
+		env.report(&event.Configured{Box: cfg.Box, Config: env.ConfigPath, HoursAlone: true})
+		return nil
 	}
 	found, err := detectEngine(ctx, env, model)
 	if err != nil {
@@ -1253,6 +1291,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if env.VouchedOnlySet || env.VouchedOnly {
 		cfg.VouchedOnly = env.VouchedOnly
 	}
+	env.setOnline(&cfg)
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
@@ -1384,6 +1423,7 @@ func Status(ctx context.Context, env Env) error {
 	}, false) {
 		env.printf("%s\n", line)
 	}
+	env.printHours(cfg)
 	switch {
 	case badAddress:
 		env.printf("Engine: %v\n", engineErr)
@@ -1446,6 +1486,9 @@ func Run(ctx context.Context, env Env) error {
 	if err != nil {
 		return err
 	}
+	if err := env.readOnline(); err != nil {
+		return err
+	}
 	cfg, err := LoadConfig(env.ConfigPath)
 	if err != nil {
 		return err
@@ -1460,6 +1503,19 @@ func Run(ctx context.Context, env Env) error {
 	if cfg.Box == "" {
 		return event.WithCode(event.CodeConfigInvalid,
 			fmt.Errorf("%s lacks a box: enroll again from %s", env.ConfigPath, enrollPage(server)))
+	}
+	// The hours go in the file before the lock is asked for, so an open run takes up those of a run that
+	// ends here, and before a supervisor's token is in cfg, which the file must not hold.
+	if env.OnlineSet {
+		env.setOnline(&cfg)
+		if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+			return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+		}
+	}
+	sharing, err := savedHours(cfg)
+	if err != nil {
+		return event.WithCode(event.CodeConfigInvalid,
+			fmt.Errorf("%s: %w; set the hours again with ct-agent configure --online", env.ConfigPath, err))
 	}
 	supervised := env.Token != ""
 	switch {
@@ -1498,7 +1554,7 @@ func Run(ctx context.Context, env Env) error {
 			}
 		}()
 	}
-	r := &runner{env: env, cfg: cfg, server: server, supervised: supervised, aborted: aborted}
+	r := &runner{env: env, cfg: cfg, server: server, supervised: supervised, aborted: aborted, sharing: sharing}
 	r.report(&event.Starting{Box: cfg.Box, Server: server, AgentVersion: Version})
 	if err := r.prepare(ctx); err != nil {
 		if ctx.Err() != nil {
@@ -1772,7 +1828,11 @@ type runner struct {
 	engineDown bool       // engine_lost went out, and no engine_detected since
 	goneAt     time.Time  // when a call or a rescan last failed to reach the engine
 	seenAt     time.Time  // when the engine last answered one
-	lastNotice string     // avoids repeating the same advisory notice across reconnects
+	// sharing is the box's hours as last read from the configuration, and badHours what kept the latest
+	// read from replacing them (readHours). A session and its goroutine for the state use them in turn.
+	sharing    schedule.Schedule
+	badHours   string
+	lastNotice string // avoids repeating the same advisory notice across reconnects
 }
 
 // sayLeftOut says once which models Ollama passes on to another computer, and why they stay off
@@ -1907,6 +1967,7 @@ func (r *runner) reload(ctx context.Context) error {
 	}
 	was := r.cfg // takes the new fields one kind at a time; once it equals cfg, that kind is all that changed
 	was.Server, was.Token, was.TokenFromSupervisor = cfg.Server, cfg.Token, cfg.TokenFromSupervisor
+	was.Online = cfg.Online // the open connection's own poll follows the hours
 	if slices.Equal(was.Models, cfg.Models) {
 		was.Models = cfg.Models // [] and null both share no model, and DeepEqual tells them apart
 	}
@@ -2202,7 +2263,13 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	codec := proto.NewCodec(ws)
 	hctx, hcancel := context.WithTimeout(ctx, welcomeTimeout)
 	card := r.currentCard()
-	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &card, ComputerID: r.computerID})
+	r.readHours()
+	hours := r.hoursNow()
+	hello := proto.Frame{T: "hello", Card: &card, ComputerID: r.computerID}
+	if hours.info != nil { // without hours the box serves, as a hello without avail says
+		hello.Avail = hours.avail()
+	}
+	err = codec.Send(hctx, hello)
 	var w proto.Frame
 	if err == nil {
 		w, err = codec.Recv(hctx)
@@ -2219,12 +2286,15 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	}
 	welcomedAt := r.env.Now()
 	r.report(&event.Connected{Box: r.cfg.Box, API: apiAddress(r.server, r.cfg.Box), Models: modelNames(card.Models)})
+	if hours.info != nil {
+		r.say("%s", hours.line())
+	}
 	if w.Notice != nil {
 		if fatalErr := r.handleNotice(w.Notice); fatalErr != nil {
 			return welcomedAt, fatalErr
 		}
 	}
-	return welcomedAt, r.serve(ctx, ws, codec)
+	return welcomedAt, r.serve(ctx, ws, codec, hours)
 }
 
 func readUpgradeBody(resp *http.Response) string {
@@ -2276,15 +2346,11 @@ func (r *runner) handleNotice(sent *proto.Notice) error {
 
 // serve reads the gateway's frames until the connection ends or ctx does: it answers pings, relays
 // each req in its own goroutine and aborts one on cancel. It pings every PingEvery and closes the
-// connection after Silence with no frame. Beside them, warm preloads the first shared model,
-// reports the loaded models and keeps the preloaded one loaded while idle (warm.go). When it returns, every engine call it started has
-// ended or been aborted, and has returned, so nothing keeps generating on this computer.
-//
-// A drain (ctx ends while r.aborted stays open) tells the gateway that the box is paused (avail.go),
-// answers each req that still comes with 503 and Retry-After, and closes the connection once the calls
-// in flight end. The gateway's own limits end a call that runs long, with a cancel frame, so a drain
-// waits no longer than the gateway would; r.aborted stops it at once.
-func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
+// connection after Silence with no frame. Beside them, follow keeps the box to its sharing hours, which
+// the hello said were at hours, and ends the connection on a stop or a drain (avail.go). When serve
+// returns, every engine call it started has ended or been aborted, and has returned, so nothing keeps
+// generating on this computer.
+func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec, hours hoursState) error {
 	// Frames and reads take ctx's values without its cancellation: a stop closes the websocket
 	// cleanly (below), which ends the read, and an interrupted write would close it at once.
 	noCancel := context.WithoutCancel(ctx)
@@ -2305,10 +2371,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		}
 	}()
 	var (
-		mu       sync.Mutex
-		inflight = map[uint64]context.CancelFunc{}
-		draining bool          // under mu: new calls get 503
-		idle     chan struct{} // under mu: during a drain, closed when the last call in flight ends
+		door     = newGate(hours)
 		reqs, bg sync.WaitGroup
 		lastSeen atomic.Int64
 		pongBusy atomic.Bool
@@ -2316,10 +2379,12 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		poke     = make(chan struct{}, 1) // a call has ended: warm reads the loaded models
 	)
 	lastSeen.Store(r.env.Now().UnixNano())
-	bg.Add(4)
-	go func() { // the preload, the loaded models and the idle refresh, until the requests' end
+	bg.Add(3)
+	go func() { // the sharing hours, then a stop or a drain
 		defer bg.Done()
-		r.warm(reqCtx, send, poke)
+		r.follow(ctx, reqCtx, &following{hours: hours, door: door, codec: codec, stop: stop,
+			warm:  func(c context.Context) { r.warm(c, send, poke) },
+			close: func() { _ = ws.Close(websocket.StatusNormalClosure, "ct-agent stopped") }})
 	}()
 	go func() { // rescan: read the engine's list on each tick and send a new card in a later hello
 		defer bg.Done()
@@ -2376,42 +2441,6 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			}
 		}
 	}()
-	go func() { // the producer stops the agent: close cleanly, so the box shows offline at once
-		defer bg.Done()
-		select {
-		case <-ctx.Done(): // a stop or a drain
-		case <-stop:
-			return
-		}
-		drain := !r.stoppedAtOnce()
-		if drain {
-			r.sayDraining(reqCtx, codec) // before the first refusal; a stop at once ends reqCtx
-		}
-		mu.Lock()
-		n := len(inflight)
-		if drain { // the calls in flight finish first
-			draining, idle = true, make(chan struct{})
-			if n == 0 {
-				close(idle)
-			}
-		}
-		wait := idle
-		mu.Unlock()
-		r.stopping = true
-		if wait == nil {
-			r.report(&event.ShuttingDown{Mode: event.ModeAbort, InFlight: n})
-		} else {
-			r.report(&event.ShuttingDown{Mode: event.ModeDrain, InFlight: n})
-			select {
-			case <-wait:
-			case <-r.aborted:
-			case <-stop: // the connection ended first
-				return
-			}
-		}
-		_ = ws.Close(websocket.StatusNormalClosure, "ct-agent stopped")
-	}()
-
 	var err error
 	for {
 		var f proto.Frame
@@ -2430,50 +2459,36 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 				}()
 			}
 		case "req":
-			rc, cancel := context.WithCancel(reqCtx)
+			rc, cancel := context.WithCancelCause(reqCtx)
 			rc, sendTimed, rec := timed(rc, send) // the end frame carries the engine's timing (timing.go)
-			mu.Lock()
-			if draining {
-				mu.Unlock()
-				cancel()
+			c := &call{cancel: cancel, jobRead: f.IsVideoJobRead()}
+			if no := door.enter(f.ID, c); no != nil {
+				cancel(nil)
 				reqs.Add(1)
 				go func() {
 					defer reqs.Done()
-					refuseDraining(sendTimed, f.ID)
+					no.answer(sendTimed, f.ID, r.env.Now())
 					r.callEnded(rec, f.Path)
 				}()
 				continue
 			}
-			if old := inflight[f.ID]; old != nil {
-				old() // an id reused while its request runs: the older one stops
-			}
-			inflight[f.ID] = cancel
-			mu.Unlock()
 			reqs.Add(1)
 			go func() {
 				defer reqs.Done()
 				r.relay.serve(rc, sendTimed, f) // reload replaces relay only between sessions
-				cancel()
-				r.callEnded(rec, f.Path)
-				mu.Lock()
-				delete(inflight, f.ID)
-				if idle != nil && len(inflight) == 0 {
-					close(idle)
-					idle = nil
+				if errors.Is(context.Cause(rc), errHoursOver) && !rec.closed() {
+					_ = sendTimed(proto.Frame{T: "error", ID: f.ID, Err: errHoursOver.Error(), Reason: proto.ReasonSchedule})
 				}
-				mu.Unlock()
+				cancel(nil)
+				r.callEnded(rec, f.Path)
+				door.leave(f.ID, c)
 				select {
 				case poke <- struct{}{}:
 				default: // a read is due already
 				}
 			}()
 		case "cancel":
-			mu.Lock()
-			cancel := inflight[f.ID]
-			mu.Unlock()
-			if cancel != nil {
-				cancel()
-			}
+			door.cancel(f.ID)
 		case "notice":
 			if fatalErr := r.handleNotice(f.Notice); fatalErr != nil {
 				err = fatalErr
@@ -2554,6 +2569,7 @@ type relay struct {
 	seq        atomic.Int64
 	keptMu     sync.Mutex
 	keptAt     map[string]time.Time // model: when Ollama last took its keep-alive from the agent
+	resting    atomic.Bool          // the box is outside its sharing hours: a call gets no refresh
 }
 
 // filterCapabilities intersects probed capabilities with a producer's endpoint allowlist.
@@ -2659,7 +2675,7 @@ func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req pr
 		rl.chat(ctx, send, req)
 	case req.Method == http.MethodPost && (req.Path == "/v1/images/generations" || req.Path == "/v1/audio/speech" || req.Path == "/v1/videos"):
 		rl.jsonPost(ctx, send, req)
-	case req.Method == http.MethodGet && func() bool { _, _, ok := proto.ValidVideoJobPath(req.Path); return ok }():
+	case req.IsVideoJobRead():
 		rl.forwardMethod(ctx, send, req.ID, http.MethodGet, req.Path, "", nil, req.Path, "")
 	case req.Method == http.MethodPost && req.Path == "/v1/audio/transcriptions":
 		rl.transcription(ctx, send, req)

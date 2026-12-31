@@ -173,8 +173,9 @@ type Enrolled struct {
 
 // Configured is configure's result.
 type Configured struct {
-	Box    string `json:"box"`
-	Config string `json:"config"`
+	Box        string `json:"box"`
+	Config     string `json:"config"`
+	HoursAlone bool   `json:"-"` // only the sharing hours changed, which an open run takes up itself
 }
 
 // Gateways is the result of ct-agent gateways: the community gateways the hub lists. Names and
@@ -341,6 +342,9 @@ func (e *Enrolled) Text() string {
 }
 
 func (e *Configured) Text() string {
+	if e.HoursAlone {
+		return "Updated " + e.Config + ".\nA running ct-agent follows the new hours within 30 seconds. Restart one that started before version 0.1.39."
+	}
 	return "Updated " + e.Config + ".\nStart or restart ct-agent run to publish the updated card."
 }
 
