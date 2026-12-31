@@ -124,6 +124,13 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   showcase-decline-key LABEL "REASON"
                            decline every version from one key that waits or was sent back, by the key's label or id; live ones stay
   showcase-remove NAME     take an entry off the showcase from the next request on, with a version that waits; the name stays its maker's
+  showcase-page-remove PAGE
+                           take a page that was published through the API down for good; PAGE is its id, as GET /api/showcase lists it,
+                           or the address of its preview; disable-key stops the key that published it
+  showcase-page-room [PUBLISHER_MIB TOTAL_MIB]
+                           let the pages of one publisher hold PUBLISHER_MIB (default 200) and all pages TOTAL_MIB (default 500), up to 10240;
+                           a page counts 0.25 MiB at the least, and those published stay; alone it shows the totals and what is used
+  showcase-page-room --clear  return to the defaults
   showcase-dress REVISION|NAME [--letters NAME] [--place top|foot] [--side N] [--closer N] [--at X,Y]
                            dress a version's box: the title in moonlight, sunset, steel, gold or leaf, or none for a picture that has it,
                            the side in one of 48 colours, the picture up to 160 per cent closer; without values it prints the ones that hold
@@ -841,6 +848,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		return adminTools(ctx, st, cmd, rest, out, now)
 	case "showcase-queue", "showcase-picture", "showcase-approve", "showcase-ask", "showcase-decline", "showcase-decline-key", "showcase-remove":
 		return adminEntries(ctx, st, cmd, rest, out, now)
+	case "showcase-page-remove", "showcase-page-room":
+		return adminShowcasePages(ctx, st, cmd, rest, done)
 	case "showcase-dress", "showcase-box", "showcase-feature", "showcase-unfeature", "showcase-premiere-end", "showcase-undo", "showcase-forget",
 		"desk-code", "desk-passkeys", "desk-passkey-remove", "desk-close", "desk-log":
 		return adminDesk(ctx, st, cmd, rest, out, now)

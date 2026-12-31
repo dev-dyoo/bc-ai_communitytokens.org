@@ -8,8 +8,56 @@ import (
 )
 
 // ErrShowcaseOwner is returned when a publisher tries to overwrite a showcase slug owned by
-// another box or key.
-var ErrShowcaseOwner = errors.New("showcase belongs to another publisher")
+// another box or key. The other two say that a page would bring the pages past a total (ShowcaseRoom).
+var (
+	ErrShowcaseOwner         = errors.New("showcase belongs to another publisher")
+	ErrShowcasePublisherFull = errors.New("the publisher's showcase pages hold all they may")
+	ErrShowcaseGatewayFull   = errors.New("the gateway's showcase pages hold all they may")
+)
+
+// ShowcaseRoom is how many bytes the pages of one publisher and those of the whole gateway may hold; 0
+// is no total.
+type ShowcaseRoom struct{ Publisher, Gateway int64 }
+
+// ShowcasePageLeast is what a page counts for at the least, so that the totals bound the number of pages
+// too, and with it the list of them.
+const ShowcasePageLeast = 256 << 10
+
+// ShowcaseUse is what the pages hold now, as the totals count it.
+type ShowcaseUse struct {
+	Pages                   int
+	Bytes, LargestPublisher int64
+}
+
+// sqlPageSize is what a page counts for. octet_length reads the row's head alone.
+const sqlPageSize = `MAX(octet_length(html), 262144)`
+
+// ShowcaseUse adds up the pages.
+func (s *Store) ShowcaseUse(ctx context.Context) (ShowcaseUse, error) {
+	var u ShowcaseUse
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(n),0), COALESCE(SUM(size),0), COALESCE(MAX(size),0)
+FROM (SELECT COUNT(*) AS n, SUM(`+sqlPageSize+`) AS size FROM showcases GROUP BY owner_id)`).Scan(&u.Pages, &u.Bytes, &u.LargestPublisher)
+	return u, err
+}
+
+// roomForShowcase reports whether sc fits into room. The page it takes the place of counts for nothing,
+// and a page that is no larger than that one always fits.
+func roomForShowcase(ctx context.Context, tx *sql.Tx, sc Showcase, room ShowcaseRoom) error {
+	var old, publisher, gateway int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(size) FILTER (WHERE id=?),0), COALESCE(SUM(size) FILTER (WHERE owner_id=?),0), COALESCE(SUM(size),0)
+FROM (SELECT id, owner_id, `+sqlPageSize+` AS size FROM showcases)`, sc.ID, sc.OwnerID).Scan(&old, &publisher, &gateway); err != nil {
+		return err
+	}
+	more := max(int64(len(sc.HTML)), ShowcasePageLeast) - old
+	switch {
+	case more <= 0:
+	case room.Publisher > 0 && publisher+more > room.Publisher:
+		return ErrShowcasePublisherFull
+	case room.Gateway > 0 && gateway+more > room.Gateway:
+		return ErrShowcaseGatewayFull
+	}
+	return nil
+}
 
 // A showcase's OwnerID is one of these prefixes and a name: the box whose owner key published it, or
 // the id of the ordinary key that did. ReleaseBox moves a box's showcases to the key that owned it,
@@ -38,9 +86,16 @@ type Showcase struct {
 	HTML       string
 }
 
-// UpsertShowcase inserts or updates sc in SQLite, keeping every published showcase.
-// If another owner_id already owns sc.ID, returns ErrShowcaseOwner without modifying the database.
+// UpsertShowcase is PublishShowcase with no totals.
 func (s *Store) UpsertShowcase(ctx context.Context, sc Showcase) error {
+	return s.PublishShowcase(ctx, sc, ShowcaseRoom{})
+}
+
+// PublishShowcase inserts or updates sc in SQLite, keeping every published showcase.
+// If another owner_id already owns sc.ID, returns ErrShowcaseOwner without modifying the database, and
+// likewise ErrShowcasePublisherFull or ErrShowcaseGatewayFull when sc does not fit into room. The totals
+// are added up in the transaction that writes the page, so two publishers cannot both take the last room.
+func (s *Store) PublishShowcase(ctx context.Context, sc Showcase, room ShowcaseRoom) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -54,6 +109,9 @@ func (s *Store) UpsertShowcase(ctx context.Context, sc Showcase) error {
 	}
 	if err == nil && existingOwner != sc.OwnerID {
 		return ErrShowcaseOwner
+	}
+	if err := roomForShowcase(ctx, tx, sc, room); err != nil {
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO showcases(id, owner_id, owner_box, publisher, title, summary, code_box, code_model, image_box, image_model, nodes_json, item_count, updated_at, html)
@@ -78,6 +136,12 @@ ON CONFLICT(id) DO UPDATE SET
 		return err
 	}
 	return tx.Commit()
+}
+
+// RemoveShowcase deletes the page id and returns its publisher and its size, or ErrNoRows.
+func (s *Store) RemoveShowcase(ctx context.Context, id string) (publisher string, size int64, err error) {
+	err = s.db.QueryRowContext(ctx, `DELETE FROM showcases WHERE id=? RETURNING publisher, octet_length(html)`, id).Scan(&publisher, &size)
+	return publisher, size, err
 }
 
 // ListShowcases returns persisted showcase metadata (newest first), omitting the HTML payload.

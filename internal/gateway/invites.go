@@ -24,7 +24,7 @@ const (
 	inviteAddressMinute  = 20 // and from one client address (clientNetwork)
 	inviteAddressPerDay  = 100
 	inviteReadsPerMinute = 30 // lists and takings back with one owner key: each reads the box's calls
-	inviteStartsMinute   = 10 // enrollments started with one owner's invite: each is a row in the database
+	inviteStartsMinute   = 10 // enrollments started with one invite, the steward's too: each is a row in the database
 	inviteStartsPerDay   = 40
 	inviteDay            = "2006-01-02"
 	branchFlag           = "--branch"

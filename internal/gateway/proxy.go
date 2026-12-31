@@ -1172,6 +1172,9 @@ func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim Chat
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
 		return nil, "", judged{}, errors.New("model is required")
 	}
+	if err := checkModelName(model); err != nil {
+		return nil, "", judged{}, err
+	}
 	var found *proto.Model
 	for i := range shared {
 		if shared[i].Name == model {
@@ -1255,6 +1258,9 @@ func checkJSONModel(body []byte, shared []proto.Model) (map[string]json.RawMessa
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
 		return nil, "", errors.New("model is required")
 	}
+	if err := checkModelName(model); err != nil {
+		return nil, "", err
+	}
 	for i := range shared {
 		if shared[i].Name == model {
 			return req, model, nil
@@ -1313,6 +1319,9 @@ func CheckTranscriptionRequest(contentType string, body []byte, shared []proto.M
 		return "", ErrTooLarge
 	}
 	model, err := proto.MultipartModel(contentType, body)
+	if err == nil {
+		err = checkModelName(model)
+	}
 	if err != nil {
 		return "", err
 	}

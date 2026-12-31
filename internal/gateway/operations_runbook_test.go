@@ -76,6 +76,10 @@ func TestOperationsRunbooks(t *testing.T) {
 			"deploy/admin.sh showcase-ask REVISION", "deploy/admin.sh showcase-decline REVISION", "deploy/admin.sh showcase-decline-key LABEL",
 			"deploy/admin.sh showcase-remove NAME", "--showcase-entries", "/api/showcase/entries", "Once a month", "Community Rules",
 		},
+		"Showcase pages and disk space": {
+			"deploy/admin.sh showcase-page-room", "deploy/admin.sh showcase-page-room --clear", "deploy/admin.sh showcase-page-remove PAGE",
+			"deploy/admin.sh disable-key LABEL", "/api/showcase", "no undo", "/var/lib/ct/backups", "ADR 0110",
+		},
 		"The steward's desk": {
 			"steward.communitytokens.org", "deploy/admin.sh desk-code", "deploy/admin.sh desk-passkeys", "deploy/admin.sh desk-passkey-remove", "deploy/admin.sh desk-close",
 			"deploy/admin.sh desk-log", "deploy/admin.sh showcase-undo NAME", "deploy/admin.sh showcase-forget NAME", "deploy/admin.sh showcase-dress", "deploy/admin.sh showcase-feature NAME",

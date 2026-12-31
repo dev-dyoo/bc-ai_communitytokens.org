@@ -50,7 +50,8 @@ func newGatewayEnv(t *testing.T, fc *fakeClock, tune ...func(*Gateway)) *gwEnv {
 	}
 	p := NewProxy(h)
 	g := NewGateway(h, p)
-	g.random = func() float64 { return 0.5 } // the best score first, and equal ones by name
+	g.random = func() float64 { return 0.5 }                                    // the best score first, and equal ones by name
+	g.disk.read = func() (int64, int64, error) { return 1 << 40, 1 << 40, nil } // whatever the disk under the tests has
 	for _, f := range tune {
 		f(g)
 	}
