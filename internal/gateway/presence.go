@@ -439,7 +439,8 @@ func (g *Gateway) renewPresence(w http.ResponseWriter, r *http.Request) {
 }
 
 // stopPresence serves DELETE /api/presence: the owner is offline in this browser at once, or, with
-// ?page=, that page has closed. It is free of the limit, so a stop always lands.
+// ?page=, that page has closed. It is free of the box's limit. The calls of the caller's address count it as
+// any other (ADR 0102).
 func (g *Gateway) stopPresence(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context())
 	h, ok := g.authPresence(sctx, w, r, true)

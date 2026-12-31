@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -499,6 +500,43 @@ func TestPresenceBounds(t *testing.T) {
 	e.wantOwner("stopped past the limit", "bob", "")
 	e.fc.Advance(time.Minute)
 	e.share("bob", e.bob, pageOne, "online")
+}
+
+// TestPresenceFlood: every word of a page is one call of its network address (ADR 0102). An owner of three boxes with five
+// open pages says 15 a minute, so 15 a minute are enough for them, and each page that opens or closes says three more.
+// Past the limit a word and an Offline alike get 429, and the page says that the server has not taken it.
+func TestPresenceFlood(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	carol := e.enroll("carol", testCard("h-carol"), "").ownerKey
+	passes := []string{e.passFor("alice", e.alice), e.passFor("bob", e.bob), e.passFor("carol", carol)}
+	const pages = 5
+	e.mustAdmin("ip-rate", strconv.Itoa(len(passes)*pages))
+	say := func(method, path, pass string, body any) apiResp {
+		return e.do(method, path, body, "Authorization", "Bearer "+pass, "X-Forwarded-For", "203.0.113.9")
+	}
+	word := func(page int) map[string]string {
+		return map[string]string{"page": fmt.Sprintf("page%012d", page), "status": personOnline}
+	}
+	for minute := range 10 {
+		for page := range pages {
+			for i, pass := range passes {
+				if got := say("PUT", "/api/presence", pass, word(page)); got.status != http.StatusOK {
+					t.Fatalf("minute %d, page %d, box %d: status %d", minute+1, page+1, i+1, got.status)
+				}
+			}
+		}
+		if minute < 9 {
+			e.fc.Advance(time.Minute)
+		}
+	}
+	say("PUT", "/api/presence", passes[0], word(0)).wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
+	say("DELETE", "/api/presence", passes[0], nil).wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
+	e.wantOwner("an Offline that met the limit", "alice", personOnline)
+	e.fc.Advance(12 * time.Second) // three calls come back
+	for _, pass := range passes {
+		say("DELETE", "/api/presence?page=page000000000000", pass, nil).want(t, http.StatusOK)
+	}
 }
 
 // TestPresenceLeavesNoTrace: a status reaches neither the database, the activity, the other public

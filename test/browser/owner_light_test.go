@@ -5,8 +5,10 @@
 package browser
 
 import (
+	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -694,27 +696,123 @@ func TestOwnerLightWithoutStore(t *testing.T) {
 	p.finish(s)
 }
 
-// TestOwnerLightMenuLowScreen: on a common small laptop the Start menu shows its last line whole.
-func TestOwnerLightMenuLowScreen(t *testing.T) {
+// TestOwnerLightMenuFits: the Start menu with its seventeen lines, signed out and signed in with the longest name a box
+// can have, is whole on every common screen, down to Pause motion. On a phone of 320 by 568 it scrolls by less than two
+// lines, and what is below the edge comes up with it. No line is lower than 28 px, so a thumb hits it. The shelves have
+// a size of their own on a big screen, where the menu fits too.
+func TestOwnerLightMenuFits(t *testing.T) {
 	skipWithoutBrowser(t)
-	s := startSite(t)
-	keys := []string{enrollOverHTTPAt(t, s, "alice", "Vancouver"), enrollOverHTTPAt(t, s, "bob", "Whistler")}
-	p := newTab(t, viewport{name: "light-menu-low", width: 1366, height: 650, scale: 1})
-	openShowcase(p, s.origin+"/dashboard")
-	fits := func(what, want string) {
-		t.Helper()
-		p.click(".task .start")
-		p.wait("the Start menu", `document.querySelector("#menu").matches(":popover-open")`, 5*time.Second)
-		if got := eval[string](p, what, `(() => { const m = document.querySelector("#menu"), w = document.querySelector("#way-in"); return [w.innerText.trim().replace(/\n+/g, " / "), m.scrollHeight - m.clientHeight, Math.round(w.querySelector("b").getBoundingClientRect().height)].join(", "); })()`); !strings.HasPrefix(got, want+", 0, ") {
-			t.Errorf("%s: the last line, what is out of sight and its height are %s, want %s, 0", what, got, want)
+	s := startShelves(t)
+	const box = "a-very-long-name-for-a-small-box"
+	key := enrollOverHTTPAt(t, s, box, "Vancouver")
+	for _, c := range []struct {
+		width, height int64
+		mobile        bool
+		over          float64 // how far it may scroll
+	}{
+		{1920, 945, false, 0},
+		{1920, 880, false, 0},
+		{1440, 900, false, 0},
+		{1366, 768, false, 0},
+		{1366, 650, false, 0},
+		{1280, 600, false, 0},
+		{412, 780, true, 0},
+		{390, 844, true, 0},
+		{390, 664, true, 0},
+		{360, 640, true, 0},
+		{320, 568, true, 56},
+	} {
+		size := strconv.FormatInt(c.width, 10) + "x" + strconv.FormatInt(c.height, 10)
+		p := newTab(t, viewport{name: "light-menu-" + size, width: c.width, height: c.height, scale: 1, mobile: c.mobile})
+		fits := func(who, path string) {
+			t.Helper()
+			p.click(".task .start")
+			p.wait("the Start menu", `document.querySelector("#menu").matches(":popover-open")`, 5*time.Second)
+			p.snap("menu "+who, "")
+			got := eval[[]float64](p, "the menu", `(() => { const m = document.getElementById("menu"), z = m.currentCSSZoom || 1, r = m.getBoundingClientRect(), t = document.querySelector("nav.task").getBoundingClientRect().top;
+				const lines = [...m.querySelectorAll("a, button")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().height);
+				return [r.height, (m.scrollHeight - m.clientHeight) * z, r.top, t - r.bottom, Math.min(...lines), Math.max(...lines), lines.length]; })()`)
+			t.Logf("%s %s, %s: %.0f px high, scrolls by %.0f, lines from %.1f to %.1f px", size, path, who, got[0], got[1], got[4], got[5])
+			if got[1] > c.over || got[2] < 0 || got[3] < 0 || got[6] != 18 {
+				t.Errorf("%s %s, %s: the menu has %.0f lines, scrolls by %.0f px, begins at %.0f and ends %.0f px above the taskbar", size, path, who, got[6], got[1], got[2], got[3])
+			}
+			if got[4] < 27.9 {
+				t.Errorf("%s %s, %s: a line is %.1f px high", size, path, who, got[4])
+			}
+			if away := eval[string](p, "what is out of reach", `[...document.querySelectorAll('#menu a[href="/sysop"], #way-in, #menu .calm')].filter((e) => { e.scrollIntoView({ block: "nearest" });
+				const r = e.getBoundingClientRect(), at = (y) => document.elementFromPoint(r.left + r.width / 2, y)?.closest("a, button") === e; return !at(r.top + 2) || !at(r.bottom - 2); }).map((e) => e.textContent.trim()).join(", ")`); away != "" {
+				t.Errorf("%s %s, %s: out of reach: %s", size, path, who, away)
+			}
+			p.do("Escape", chromedp.KeyEvent(kb.Escape))
+			p.wait("the menu away", `!document.querySelector("#menu").matches(":popover-open")`, 3*time.Second)
 		}
-		p.snap(what, "")
-		p.do("Escape", chromedp.KeyEvent(kb.Escape))
+		openShowcase(p, s.origin+"/showcase")
+		fits("signed out", "/showcase")
+		openShowcase(p, s.origin+"/bbs")
+		fits("signed out", "/bbs")
+		p.goesOnline(box, key)
+		p.lightShuts()
+		if got := eval[string](p, "the last line", `[...document.querySelectorAll("#way-in b, #way-in small")].map((e) => e.textContent).join(" / ")`); got != "You are online / Owner of "+box {
+			t.Errorf("%s: the last line says %q", size, got)
+		}
+		fits("signed in", "/bbs")
+		p.finish(s)
 	}
-	fits("nobody", "Go online yourself / For owners of a box")
-	p.goesOnline("alice", keys[0])
-	p.adds("bob", keys[1])
-	p.lightShuts()
-	fits("two", "You are online / Owner of 2 boxes")
-	p.finish(s)
+}
+
+// TestOwnerLightEverywhere: the light stands in one place on every kind of page: BBS.EXE, the messenger, a premiere and a
+// wrong address, and on the front page, whose tray is a little closer, within 8 px of it. On a phone the premiere keeps
+// Pause motion beside it, and BBS.EXE its Exit.
+func TestOwnerLightEverywhere(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startPremieres(t)
+	s.gw.Chat = web.Chat()
+	key := enrollOverHTTPAt(t, s, "alice", "Vancouver")
+	for _, vp := range []viewport{
+		{name: "light-where-320", width: 320, height: 568, scale: 1, mobile: true},
+		{name: "light-where-360", width: 360, height: 640, scale: 1, mobile: true},
+		{name: "light-where-390", width: 390, height: 844, scale: 1, mobile: true},
+		{name: "light-where-768", width: 768, height: 1024, scale: 1},
+		{name: "light-where-1366", width: 1366, height: 768, scale: 1},
+		{name: "light-where-1920", width: 1920, height: 1080, scale: 1},
+	} {
+		p := newTab(t, vp)
+		p.do("take motion", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error { return setMotion(ctx, tg, "no-preference") })) // a premiere has its Pause motion then
+		openShowcase(p, s.origin+"/")
+		p.goesOnline("alice", key)
+		p.lightShuts()
+		var first []int
+		for _, path := range []string{"/bbs", "/messenger", "/for-a-test/game", "/for-a-test/long", "/404", "/"} {
+			p.do("open "+path, chromedp.Navigate(s.origin+path))
+			p.wait("the page "+path, `document.readyState === "complete" && document.fonts.status === "loaded" && !!document.querySelector(".own-light") && !document.querySelector(".own-light").hidden`, 20*time.Second)
+			p.snap("where"+strings.ReplaceAll(path, "/", "-"), "")
+			at := eval[[]int](p, "the light", `(() => { const l = document.querySelector(".own-light"), r = l.getBoundingClientRect(), t = document.querySelector("nav.task").getBoundingClientRect();
+				if (document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("button") !== l) return [];
+				return [innerWidth - r.right, innerHeight - r.bottom, r.width, r.height, t.height].map(Math.round); })()`)
+			t.Logf("%s %s: from the right, from the foot, width, height, height of the taskbar: %v", vp.name, path, at)
+			if first == nil {
+				first = at
+			}
+			if path == "/" && vp.width > 700 && len(at) > 0 && at[0] <= first[0] && at[0] >= first[0]-8 {
+				at[0] = first[0]
+			}
+			if len(at) == 0 || !slices.Equal(at, first) {
+				t.Errorf("%s %s: the light stands at %v, want %v as on the BBS (nothing: out of sight)", vp.name, path, at, first)
+				continue
+			}
+			if path == "/bbs" && vp.width <= 700 && !eval[bool](p, "Exit", bbsExit) {
+				t.Errorf("%s: Exit of the BBS is out of sight", vp.name)
+			}
+			if strings.HasPrefix(path, "/for-a-test") && vp.width <= 700 {
+				if got := eval[string](p, "the taskbar of a premiere", `(() => { const c = document.querySelector(".tray .calm"), b = [...document.querySelectorAll(".task > .start, .task .parts, .tray .calm, .tray .own-light")].map((e) => e.getBoundingClientRect());
+					const out = []; if (b.some((r, i) => i > 0 && r.left < b[i - 1].right - 1)) out.push("its parts lie on each other"); if (b.at(-1).right > innerWidth) out.push("wider than the screen");
+					if (!c.checkVisibility()) out.push("no Pause motion"); return out.join(", "); })()`); got != "" {
+					t.Errorf("%s %s: the taskbar: %s", vp.name, path, got)
+				}
+			}
+			p.lightOpens()
+			p.lightShuts()
+		}
+		p.finish(s)
+	}
 }

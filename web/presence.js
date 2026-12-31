@@ -420,7 +420,7 @@ window.CTPresence = (function () {
     }
   }
 
-  const unsure = (r) => !r.ok && (r.status === 0 || r.status >= 500);
+  const unsure = (r) => !r.ok && (r.status === 0 || r.status === 429 || r.status >= 500); // 429: this address has spent its calls
   const LATE = "The server has not confirmed it yet, so your status may show for up to 3 more minutes.";
   const others = (word, names) => "Everyone still sees you as " + word + names + ", from another browser of yours.";
 

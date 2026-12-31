@@ -426,6 +426,14 @@ func TestOwnerStatusHonest(t *testing.T) {
 	p.goesOnline("alice", keys["alice"])
 	says("online again", onlyMe)
 
+	// An address that has spent its calls gets 429 (ADR 0102), also for an Offline. The server did not take it.
+	eval[string](p, "a server that has no room", `(window.kept = window.fetch, window.fetch = () => Promise.resolve(new Response('{"error":{"message":"rate limit exceeded: try again shortly"}}', { status: 429 })), "")`)
+	p.chooses("offline")
+	says("offline, refused", "You are offline here | "+late+" | Offline | Add a box / Sign out")
+	eval[string](p, "the server back", back)
+	p.chooses("online")
+	says("online after the refusal", onlyMe)
+
 	// Offline, and the page is left before the answer: the next one knows that it is not confirmed.
 	eval[string](p, "a server that never answers", `(window.fetch = () => new Promise(() => {}), "")`)
 	p.chooses("offline")

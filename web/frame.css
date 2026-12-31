@@ -1079,10 +1079,11 @@ body:has(.menu.from-top:popover-open) .menu-door {
 }
 
 /* The menu keeps to a low screen: its lines share what the browser's bars and the taskbar leave of the height, down to
-   1.95rem each. 18.4 is its sixteen lines and Pause motion, with what the two that have a second line take more. */
+   1.75rem each, which a thumb still hits. 19.95 is its seventeen lines and Pause motion, with what the three that have a
+   second line take more. */
 .menu {
   --tall: 100vh;
-  --row: clamp(1.95rem, (var(--tall) - var(--task) + 0.04rem - 10px) / 18.4, 2.6rem);
+  --row: clamp(1.75rem, (var(--tall) - var(--task) + 0.66rem - 11px) / 19.95, 2.6rem);
   position: fixed;
   inset: auto auto calc(var(--task) + 2px) 0.45rem;
   z-index: 45;
@@ -1125,7 +1126,7 @@ body:has(.menu.from-top:popover-open) .menu-door {
   transform: rotate(180deg);
 }
 
-.menu a,
+.menu li :is(a, button),
 .menu .calm {
   display: flex;
   align-items: center;
@@ -1139,22 +1140,22 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
 .menu small {
   display: block;
-  margin-top: calc((var(--row) - 1.95rem) * 0.46);
+  margin-top: calc((var(--row) - 1.75rem) * 0.35);
   font: 1rem/1 var(--title);
 }
 
-.menu li:has(small) a {
-  min-height: calc(var(--row) * 1.7 - 1.02rem);
+.menu li:has(small) :is(a, button) {
+  min-height: calc(var(--row) * 1.65 - 0.8875rem);
 }
 
-.menu a:hover,
-.menu a:focus-visible,
+.menu li :is(a, button):hover,
+.menu li :is(a, button):focus-visible,
 .menu .calm:hover {
   background: var(--navy);
   color: #fff;
 }
 
-.menu a:focus-visible {
+.menu li :is(a, button):focus-visible {
   outline-offset: -3px;
   outline-color: var(--lime);
   box-shadow: none !important;
@@ -1175,15 +1176,8 @@ body:has(.menu.from-top:popover-open) .menu-door {
 }
 
 /* The last line goes online, for the owner of a box (presence.js). It is a button and looks like the links. */
-#way-in {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 3.4rem;
-  padding: 0 1rem;
+.menu li button {
   background: none;
-  border: 0;
-  font: 700 1rem/1.15 var(--title);
   text-align: left;
   cursor: pointer;
 }
@@ -1192,26 +1186,15 @@ body:has(.menu.from-top:popover-open) .menu-door {
   display: block;
 }
 
+/* the longest name of a box keeps to its line, and the light tells it whole */
+#way-in > span {
+  min-width: 0;
+}
+
 #way-in small {
-  margin-top: 0.2rem;
-  overflow-wrap: anywhere;
-}
-
-#way-in:hover,
-#way-in:focus-visible {
-  background: var(--navy);
-  color: #fff;
-}
-
-#way-in:focus-visible {
-  outline-offset: -3px;
-  outline-color: var(--lime);
-  box-shadow: none !important;
-}
-
-#way-in img {
-  flex: none;
-  margin-right: 0.7rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- The light of an owner who is signed in, beside the clock (presence.js, ADR 0104) ---- */
@@ -2090,7 +2073,7 @@ table.grid {
 
 /* ---- The Start menu with a picture for each place ---- */
 
-.menu a img {
+.menu li img {
   flex: none;
   width: 24px;
   height: 24px;
