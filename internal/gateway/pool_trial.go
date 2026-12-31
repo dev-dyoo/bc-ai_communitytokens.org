@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
@@ -31,16 +33,17 @@ const (
 	trialBlock  = 600              // seconds of a block, cut from Unix time
 	trialPair   = 2 * trialBlock   // two neighbours, one of each arm; the first has an even number
 	trialLead   = 60               // the least seconds from admin start to the first pair, so the gateway has read of it
-	trialSettle = 15 * time.Minute // from a test's end to its report: a call that arrived before the end has ended by then
+	trialSettle = 15 * time.Minute // from a test's end to its report: nearly every call that arrived before the end has ended by then
 
 	trialLeastCalls = 300 // counted calls in each arm before the rail or the report judges
 	// trialLeastPairs is the pairs of blocks with calls that a judgement needs. The spread is worked out
 	// from pair to pair, so a few pairs give one that is too small. On past traffic with equal arms the
-	// rail stopped 4 tests in 100 without this line, and 1 in 100 or fewer with it.
+	// rail stopped 4 tests in 100 over 3 days without this line, and about 1 in 100 with it.
 	trialLeastPairs = 24
 	trialGain       = 0.03 // the least gain in calls answered with which B passes
 	trialRange      = 1.96 // spreads each way in a 95% range
-	trialRail       = 3.5  // spreads added to the difference; still under 0, the rail ends the test
+	trialRail       = 3.5  // spreads added to the difference; still under 0, the rail (the safety stop) ends the test
+	trialStray      = 1000 // one row in so many may hold a label the plan does not give before the result is void
 )
 
 // poolTrial is the pool_trial setting. A new test takes its place.
@@ -52,7 +55,9 @@ type poolTrial struct {
 	Stopped int64  `json:"stopped,omitempty"` // when it was stopped before that; 0 for never
 	Why     string `json:"why,omitempty"`     // the reason
 	Rail    bool   `json:"rail,omitempty"`    // the rail stopped it, and no person did
-	Proved  int64  `json:"proved,omitempty"`  // on an A/B, the end of the A/A that ran to its end before it
+	Proved  int64  `json:"proved,omitempty"`  // on an A/B, the end of the sound A/A before it
+
+	Last *poolTrial `json:"last,omitempty"` // the test before it that began, for report last; that one holds no Last
 
 	seed []byte
 	raw  string // the setting's text, for a swap
@@ -67,9 +72,14 @@ func parseTrial(raw string) (*poolTrial, error) {
 	if err := json.Unmarshal([]byte(raw), v); err != nil {
 		return nil, err
 	}
-	var err error
-	if v.seed, err = hex.DecodeString(v.Seed); err != nil || len(v.seed) != sha256.Size || (v.Kind != trialAA && v.Kind != trialAB) || v.End <= v.Start {
-		return nil, errors.New("it names no kind, no seed or no time")
+	for _, t := range []*poolTrial{v, v.Last} {
+		if t == nil {
+			continue
+		}
+		var err error
+		if t.seed, err = hex.DecodeString(t.Seed); err != nil || len(t.seed) != sha256.Size || (t.Kind != trialAA && t.Kind != trialAB) || t.End <= t.Start {
+			return nil, errors.New("it names no kind, no seed or no time")
+		}
 	}
 	return v, nil
 }
@@ -81,6 +91,9 @@ func (v *poolTrial) until() int64 {
 	}
 	return v.End
 }
+
+// began says whether any call can belong to the test: it was not stopped before its start.
+func (v *poolTrial) began() bool { return v.until() > v.Start }
 
 // covers says whether a call that arrived in Unix second at belongs to the test.
 func (v *poolTrial) covers(at int64) bool { return v != nil && at >= v.Start && at < v.until() }
@@ -99,7 +112,7 @@ func (v *poolTrial) arm(at int64) string {
 	return armA
 }
 
-// poolArm is what a test says of one call: the mark for its ledger rows, and whether its boxes are
+// poolArm is what a test says of one call: the label for its ledger rows, and whether its boxes are
 // ordered by arm B's clock. The zero value is a call outside a test.
 type poolArm struct {
 	name   string
@@ -117,7 +130,16 @@ func (g *Gateway) trialArm(reqCap, reqModel string, start time.Time) poolArm {
 	return poolArm{name: arm, byWait: arm == armB && book.trial.Kind == trialAB}
 }
 
-// trialSums is what one arm's counted calls add up to over a block.
+// triedArm is the label for the row of a failed try, "" outside a test: the row that tells how the call
+// ended holds the arm itself.
+func triedArm(arm string) string {
+	if arm == "" {
+		return ""
+	}
+	return arm + store.TrialTry
+}
+
+// trialSums is what one arm's calls add up to over a block.
 type trialSums struct {
 	calls    float64
 	answered float64
@@ -137,37 +159,117 @@ func (s *trialSums) add(c store.TrialCall, worth float64) {
 
 func servedStatus(status int) bool { return status >= 200 && status <= 299 }
 
-// trialCounts says whether a call that ended with status is counted. The other 4xx are the caller's own
-// error, or a box that lacks the endpoint.
-func trialCounts(status int) bool {
-	return servedStatus(status) || status == 499 || status == 429 || status >= 500
-}
-
 // trialPairs is a test's sums by pair of blocks, each pair's arm A and then its arm B.
 type trialPairs [][2]trialSums
 
-// tally sums the counted calls that arrived before until, by the arm each one's row holds. worth is the
-// part a model's answer is worth, and without is a key to leave out. wrong is the rows whose mark is not
-// the plan's; the sums leave them out.
-func (v *poolTrial) tally(calls []store.TrialCall, until int64, worth func(c store.TrialCall) float64, without string) (pairs trialPairs, wrong int) {
-	pairs = make(trialPairs, max(0, (until-v.Start+trialPair-1)/trialPair))
-	for _, c := range calls {
+// trialResult is what the rows of a test say. A call counts once, by how it ended, whatever its status: a
+// caller whom a box refused has no answer either.
+type trialResult struct {
+	rows  []store.TrialCall        // every chat of the time, for the report
+	calls []store.TrialCall        // the calls that count
+	all   trialPairs               // their sums
+	keys  map[string]*[2]trialSums // each key's part of them, by arm
+	tries [2]int                   // failed tries that another box covered, by arm
+	wrong int                      // rows whose label is not the plan's, which count nowhere
+}
+
+// result sums up the calls that arrived before until, by the arm each one's row holds. worth is the part
+// a model's answer is worth.
+func (v *poolTrial) result(rows []store.TrialCall, until int64, worth func(c store.TrialCall) float64) trialResult {
+	r := trialResult{rows: rows, all: v.pairs(until), keys: map[string]*[2]trialSums{}}
+	for _, c := range rows {
 		switch {
 		case c.Arm == "" || c.TS < v.Start || c.TS >= until:
-			continue
 		case c.Arm != v.arm(c.TS):
-			wrong++
-			continue
-		case !trialCounts(c.Status) || (without != "" && c.KeyID == without):
-			continue
+			r.wrong++
+		case c.Try:
+			r.tries[armIndex(c.Arm)]++
+		default:
+			r.calls = append(r.calls, c)
+			if r.keys[c.KeyID] == nil {
+				r.keys[c.KeyID] = &[2]trialSums{}
+			}
+			arm, w := armIndex(c.Arm), worth(c)
+			r.keys[c.KeyID][arm].add(c, w)
+			r.all[(c.TS-v.Start)/trialPair][arm].add(c, w)
 		}
-		at := 0
-		if c.Arm == armB {
-			at = 1
-		}
-		pairs[(c.TS-v.Start)/trialPair][at].add(c, worth(c))
 	}
-	return pairs, wrong
+	return r
+}
+
+// pairs is an empty sum for each pair of v's blocks up to until.
+func (v *poolTrial) pairs(until int64) trialPairs {
+	return make(trialPairs, max(0, (until-v.Start+trialPair-1)/trialPair))
+}
+
+// oneKey is a result without the calls of one key.
+type oneKey struct {
+	pairs trialPairs
+	share float64 // the key's part of the calls left out
+}
+
+// without leaves out the calls of the key for which better, given its two arms' sums, is the highest.
+// Of equal keys the first by id goes.
+func (r trialResult) without(v *poolTrial, better func(arms [2]trialSums) float64) oneKey {
+	most, at := "", math.Inf(-1)
+	for _, k := range slices.Sorted(maps.Keys(r.keys)) {
+		if x := better(*r.keys[k]); x > at {
+			most, at = k, x
+		}
+	}
+	out := oneKey{pairs: make(trialPairs, len(r.all))}
+	for _, c := range r.calls {
+		if c.KeyID != most {
+			out.pairs[(c.TS-v.Start)/trialPair][armIndex(c.Arm)].add(c, 0)
+		}
+	}
+	out.share = 1 - float64(out.pairs.count())/float64(max(len(r.calls), 1))
+	return out
+}
+
+// withoutBusiest leaves out the key with the most calls.
+func (r trialResult) withoutBusiest(v *poolTrial) oneKey {
+	return r.without(v, func(arms [2]trialSums) float64 { return arms[0].calls + arms[1].calls })
+}
+
+// withoutSway leaves out the one key that moves the calls answered most: towards B with sign 1, and
+// towards A with sign -1. A caller who leaves in the blocks of one arm alone is found here, also beside a
+// busier key.
+func (r trialResult) withoutSway(v *poolTrial, sign float64) oneKey {
+	t := r.all.total()
+	return r.without(v, func(arms [2]trialSums) float64 {
+		left := trialPairs{{}}
+		for i := range arms {
+			left[0][i] = trialSums{calls: t[i].calls - arms[i].calls, answered: t[i].answered - arms[i].answered}
+			if left[0][i].calls == 0 {
+				return math.MaxFloat64 // the key is all there is in this arm
+			}
+		}
+		return -sign * left.effect(answeredOf).diff()
+	})
+}
+
+// flaw is why the rows carry no judgement, "" when they do.
+func (r trialResult) flaw() string {
+	switch {
+	case r.wrong*trialStray > len(r.calls)+r.wrong:
+		return fmt.Sprintf("More than 1 row in %d holds a label that the plan does not give, which is a fault in the gateway", trialStray)
+	case !r.all.enough():
+		return fmt.Sprintf("Too little data: it takes %d calls in each arm and %d pairs of blocks with calls, and %d pairs have some",
+			trialLeastCalls, trialLeastPairs, r.all.held())
+	}
+	return ""
+}
+
+// noWorth is the worth of an answer where only the calls answered matter.
+func noWorth(store.TrialCall) float64 { return 0 }
+
+// armIndex is the place of an arm in a pair.
+func armIndex(arm string) int {
+	if arm == armB {
+		return 1
+	}
+	return 0
 }
 
 // trialEffect is one measure for each call in each arm, and the spread of their difference.
@@ -221,6 +323,12 @@ func (p trialPairs) held() (n int) {
 	return n
 }
 
+// count is the calls of both arms.
+func (p trialPairs) count() int {
+	t := p.total()
+	return int(t[0].calls + t[1].calls)
+}
+
 // enough says whether the calls can carry a judgement.
 func (p trialPairs) enough() bool {
 	t := p.total()
@@ -228,6 +336,9 @@ func (p trialPairs) enough() bool {
 }
 
 func answeredOf(s trialSums) float64 { return s.answered }
+
+// points is a difference between two shares in percentage points, with its sign and no minus before 0.
+func points(share float64) string { return fmt.Sprintf("%+.1f", math.Round(1000*share)/10+0) }
 
 // trialRows reads a test's chats that arrived before until, a day at a time, so the store's one
 // connection is free in between.
@@ -244,18 +355,22 @@ func trialRows(ctx context.Context, st *store.Store, v *poolTrial, until int64) 
 	return out, nil
 }
 
-// lookAtRail has the running test's rail look at the blocks that have ended, once in each block.
-func (g *Gateway) lookAtRail(ctx context.Context, now time.Time) error {
+// lookAtRail has the running test's rail look at the blocks that have ended, once in each block. A look
+// that fails is tried again at the next read of the ledger, and the log says so once.
+func (g *Gateway) lookAtRail(ctx context.Context, now time.Time) {
 	p, block := &g.performance, now.Unix()/trialBlock
 	v := p.book.Load().trial
 	if !v.covers(now.Unix()) || p.railed.Load() == block {
-		return nil
+		return
 	}
 	if err := g.stopHarm(ctx, v, now); err != nil {
-		return fmt.Errorf("the rail of pool-trial: %w", err)
+		if !p.railFailed.Swap(true) {
+			g.hub.logf("pool-trial: the safety stop could not look: %v; it looks again at the next read", err)
+		}
+		return
 	}
+	p.railFailed.Store(false)
 	p.railed.Store(block)
-	return nil
 }
 
 // stopHarm ends test v when arm b answers clearly fewer calls: when the difference is still under 0 with
@@ -267,15 +382,21 @@ func (g *Gateway) stopHarm(ctx context.Context, v *poolTrial, now time.Time) err
 	if err != nil {
 		return err
 	}
-	pairs, _ := v.tally(rows, until, func(store.TrialCall) float64 { return 0 }, "")
-	e := pairs.effect(answeredOf)
-	if !pairs.enough() || e.diff()+trialRail*e.spread >= 0 {
+	r := v.result(rows, until, noWorth)
+	e := r.all.effect(answeredOf)
+	if !r.all.enough() || e.diff()+trialRail*e.spread >= 0 {
 		return nil
 	}
-	why := fmt.Sprintf("arm b answered %.1f points fewer of its calls", -100*e.diff())
+	why := fmt.Sprintf("arm b answered %.1f points fewer of its calls; ", -100*e.diff())
+	// One caller's doing shows in the reason, and the test stops all the same: that costs no caller anything.
+	if rest := r.withoutSway(v, -1); rest.pairs.enough() {
+		why += fmt.Sprintf("without the one key that matters most, which made %.0f%% of the calls, the difference is %s points", 100*rest.share, points(rest.pairs.effect(answeredOf).diff()))
+	} else {
+		why += fmt.Sprintf("one key made %.0f%% of the calls, and the others made too few to tell", 100*rest.share)
+	}
 	done, err := v.stop(ctx, g.st, now, why, true)
 	if done {
-		g.hub.logf("pool-trial: the rail ended the test: %s", why)
+		g.hub.logf("pool-trial: the safety stop ended the test: %s", why)
 	}
 	return err
 }

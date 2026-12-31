@@ -346,7 +346,9 @@ type perfState struct {
 	mu     sync.Mutex
 	ledger perfLedger
 	book   atomic.Pointer[scoreBook] // nil before the first read
-	railed atomic.Int64              // the block in which the rail of a test last looked (lookAtRail)
+
+	railed     atomic.Int64 // the block in which the rail of a test last looked (lookAtRail)
+	railFailed atomic.Bool  // its last look failed
 }
 
 // readScores reads what is new in the ledger, with the boxes, the health-order switch and the test of the
@@ -360,7 +362,8 @@ func (g *Gateway) readScores(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return g.lookAtRail(ctx, now)
+	g.lookAtRail(ctx, now)
+	return nil
 }
 
 func (p *perfState) read(ctx context.Context, st *store.Store, now time.Time) error {

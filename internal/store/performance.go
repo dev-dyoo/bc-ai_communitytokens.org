@@ -54,8 +54,7 @@ CASE WHEN u.status BETWEEN 200 AND 299 AND u.streamed=1 AND u.media_kind='' THEN
   COALESCE(u.last_byte_ms-MIN(COALESCE(u.first_reasoning_ms,u.first_content_ms),COALESCE(u.first_content_ms,u.first_reasoning_ms)),0) ELSE 0 END,
 CASE WHEN u.status BETWEEN 200 AND 299 AND u.last_byte_ms>=u.queue_ms THEN u.last_byte_ms-u.queue_ms
   WHEN u.status NOT BETWEEN 200 AND 299 AND u.duration_ms>=u.queue_ms THEN u.duration_ms-u.queue_ms ELSE u.duration_ms END,
-u.completion_tokens, u.media_kind, u.media_unit, u.media_qty, COALESCE(u.arm,''), u.queue_ms IS NOT NULL,
-u.first_content_ms IS NOT NULL OR (u.first_byte_ms IS NOT NULL AND COALESCE(u.streamed,0)=0)
+u.completion_tokens, u.media_kind, u.media_unit, u.media_qty, COALESCE(u.arm,''), u.queue_ms IS NOT NULL, u.answer_begun
 FROM events e NOT INDEXED CROSS JOIN usage u ON u.id=e.ref CROSS JOIN boxes b ON b.name=u.box
 WHERE e.id>? AND e.id<=? AND e.kind='call' AND u.test=0 AND u.model<>'' AND u.ts>=b.created_at AND ` + sqlOthersKey + ` ORDER BY e.id`
 
@@ -71,7 +70,7 @@ FROM relay_failures f LEFT JOIN boxes b ON b.name=f.box WHERE f.rowid>? AND f.ro
 // the ledger read in one pass or in many gives one order. Of the rows from before box_fault it
 // gives, with Judged false, the calls answered, those that ended in a 5xx, and as OutcomeCancel
 // those whose caller left after longWaitMS. As OutcomeCancel with Judged true it gives the "auto"
-// chats under a test whose caller left the box's slot before any answer word, for the test's arm B
+// chats under a test whose caller left the box's slot before an answer began, for the test's arm B
 // alone.
 func (s *Store) PerformanceBatch(ctx context.Context, at PerfCursor) (calls []PerfCall, next PerfCursor, more bool, err error) {
 	var last PerfCursor
@@ -120,7 +119,7 @@ func (s *Store) PerformanceBatch(ctx context.Context, at PerfCursor) (calls []Pe
 		var id int64
 		var word, tokens sql.NullInt64
 		var qty sql.NullFloat64
-		var begun bool // an answer word had come, or the answer in one body
+		var begun bool // Usage.AnswerBegun
 		if err := rows.Scan(&id, &c.TS, &c.EndMS, &c.Box, &c.BoxCreated, &c.HealthSince, &c.Model, &c.Work, &c.Key, &c.Judged, &c.Outcome, &word,
 			&c.WriteMS, &c.SpentMS, &tokens, &c.MediaKind, &c.MediaUnit, &qty, &c.Arm, &c.Slot, &begun); err != nil {
 			return err

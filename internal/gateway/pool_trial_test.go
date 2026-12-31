@@ -178,7 +178,7 @@ func TestArmBReadsMarkedChatsAlone(t *testing.T) {
 	}
 	word := left(armB, 12_000)
 	yes, first := true, 3000
-	word.Hops.Streamed, word.Hops.FirstContentMS = &yes, &first
+	word.Hops.Streamed, word.Hops.FirstContentMS, word.AnswerBegun = &yes, &first, true
 	queued := left(armB, 30_000)
 	queued.Hops.QueueMS = nil
 	named := answered(40, 300)
@@ -368,7 +368,10 @@ func TestTrialRunsAndEnds(t *testing.T) {
 	p.clock.set(time.Unix(v.End, 0))
 	step("at the planned end", normalTurns+" --")
 
+	p.plantEach(v, v.End, 6, func(string, int) (string, int) { return "k1", 200 }) // a sound A/A
+	p.clock.set(time.Unix(v.End, 0).Add(trialSettle))
 	p.mustAdmin("pool-trial", "start", "ab", "2")
+	p.exec(`DELETE FROM usage WHERE status=200`)
 	v = p.trial()
 	p.clock.set(time.Unix(v.Start, 0))
 	p.exec(`UPDATE usage SET ts=?`, v.Start) // the slow calls happened a day ago: bring them back
@@ -430,9 +433,9 @@ func TestEveryEndHasItsArm(t *testing.T) {
 		rows      []string // with X for the arm
 	}{
 		{"served", ok, ok, pathChatCompletions, auto, 200, []string{"box-bad 200 X"}},
-		{"a 502 and the next box", refusing("box-bad", 502), ok, pathChatCompletions, auto, 200, []string{"box-bad 502 X", "box-good 200 X"}},
-		{"both fail", refusing("box-bad", 502), refusing("box-good", 503), pathChatCompletions, auto, 503, []string{"box-bad 502 X", "box-good 503 X"}},
-		{"refused by a new box", refusing("box-bad", 400), ok, pathChatCompletions, auto, 200, []string{"box-bad 400 X", "box-good 200 X"}},
+		{"a 502 and the next box", refusing("box-bad", 502), ok, pathChatCompletions, auto, 200, []string{"box-bad 502 X-try", "box-good 200 X"}},
+		{"both fail", refusing("box-bad", 502), refusing("box-good", 503), pathChatCompletions, auto, 503, []string{"box-bad 502 X-try", "box-good 503 X"}},
+		{"refused by a new box", refusing("box-bad", 400), ok, pathChatCompletions, auto, 200, []string{"box-bad 400 X-try", "box-good 200 X"}},
 		{"no answer from either", gone, gone, pathChatCompletions, auto, 502, []string{"box-good 502 X"}},
 		{"named", ok, ok, pathChatCompletions, named, 200, []string{"box-bad 200 -"}},
 		{"a picture", ok, ok, pathImagesGenerations, `{"model":"auto","prompt":"hi"}`, 200, []string{"box-bad 200 -"}},
@@ -583,17 +586,17 @@ func TestTrialReport(t *testing.T) {
 		p.clock.set(time.Unix(v.End, 0).Add(trialSettle))
 		return v
 	}
-	run(trialAB, 2, 5, 0.7, 0.9)
+	run(trialAB, 2, 7, 0.7, 0.9)
 	out := p.mustAdmin("pool-trial", "report")
 	wantLines(t, out,
-		`MEASURE +A +B +B LESS A +95% RANGE`,
-		`calls answered +(6\d|7\d)\.\d% +(8|9)\d\.\d% +\+(1|2)\d\.\d +\+1\d\.\d to \+2\d\.\d`,
+		`MEASURE +A +B +B MINUS A +95% RANGE`,
+		`calls answered +(6\d|7\d)\.\d% +(8|9)\d\.\d% +\+(1|2)\d\.\d points +\+1\d\.\d to \+2\d\.\d`,
 		`worth per call .*`, `wasted s per call +\d\.\d+ +\d\.\d+ +-\d\.\d+ +-\d\.\d+ to -\d\.\d+`,
-		`1\. .*: yes`, `2\. .*: yes`, `3\. .*: yes`, `B passes.*`,
-		`BOX +MODEL +A CALLS +A LEFT +A BOX S +A S A CALL +B CALLS +B LEFT +B BOX S +B S A CALL`,
+		`1\. .*: yes`, `2\. .*: yes`, `3\. .*: yes`, `4\. .*: yes`, `B passes.*`,
+		`BOX +MODEL +A CALLS +A GAVE UP +A BOX S +A S A CALL +B CALLS +B GAVE UP +B BOX S +B S A CALL`,
 		`box-bad +qwen3:8b +\d+ +\d+ +\d+ +\d+\.\d+ +\d+ +\d+ +\d+ +\d+\.\d+`,
 		`MODEL +A SHARE +A TOKENS +B SHARE +B TOKENS`, `qwen3:8b +100\.0% +100 +100\.0% +100`,
-		`marks that differ from the plan: 0`, `answered, without the busiest key +.*`)
+		`rows whose label differs from the plan: 0`, `answered, without the key that helps B most +.*`)
 	if strings.Contains(out, "busy") && strings.Contains(out, "calm") {
 		t.Errorf("the report names a key:\n%s", out)
 	}
@@ -607,21 +610,21 @@ func TestTrialReport(t *testing.T) {
 		return a + b
 	}
 	all := counted(out)
-	p.exec(`UPDATE usage SET arm=CASE arm WHEN 'a' THEN 'b' ELSE 'a' END WHERE id='r7'`)
+	p.exec(`UPDATE usage SET arm=CASE arm WHEN 'a' THEN 'b' ELSE 'a' END WHERE id IN ('r7','r8','r9')`)
 	out = p.mustAdmin("pool-trial", "report")
-	if n := counted(out); n != all-1 {
-		t.Errorf("with a wrong mark the report counts %d calls, want %d: all but that one", n, all-1)
+	if n := counted(out); n != all-3 {
+		t.Errorf("with three wrong labels the report counts %d calls, want %d: all but those", n, all-3)
 	}
-	wantLines(t, out, `marks that differ from the plan: 1`, `Some rows hold a mark.*no verdict.*`)
+	wantLines(t, out, `rows whose label differs from the plan: 3`, `More than 1 row in 1000 .*no verdict.*`)
 	if strings.Contains(out, "B passes") {
-		t.Errorf("with a wrong mark the report still gives a verdict:\n%s", out)
+		t.Errorf("with wrong labels the report still gives a verdict:\n%s", out)
 	}
 
 	run(trialAB, 2, 5, 0.8, 0.8)
 	wantLines(t, p.mustAdmin("pool-trial", "report"), `1\. .*: no`, `B does not pass.*`)
 
 	run(trialAA, 3, 5, 0.8, 0.8)
-	wantLines(t, p.mustAdmin("pool-trial", "report"), `calls answered .*`, `The three differences lie in their ranges.*`, `The spread .* 3\.5 .*`)
+	wantLines(t, p.mustAdmin("pool-trial", "report"), `calls answered .*`, `The three differences lie in their ranges.*`, `The spread .* points over 3 days, which makes about \d\.\d over 14\. .*`)
 	run(trialAA, 3, 5, 0.7, 0.9)
 	wantLines(t, p.mustAdmin("pool-trial", "report"), `Outside its range: calls answered.*`)
 
@@ -687,7 +690,7 @@ func TestTrialRail(t *testing.T) {
 		if arm := p.gw.trialArm(proto.CapChat, unifiedModelAuto, p.clock.Now()); arm != (poolArm{}) {
 			t.Errorf("after the rail a call has arm %+v", arm)
 		}
-		if out := p.mustAdmin("pool-trial", "status"); !strings.Contains(out, "The rail ended it") {
+		if out := p.mustAdmin("pool-trial", "status"); !strings.Contains(out, "The safety stop ended it") {
 			t.Errorf("status after the rail says %q", out)
 		}
 	}
@@ -752,7 +755,9 @@ func TestTrialCommands(t *testing.T) {
 	if w := p.trial(); w.Seed == v.Seed {
 		t.Error("two tests share a seed")
 	}
-	p.clock.set(time.Unix(p.trial().End, 0))
+	v = p.trial()
+	p.plantEach(v, v.End, 6, func(string, int) (string, int) { return "k1", 200 })
+	p.clock.set(time.Unix(v.End, 0).Add(trialSettle))
 	p.mustAdmin("pool-trial", "start", "ab", "14")
 	p.mustAdmin("pool-trial", "stop")
 	p.mustAdmin("pool-trial", "start", "ab", "14") // the A/A before it still stands

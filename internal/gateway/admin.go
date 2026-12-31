@@ -86,11 +86,12 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   health-order on|off      draw better boxes first more often in the pool (default on); off orders it by load alone
   pool-trial start aa|ab DAYS
                            test the pool's order for "auto" chats over DAYS days, 1 to 60, in random blocks of ten minutes: aa runs today's
-                           order against itself and proves the test; ab runs it against one that ranks boxes by the wait for a whole answer,
+                           order against itself and tests the test; ab, once that came out sound, runs it against one that ranks boxes by the wait for a whole answer,
                            with callers who gave up counted in
   pool-trial stop [WHY]    end the test: today's order within 15 seconds
   pool-trial status        how far the test is and how many calls each arm has, with no word on how it stands
-  pool-trial report        the last test's result, from 15 minutes after its end: calls answered, worth and wasted seconds by arm, the verdict,
+  pool-trial report [last] the last test's result, from 15 minutes after its end, or with last that of the test before it: how the calls
+                           ended, calls answered, worth and wasted seconds by arm, the verdict,
                            and each box's and model's part; for the operator alone
   add-node NAME            make an Execution Node and print its token, shown once
   disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect

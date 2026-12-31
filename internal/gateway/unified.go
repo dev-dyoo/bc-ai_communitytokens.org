@@ -895,7 +895,8 @@ func writeFailedAttempt(w http.ResponseWriter, f *failedUnifiedAttempt) {
 }
 
 // dispatchUnified sends the call to the boxes in turn until one answers. arm is the arm of a test it
-// belongs to, for each ledger row it leaves.
+// belongs to. The one ledger row that tells how the call ended holds it, and the row of each failed try
+// before that holds triedArm.
 func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqCap, reqModel string, body []byte, healthy, cooled []unifiedCandidate, hasImages bool, start time.Time, arm string) {
 	p := g.proxy
 	ctx := r.Context()
@@ -972,6 +973,17 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		attempts = append(slices.DeleteFunc(attempts, func(a attempt) bool { return a.box == box }), attempt{err, box, model, why})
 	}
 
+	// In a test the row of a failed try is the call's end after all when no other row tells it: the
+	// caller got that try's answer, a refusal ahead of any other. The deferred call runs after settle.
+	ended, refusalRow, tryRow := arm == "", "", ""
+	defer func() {
+		if id := cmp.Or(refusalRow, tryRow); !ended && id != "" {
+			if err := p.st.EndTrialCall(sctx, id); err != nil {
+				log.Printf("pool-trial: the end of a call: %v", err)
+			}
+		}
+	}()
+
 	// refused is the first 400 of a box and model that has never served a call, whose engine may be
 	// refusing every call. The next box gets the call, and when one answers, each such 400 was the
 	// box's failure. When none does, the caller gets this 400, their own request's error, and no box
@@ -985,7 +997,8 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	capRE := capModelRE[reqCap]
 	settle := func(answered bool) {
 		for _, b := range refusals {
-			p.ledger(sctx, b.box, key.ID, b.model, r.URL.Path, start, http.StatusBadRequest, nil, faultBlame(answered), arm)
+			id := p.ledger(sctx, b.box, key.ID, b.model, r.URL.Path, start, http.StatusBadRequest, nil, faultBlame(answered), triedArm(arm))
+			refusalRow = cmp.Or(refusalRow, id)
 			if answered {
 				g.replicaHealth.recordFailure(b.box, b.model, reqCap, false, reqCap != proto.CapChat, p.now())
 			}
@@ -1028,13 +1041,14 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			}
 			if hasMore || (capUnsupported && reqCap != proto.CapChat && !anyNonUnsupported) {
 				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s, failoverErrBodyLimit)
-				p.ledger(sctx, prep.cand.box, key.ID, prep.model, r.URL.Path, start, status, nil,
-					faultBlame(p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header)), arm)
+				tryRow = p.ledger(sctx, prep.cand.box, key.ID, prep.model, r.URL.Path, start, status, nil,
+					faultBlame(p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header)), triedArm(arm))
 				return false
 			}
 		} else if status >= 200 && status <= 299 {
 			g.replicaHealth.clear(prep.cand.box, prep.model, reqCap, hasImages)
 		}
+		ended = true
 		g.finishUnifiedStream(sctx, w, r, key, prep.cand.box, prep.model, s, prep.frame, prep.rm, start, arm)
 		return true
 	}
@@ -1163,6 +1177,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		if last.why == blameFault && unrecorded == nil {
 			last.why = blameNone // that failure has its record already
 		}
+		ended = true
 		p.ledger(sctx, last.box, key.ID, last.model, r.URL.Path, start, status, leftMeter(last.err), last.why, arm)
 		unrecorded = nil // the row holds it
 	}

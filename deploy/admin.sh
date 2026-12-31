@@ -38,7 +38,7 @@
 #   deploy/admin.sh box-health-reset BOX          (puts the box back on the starting score, for all its models, as after a repair; its ledger rows stay)
 #   deploy/admin.sh health-order on|off           (whether the pool draws better boxes first more often; off orders it by load alone; on until set)
 #   deploy/admin.sh pool-trial start aa|ab DAYS   (tests the pool's order for "auto" chats in random blocks of ten minutes: aa runs today's order against itself, ab against one that ranks boxes by the wait for a whole answer; docs/operations.md, "Testing the pool's order")
-#   deploy/admin.sh pool-trial stop [WHY] | pool-trial status | pool-trial report   (ends the test; how far it is; the last test's result, from 15 minutes after its end)
+#   deploy/admin.sh pool-trial stop [WHY] | pool-trial status | pool-trial report [last]   (ends the test; how far it is; the last test's result, from 15 minutes after its end, and with last that of the test before it)
 #   deploy/admin.sh mcp-counts [DAYS]             (directory tool calls by tool, with and without a key, over DAYS days; 7 by default)
 #   deploy/admin.sh add-node NAME                 (makes an Execution Node and prints its cte_ token once; only its hash is stored)
 #   deploy/admin.sh disable-node NAME | enable-node NAME | nodes   (a disabled node gets no tool call from the next one on)

@@ -1112,49 +1112,65 @@ deploy/admin.sh pool-trial start aa 3
 deploy/admin.sh pool-trial status
 deploy/admin.sh pool-trial report
 deploy/admin.sh pool-trial start ab 14
+deploy/admin.sh pool-trial report last
 deploy/admin.sh pool-trial stop WHY
 ```
 
 1. **A against A first, for 3 days.** Both arms use today's order, so the test
-   itself is on trial: `report` should show 0 marks that differ from the plan and
-   three differences inside their ranges. One in 20 falls outside by chance.
-   Then look for a fault and run it again.
-2. **Read the spread.** Above 3.5 points on calls answered over 3 days, 14 days
-   cannot show a gain of 4 points. Decide on the length before the next step.
-3. **Save the report.** The setting holds one test, so the next `start` takes its
-   place.
-4. **A against B, for 14 days.** `start ab` refuses until an A/A has run to its
-   end. `status` tells the days gone and the calls in each arm, and leaves out
-   how the test stands, so nobody stops on a good day.
-5. **Read the verdict.** `report` waits until 15 minutes after the end, when the
-   last calls have ended.
+   itself is on trial: `report` should show 0 rows whose label differs from the
+   plan and three differences inside their ranges. With equal arms about 1 test in
+   13 shows one of the three by chance. Look for a fault and run it again.
+2. **Read the spread.** Above 1.6 points on calls answered over 14 days, which is
+   3.5 over 3, an A/B of 14 days is likely to miss a gain of 4 points. Decide on
+   the length before the next step.
+3. **Read the line on the busiest key.** When the other keys make too few calls,
+   the report says so. An A/B on such traffic cannot pass its fourth mark.
+4. **Save the report.** `report last` gives the test before the present one, and
+   the next `start` drops the one before that.
+5. **A against B, for 14 days.** `start ab` refuses until an A/A has run to its
+   end with enough calls, right labels and no difference. `status` tells the days
+   gone and the calls in each arm, and leaves out how the test stands, so nobody
+   stops on a good day.
+6. **Read the verdict.** `report` and `start` wait until 15 minutes after the end,
+   when nearly all the last calls have ended.
 
 A test begins at the next pair of blocks, within 21 minutes. `stop` brings
 today's order back within 15 seconds, and so does `health-order off`, under
 which no call belongs to a test. Each gateway has its own test.
 
-B passes when all three hold, and otherwise today's order stays:
+B passes when all four hold, and otherwise today's order stays:
 
 - it answers at least 3 points more of its calls, and the 95% range lies above 0;
 - its worth per call is no lower: 100 for an answer of a model from about 30B up,
   less for a smaller one, and 0 for no answer;
-- it wastes no more of the boxes' seconds per call on calls with no answer.
+- it wastes no more of the boxes' seconds per call on calls with no answer;
+- it answers at least 3 points more without the calls of any one key too. With
+  too few calls left to tell, this mark does not hold.
 
-The rail looks once in each block. When arm b answers clearly fewer calls, it
-ends the test, and the gateway's log says `pool-trial: the rail ended the test`.
-It needs 300 counted calls in each arm and 24 pairs of blocks with calls, so it
-acts after 8 hours at the earliest. For a quicker way out use `stop`.
+The safety stop looks once in each block. When arm b answers clearly fewer
+calls, it ends the test, and the gateway's log says `pool-trial: the safety stop
+ended the test` with the reason. The reason gives the difference without the one
+key that matters most: near 0, the loss is one caller's doing. It needs 300
+counted calls in each arm and 24 pairs of blocks with calls, so it acts after 8
+hours at the earliest. For a quicker way out use `stop`. With equal arms it stops
+1 or 2 tests in 100 by chance over 14 days.
+
+While an A/B runs, `box-health` prints a line about it and the column `AUTO B`,
+each box's share of first tries in B's blocks. Read it when a box seems swamped.
 
 In the report:
 
-- Counted calls ended in an answer, a caller who left (499), a full queue (429)
-  or a 5xx. The other 4xx are left out.
-- `chats with no mark` are those that name a model or go to a box's own address.
-  The ledger cannot tell them from an `auto` chat that missed its mark after a
+- Each call counts once, by how it ended for the caller: an answer, a caller who
+  gave up (499), a full queue (429), a failure (5xx) or a refusal (another 4xx).
+  Failed tries that another box took over stand on a line of their own.
+- `rows whose label differs from the plan` are left out. More than 1 in 1000 of
+  them void the verdict.
+- `chats with no label` are those that name a model or go to a box's own address.
+  The ledger cannot tell them from an `auto` chat that missed its label after a
   restart, before the gateway's first read.
 - `BOX S` is a box's own seconds, from the slot on. A failed try that another
   box covered has no slot time on its row, so its seconds are missing in both
-  arms.
+  arms. A call that hung until the gateway gave up counts with all its time.
 - `SHARE` is a model's part of the arm's answers. Read it beside the models'
   known test scores: the gateway keeps no answer, so it cannot judge one.
 - The boxes' lines are for the operator alone.

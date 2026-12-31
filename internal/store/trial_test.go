@@ -23,11 +23,14 @@ func trialRows(t *testing.T, s *Store, now time.Time) {
 		{Model: "left", Status: 499, Hops: slot, DurationMS: 12_000, Arm: "b"},
 		{Model: "left-thinking", Status: 499, Hops: thought, DurationMS: 12_000, Arm: "b"},
 		{Model: "left-in-queue", Status: 499, DurationMS: 12_000, Arm: "b"},
-		{Model: "left-after-a-word", Status: 499, Hops: spoke, DurationMS: 12_000, Arm: "a"},
-		{Model: "left-in-the-body", Status: 499, Hops: whole, DurationMS: 12_000, Arm: "a"},
+		{Model: "left-after-a-word", Status: 499, Hops: spoke, DurationMS: 12_000, Arm: "a", AnswerBegun: true},
+		{Model: "left-in-the-body", Status: 499, Hops: whole, DurationMS: 12_000, Arm: "a", AnswerBegun: true},
 		{Model: "named-left", Status: 499, Hops: slot, DurationMS: 12_000},
 		{Model: "full", Status: 429, DurationMS: 90_000, Arm: "a"},
 		{Model: "left-late", Status: 499, Hops: slot, DurationMS: 70_000, Abandoned: true, Arm: "a"},
+		{Model: "hung", Status: 504, DurationMS: 600_000, Arm: "b"},
+		{Model: "covered", Status: 502, DurationMS: 200, Arm: "b" + TrialTry},
+		{Model: "left-a-tool-call", Status: 499, Hops: slot, DurationMS: 12_000, Arm: "a", AnswerBegun: true},
 	} {
 		u.ID, u.TS, u.Box, u.KeyID, u.Work, u.BoxFault = strconv.Itoa(i), now.Add(time.Duration(2*i)*time.Second), "sev", "k1", "chat", &no
 		must(t, s.InsertUsage(t.Context(), u))
@@ -35,7 +38,7 @@ func trialRows(t *testing.T, s *Store, now time.Time) {
 }
 
 // TestPerformanceBatchGivesTheShortLeaves (#282): the read gives a caller who left soon when the call
-// was an "auto" chat under a test, had a slot and had no answer word yet. Every other short leave
+// was an "auto" chat under a test, had a slot and no answer had begun. Every other short leave
 // stays out, as before the test.
 func TestPerformanceBatchGivesTheShortLeaves(t *testing.T) {
 	s, _ := openTest(t)
@@ -62,7 +65,7 @@ func TestTrialCalls(t *testing.T) {
 	no := false
 	must(t, s.InsertUsage(t.Context(), Usage{ID: "picture", TS: now, Box: "sev", KeyID: "k1", Model: "flux", Work: "images", Status: 200, BoxFault: &no}))
 	must(t, s.InsertUsage(t.Context(), Usage{ID: "test", TS: now, Box: "test-x", KeyID: "k1", Model: "m", Work: "chat", Status: 200, Test: true, BoxFault: &no}))
-	got, err := s.TrialCalls(t.Context(), now.Unix(), now.Unix()+16)
+	got, err := s.TrialCalls(t.Context(), now.Unix(), now.Unix()+22)
 	must(t, err)
 	tokens, at := 120, now.Unix()
 	call := func(i int64, model, arm string, status, boxMS int) TrialCall {
@@ -70,7 +73,9 @@ func TestTrialCalls(t *testing.T) {
 	}
 	want := []TrialCall{call(0, "served", "a", 200, 7000), call(1, "left", "b", 499, 10_000), call(2, "left-thinking", "b", 499, 10_000),
 		call(3, "left-in-queue", "b", 499, 0), call(4, "left-after-a-word", "a", 499, 10_000), call(5, "left-in-the-body", "a", 499, 10_000),
-		call(6, "named-left", "", 499, 10_000), call(7, "full", "a", 429, 0)}
+		call(6, "named-left", "", 499, 10_000), call(7, "full", "a", 429, 0), call(8, "left-late", "a", 499, 68_000),
+		call(9, "hung", "b", 504, 600_000), call(10, "covered", "b", 502, 0)}
+	want[10].Try = true
 	want[0].Tokens = &tokens
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("TrialCalls\n got %+v\nwant %+v", got, want)
@@ -130,5 +135,22 @@ func TestSwapSetting(t *testing.T) {
 		if got, err := s.Setting(t.Context(), "pool_trial"); err != nil || done != tc.done || got != tc.holds {
 			t.Errorf("from %q to %q: done %v, holds %q (%v), want %v and %q", tc.was, tc.value, done, got, err, tc.done, tc.holds)
 		}
+	}
+}
+
+// TestEndTrialCall (#282): a failed try becomes the end of its call, and every other row stays.
+func TestEndTrialCall(t *testing.T) {
+	s, _ := openTest(t)
+	now := time.Unix(1_800_000_000, 0).UTC()
+	for id, arm := range map[string]string{"one": "a" + TrialTry, "two": "b" + TrialTry, "off": ""} {
+		must(t, s.InsertUsage(t.Context(), Usage{ID: id, TS: now, Box: "sev", KeyID: "k1", Status: 502, Arm: arm}))
+	}
+	for _, id := range []string{"two", "off", "missing"} {
+		must(t, s.EndTrialCall(t.Context(), id))
+	}
+	var marks []string
+	must(t, scanRows(t.Context(), s.db, scanString(&marks), `SELECT id||' '||COALESCE(arm,'NULL') FROM usage ORDER BY id`))
+	if want := []string{"off NULL", "one a-try", "two b"}; !reflect.DeepEqual(marks, want) {
+		t.Errorf("the marks are %q, want %q", marks, want)
 	}
 }

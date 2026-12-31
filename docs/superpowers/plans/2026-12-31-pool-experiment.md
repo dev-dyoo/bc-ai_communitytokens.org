@@ -15,6 +15,8 @@ them in random ten-minute blocks, and A against A comes first. The decision is A
 5. **The sums, the range and the rail** (`internal/gateway/pool_trial.go`).
 6. **The command** (`internal/gateway/admin_trial.go`). `pool-trial start`, `stop`, `status` and `report`.
 7. **The pages.** ADR 0106, `docs/operations.md`, "Testing the pool's order", and the architecture pages.
+8. **What two reviews found.** Each call counts once, by its end, refusals too (`usage.arm` on failed tries). B has to pass
+   without any one key. `start ab` needs a sound A/A, `start` keeps the test before it, and `box-health` shows B's shares.
 
 ## After the merge, each step Sev's
 
