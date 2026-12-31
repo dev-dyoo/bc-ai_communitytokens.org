@@ -295,7 +295,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
+		answerPreflight(w)
 		return
 	}
 
