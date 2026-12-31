@@ -210,7 +210,7 @@ func TestOwnerStatus(t *testing.T) {
 			everywhere("back on the site", "online")
 			second.lit("on both pages", onlineNow)
 			second.chooses("offline")
-			second.wait("the words after Offline", lightWindow+` === "You are offline | Others see your box alice and nothing of you. | Offline | Add a box / Sign out" &&
+			second.wait("the words after Offline", lightWindow+` === "You are offline | Others see your box alice and nothing of you. On a shared computer, sign out when you leave. | Offline | Add a box / Sign out" &&
 				document.activeElement.dataset.status === "offline"`, 5*time.Second)
 			owner.lit("the other page follows", "offline: You are offline")
 			everywhere("offline", "")
@@ -322,11 +322,13 @@ func TestOwnerStatusTwoBrowsers(t *testing.T) {
 	eval[string](visitor, "the server is back", `(window.fetch = window.kept, "")`)
 	visitor.wait("the card again", card+`.hidden === false`, 20*time.Second)
 
-	// Sign out on the phone, where nothing is shared: the light goes. On the laptop, with a slow answer and the pointer
-	// still moving, it goes with the answer.
+	// Sign out on the phone, where nothing is shared: its window says once more that the laptop still shows them, and the
+	// light goes with it. On the laptop, with a slow answer and the pointer still moving, it goes with the answer.
 	phone.lightOpens()
 	phone.click(".own-foot button:last-child")
-	phone.wait("signed out on the phone", lightSays+` === "none"`, 5*time.Second)
+	phone.wait("signed out on the phone, online on the laptop", lightWindow+` === `+jsString("You are signed out | "+elsewhere+" Go offline there too. |  | "), 5*time.Second)
+	phone.lightShuts()
+	phone.wait("the light goes with its window", lightSays+` === "none"`, 5*time.Second)
 	eval[string](laptop, "slow the goodbye", `(window.kept = window.fetch, window.fetch = (url, init) => init && init.method === "DELETE" ?
 		new Promise((go) => setTimeout(go, 1000)).then(() => window.kept(url, init)) : window.kept(url, init), "")`)
 	laptop.lightOpens()
@@ -341,6 +343,28 @@ func TestOwnerStatusTwoBrowsers(t *testing.T) {
 	for _, p := range []*tab{laptop, phone, visitor} {
 		p.finish(s)
 	}
+}
+
+// ownerShownBy is what the public card of a box says of its owner, "" for nothing.
+func ownerShownBy(t *testing.T, s *site, name string) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/boxes/"+name, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = strings.TrimPrefix(s.origin, "http://")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var card struct {
+		OwnerStatus string `json:"owner_status"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&card); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("the card of %s: %d, %v", name, resp.StatusCode, err)
+	}
+	return card.OwnerStatus
 }
 
 // newOwnerKeyOf gives a box another owner key, as the steward does for an owner who lost theirs.
@@ -378,14 +402,14 @@ func TestOwnerStatusHonest(t *testing.T) {
 
 	eval[string](p, "the server away", away)
 	eval[string](p, "the next look", look)
-	says("on its way", "Your status is on its way | The server does not answer, so you may show as offline. This page tries again every minute. | Online | Add a box / Sign out")
+	says("on its way", "Your status is on its way | The server has not taken it yet, so you may show as offline. This page tries again every minute. | Online | Add a box / Sign out")
 	p.lit("the light", "trouble: Your status is on its way")
 	p.snap("on-its-way", "")
 	eval[string](p, "the server back", back)
 	eval[string](p, "the next look", look)
 	says("taken", onlyMe)
 
-	const late = "The server does not answer, so your status may show for up to 3 more minutes."
+	const late = "The server has not confirmed it yet, so your status may show for up to 3 more minutes."
 	eval[string](p, "the server away", away)
 	p.chooses("offline")
 	says("offline, unheard", "You are offline here | "+late+" | Offline | Add a box / Sign out")
@@ -393,8 +417,30 @@ func TestOwnerStatusHonest(t *testing.T) {
 	openShowcase(p, s.origin+"/security")
 	p.lightOpens()
 	says("the next page knows", "You are offline here | "+late+" | Offline | Add a box / Sign out")
-	p.chooses("online")
+	// Sign out ends it now that the server answers, and says no more than that.
+	p.click(".own-foot button:last-child")
+	p.wait("signed out, heard", lightSays+` === "none" && document.querySelector("#announce").textContent === "You are signed out."`, 5*time.Second)
+	if got := ownerShownBy(t, s, "alice"); got != "" {
+		t.Errorf("after an Offline that the server did not hear, Sign out leaves the owner %s", got)
+	}
+	p.goesOnline("alice", keys["alice"])
 	says("online again", onlyMe)
+
+	// Offline, and the page is left before the answer: the next one knows that it is not confirmed.
+	eval[string](p, "a server that never answers", `(window.fetch = () => new Promise(() => {}), "")`)
+	p.chooses("offline")
+	says("on its way", "Going offline | Telling the server. | Offline | Add a box / Sign out")
+	openShowcase(p, s.origin+"/badges")
+	p.lightOpens()
+	says("the next page", "You are offline here | "+late+" | Offline | Add a box / Sign out")
+	p.chooses("online")
+	says("online once more", onlyMe)
+	// The same with an answer on its way: the next page sees that everybody sees nothing, and says so.
+	eval[string](p, "Offline and away at once", `(document.querySelector('#own-status .row[data-status="offline"]').click(), location.href = "/security", "")`)
+	p.wait("the next page", `location.pathname === "/security" && document.readyState === "complete"`, 20*time.Second)
+	p.lit("the next page of an Offline that landed", "offline: You are offline")
+	p.chooses("online")
+	says("online after that", onlyMe)
 
 	// A second box joins the first, and its pass is spoiled.
 	p.click(".own-foot button:nth-child(2)")
@@ -408,15 +454,15 @@ func TestOwnerStatusHonest(t *testing.T) {
 	eval[string](p, "spoil bob's pass", `(() => { const s = JSON.parse(localStorage.getItem("ct.presence.v1")); const was = s.boxes.bob.pass;
 		s.boxes.bob.pass = was.slice(0, 5) + (was[5] === "a" ? "b" : "a") + was.slice(6);
 		localStorage.setItem("ct.presence.v1", JSON.stringify(s)); document.dispatchEvent(new Event("visibilitychange")); return ""; })()`)
-	const again = "This browser can no longer show you beside bob. Sign in once more with the owner key."
-	says("bob's ended", "Please sign in again | Everyone can see that you are here, beside your box alice. / "+again+" | Online | Sign in again / Sign out")
+	const again = "This browser can no longer show you beside bob. Sign in once more with the owner key, or leave it out."
+	says("bob's ended", "Please sign in again | Everyone can see that you are here, beside your box alice. / "+again+" | Online | Sign in again / Leave bob out / Sign out")
 	p.lit("the light", "trouble: Please sign in again")
 	p.snap("one-ended", "")
 	openShowcase(p, s.origin+"/badges")
 	p.lit("the next page knows", "trouble: Please sign in again")
 	p.lightOpens()
 	p.click(".own-foot button:first-child")
-	p.wait("the form for bob", lightForm+` && document.querySelector("#go-online-box").value === "bob" && document.activeElement.id === "go-online-key"`, 5*time.Second)
+	p.wait("the form for bob", lightForm+` && document.querySelector("#go-online-title").textContent === "Sign in again" && document.querySelector("#go-online-box").value === "bob" && document.activeElement.id === "go-online-key"`, 5*time.Second)
 	p.typeInto("#go-online-key", keys["bob"])
 	p.do("Enter", chromedp.KeyEvent(kb.Enter))
 	says("both again", "You are online | Everyone can see that you are here, beside your boxes alice and bob. | Online | Add a box / Sign out")
@@ -425,7 +471,7 @@ func TestOwnerStatusHonest(t *testing.T) {
 	newOwnerKeyOf(t, s, "bob")
 	fresh := newOwnerKeyOf(t, s, "alice")
 	eval[string](p, "the next look", look)
-	says("all ended", "Please sign in again | This browser can no longer show you beside alice and bob. Sign in once more with the owner key. |  | Sign in again / Sign out")
+	says("all ended", "Please sign in again | This browser can no longer show you beside alice and bob. Each box takes its own owner key: start with alice, or leave it out. |  | Sign in again / Leave alice out / Sign out")
 	p.snap("all-ended", "")
 	p.click(".own-foot button:last-child")
 	p.wait("signed out", lightSays+` === "none" && localStorage.length === 0`, 5*time.Second)
@@ -495,7 +541,7 @@ func TestOwnerStatusComesBack(t *testing.T) {
 	}
 	pause(t.Context(), time.Second)
 	q.chooses("offline")
-	q.wait("offline for everyone", lightWindow+` === "You are offline | Others see your box alice and nothing of you. | Offline | Add a box / Sign out"`, 5*time.Second)
+	q.wait("offline for everyone", lightWindow+` === "You are offline | Others see your box alice and nothing of you. On a shared computer, sign out when you leave. | Offline | Add a box / Sign out"`, 5*time.Second)
 	q.finish(s)
 	p.finish(s)
 }

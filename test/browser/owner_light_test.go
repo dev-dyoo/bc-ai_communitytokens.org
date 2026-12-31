@@ -119,7 +119,7 @@ func TestOwnerLightWayIn(t *testing.T) {
 			p.wait("the form", lightForm+` && document.activeElement.id === "go-online-box" && !document.querySelector("#menu").matches(":popover-open")`, 5*time.Second)
 			p.snap("form", "")
 			if got := eval[string](p, "the form", `(() => { const f = document.querySelector("#go-online form"), i = [...f.querySelectorAll("input")];
-				return i.map((e) => [e.labels[0].textContent, e.type, e.name, e.autocomplete].join(" ")).join(", ") + " | " + f.querySelector(".own-lead p").textContent + " | " + f.querySelector("[type=submit]").textContent + " | " +
+				return i.map((e) => [e.labels[0].textContent, e.type, e.name, e.autocomplete].join(" ")).join(", ") + " | " + f.querySelector("p").textContent + " | " + f.querySelector("[type=submit]").textContent + " | " +
 					f.querySelector(".acts a").textContent + " " + f.querySelector(".acts a").getAttribute("href") + " " + f.querySelector(".acts a").target; })()`); got !=
 				"Name of your box text username username, Owner key password password current-password | Show that you are here, beside your box. Everyone can see it. | Go online | Lost the key? Message the Sysop /sysop _blank" {
 				t.Errorf("the form reads %q", got)
@@ -131,11 +131,15 @@ func TestOwnerLightWayIn(t *testing.T) {
 			p.snap("form-open", "")
 			p.click("#go-online summary")
 
+			// The browser's own password manager is offered the key once it has opened the box, and nothing of ours has it.
+			eval[string](p, "a password manager", `(window.__offered = [], window.PasswordCredential = function (d) { Object.assign(this, d); },
+				Object.defineProperty(navigator, "credentials", { value: { store: async (c) => { window.__offered.push(c.id + " " + c.password.slice(0, 4)); } } }), "")`)
 			const answer = `document.querySelector("#go-online .message").textContent + " " + document.activeElement.id`
 			for _, step := range []struct{ box, key, want string }{
 				{"", "", "Type the name of your box first. go-online-box"},
 				{"alice", "", "Paste the owner key first. go-online-key"},
 				{"al ice", "", "We found no computer with this name. Check the name and try again. go-online-box"},
+				{"alice", "ctk_••••••", "We do not know this key. Check that you copied all of it, and try again. go-online-key"}, // the dots that hide one
 				{"alice", "ctk_nobody", "We do not know this key. Check that you copied all of it, and try again. go-online-key"},
 				{"cedar", alice, "This owner key does not fit the box. Check the key and the name of the box, and try again. go-online-key"},
 			} {
@@ -145,15 +149,12 @@ func TestOwnerLightWayIn(t *testing.T) {
 				p.wait(step.want, answer+` === `+jsString(step.want), 5*time.Second)
 			}
 			p.snap("form-refused", "")
-			if got := eval[string](p, "the store", lightStore); got != "[]" {
-				t.Error("a sign-in that did not go through leaves something in the store")
+			if got := eval[string](p, "the store and the password manager", lightStore+` + window.__offered.join()`); got != "[]" {
+				t.Error("a sign-in that did not go through leaves something in the store, or offers its key to be saved")
 			}
 			p.do("Escape", chromedp.KeyEvent(kb.Escape))
 			p.wait("the form away", `!`+lightForm+` && document.querySelector("#go-online-key").value === ""`, 5*time.Second)
 
-			// The browser's own password manager is offered the key once it has opened the box, and nothing of ours has it.
-			eval[string](p, "a password manager", `(window.__offered = [], window.PasswordCredential = function (d) { Object.assign(this, d); },
-				Object.defineProperty(navigator, "credentials", { value: { store: async (c) => { window.__offered.push(c.id + " " + c.password.slice(0, 4)); } } }), "")`)
 			p.goesOnline("alice", alice)
 			p.lit("signed in", onlineNow)
 			if got := eval[[]string](p, "what it was offered", `window.__offered`); !slices.Equal(got, []string{"alice ctk_"}) {
@@ -226,6 +227,17 @@ func TestOwnerLightKeys(t *testing.T) {
 	at("Enter again", kb.Enter, "away")
 	at("Escape again", kb.Escape, "own-light")
 
+	// A screen reader hears the lines of the window as it opens. Tab past its last button goes on, and the window shuts.
+	p.press("Enter once more", kb.Enter)
+	p.wait("the window", lightOpen, 5*time.Second)
+	if got := eval[string](p, "what describes the window", `document.querySelector("#own-status").getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent).join("|")`); got != "Everyone can see that you are away, beside your box alice.|" {
+		t.Errorf("the window is described by %q", got)
+	}
+	for range 4 {
+		p.press("Tab", kb.Tab)
+	}
+	p.wait("the window shut behind the focus", `!`+lightOpen+` && !document.activeElement.closest("#own-status")`, 5*time.Second)
+
 	p.click(".window .tb-max")
 	p.wait("a window over the screen", `!!document.querySelector(".window.is-max")`, 5*time.Second)
 	p.chooses("online")
@@ -287,6 +299,19 @@ func TestOwnerLightAtTheEnd(t *testing.T) {
 			p.centres("#live-online")
 			p.snap("online", "")
 
+			// Signed out again, the line is back, and the page has forgotten the key: it asks for it.
+			p.lightOpens()
+			p.click(".own-foot button:last-child")
+			settles(p, "the line once signed out", offered+` && `+line+`.endsWith("Go online")`)
+			p.click("#owner-key-show")
+			key := eval[string](p, "the key that the page shows", `document.querySelector("#owner-key-value").textContent`)
+			p.click("#live-online button")
+			p.wait("the form asks for the key", lightForm+` && document.querySelector("#go-online-box").value === "studio" && document.activeElement.id === "go-online-key"`, 5*time.Second)
+			p.typeInto("#go-online-key", key)
+			p.do("Enter", chromedp.KeyEvent(kb.Enter))
+			p.wait("signed in once more", lightOpen+` && !`+lightForm, 10*time.Second)
+			p.lightShuts()
+
 			p.click("#share-another")
 			p.toCommand(invited(t, s), "porch")
 			p.joins(s)
@@ -295,7 +320,7 @@ func TestOwnerLightAtTheEnd(t *testing.T) {
 			p.click("#why-save")
 			settles(p, "the line for the next one", offered+` && `+line+`.endsWith("Go online")`)
 			p.click("#live-online button")
-			p.lit("both boxes", "online: You are online, as the owner of studio and porch")
+			p.lit("both boxes", "online: You are online, as the owner of porch and studio")
 			p.forgive()
 			p.finish(s)
 		})
@@ -417,5 +442,279 @@ func TestOwnerLightBoxAddress(t *testing.T) {
 	if got := eval[string](p, "what it has", lightSays+` + " " + !!document.querySelector("#way-in") + " " + CTPresence.status()`); got != "none false off" {
 		t.Errorf("the box's own address has %s", got)
 	}
+	p.finish(s)
+}
+
+// adds signs the owner in for one more box with "Add a box" in the window of the light.
+func (p *tab) adds(box, key string) {
+	p.t.Helper()
+	p.lightOpens()
+	p.click(".own-foot button:nth-child(2)")
+	p.wait("the form for one more", lightForm+` && document.querySelector("#go-online [type=submit]").textContent === "Add a box"`, 5*time.Second)
+	p.typeInto("#go-online-box", box)
+	p.typeInto("#go-online-key", key)
+	p.do("Enter", chromedp.KeyEvent(kb.Enter))
+	p.wait("the window of the light", lightOpen+` && !`+lightForm, 10*time.Second)
+}
+
+// TestOwnerLightKeyStaysIn: some password managers send a form by themselves, past the page's own listener. The owner
+// key then stays out of the address.
+func TestOwnerLightKeyStaysIn(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	p := newTab(t, viewport{name: "light-submit", width: 390, height: 844, scale: 1, mobile: true})
+	openShowcase(p, s.origin+"/badges")
+	p.click(".task .start")
+	p.click("#way-in")
+	p.wait("the form", lightForm, 5*time.Second)
+	p.fill("#go-online-box", "alice")
+	p.fill("#go-online-key", "ctk_your_key")
+	p.do("send the form by script", chromedp.Evaluate[chromedp.Void](`void setTimeout(() => HTMLFormElement.prototype.submit.call(document.querySelector("#go-online form")), 0)`))
+	pause(t.Context(), 1500*time.Millisecond)
+	if got := eval[string](p, "the address", `location.pathname + location.search`); got != "/badges" {
+		t.Errorf("a form that is sent by itself opens %d characters of address with the owner key in it", len(got))
+	}
+	p.finish(s)
+}
+
+// TestOwnerLightWaits: before the server has taken a status, neither the light's window nor its tip says that everyone
+// sees it.
+func TestOwnerLightWaits(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	alice := enrollOverHTTPAt(t, s, "alice", "Vancouver")
+	p := newTab(t, viewport{name: "light-waits", width: 1440, height: 900, scale: 1})
+	openShowcase(p, s.origin+"/badges")
+	p.goesOnline("alice", alice)
+	p.lit("signed in", onlineNow)
+	const slow = `(window.kept = window.fetch, window.fetch = (u, i) => new Promise((go) => { window.__go = go; }).then(() => window.kept(u, i)), "")`
+	eval[string](p, "slow the server", slow)
+	for _, step := range []struct{ press, title, choice, say string }{
+		{"away", "You are away", "Away", "Everyone can see that you are away, beside your box alice."},
+		{"online", "You are online", "Online", "Everyone can see that you are here, beside your box alice."},
+	} {
+		p.chooses(step.press)
+		p.wait(step.press+", before the answer", lightWindow+` === `+jsString(step.title+" | Telling the server. | "+step.choice+" | Add a box / Sign out"), 5*time.Second)
+		eval[string](p, "the server answers", `(window.__go(), "")`)
+		p.wait(step.press+", after the answer", lightWindow+` === `+jsString(step.title+" | "+step.say+" | "+step.choice+" | Add a box / Sign out"), 5*time.Second)
+	}
+	p.finish(s)
+}
+
+// TestOwnerLightNames: the form takes the name of the box, its address and the address of its Hero Profile. The address
+// of the site itself names no box.
+func TestOwnerLightNames(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	alice := enrollOverHTTPAt(t, s, "alice", "Vancouver")
+	p := newTab(t, viewport{name: "light-names", width: 390, height: 844, scale: 1, mobile: true})
+	openShowcase(p, s.origin+"/badges")
+	p.click(".task .start")
+	p.click("#way-in")
+	p.wait("the form", lightForm, 5*time.Second)
+	host := eval[string](p, "the site's own name", `location.hostname`)
+	if got := eval[string](p, "the hint", `document.getElementById(document.querySelector("#go-online-box").getAttribute("aria-describedby"))?.textContent || ""`); got != "The short one, as in alice."+host {
+		t.Errorf("the hint for the name says %q", got)
+	}
+	for _, typed := range []string{host, s.origin + "/", "https://" + host + "/dashboard", "Alice's Studio"} {
+		p.fill("#go-online-box", typed)
+		p.fill("#go-online-key", "ctk_your_key")
+		p.do("submit", chromedp.Evaluate[chromedp.Void](`document.querySelector("#go-online form").requestSubmit()`))
+		p.wait(typed+" is no box", `document.querySelector("#go-online .message").textContent === "We found no computer with this name. Check the name and try again."`, 5*time.Second)
+		eval[string](p, "clear the answer", `(document.querySelector("#go-online .message").textContent = "", "")`)
+	}
+	p.do("Escape", chromedp.KeyEvent(kb.Escape))
+	for _, typed := range []string{"Alice", "http://ALICE." + host + "/", s.origin + "/hero/alice", "communitytokens.org/hero/alice#your-box"} {
+		p.wait("the form away", `!`+lightForm, 5*time.Second)
+		p.goesOnline(typed, alice)
+		p.lit(typed, onlineNow)
+		p.click(".own-foot button:last-child")
+		p.wait("signed out", lightSays+` === "none"`, 5*time.Second)
+	}
+	p.finish(s)
+}
+
+// TestOwnerLightLeavesOne: an owner of several boxes adds one and takes one away, and their status stands meanwhile. The
+// Hero Profile of a box has the button, and the window has it for a box whose sign-in ended. The line there tells where
+// the light is: beside the clock where the taskbar has one.
+func TestOwnerLightLeavesOne(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	keys := map[string]string{}
+	for _, name := range []string{"alice", "bob", "cedar"} {
+		keys[name] = enrollOverHTTPAt(t, s, name, "Vancouver")
+	}
+	p := newTab(t, viewport{name: "light-leaves", width: 768, height: 1024, scale: 1})
+	p.expect("/api/presence", http.StatusUnauthorized)
+	openShowcase(p, s.origin+"/hero/bob")
+	p.wait("YourBox.exe", `!document.querySelector("#own-window").hidden`, 10*time.Second)
+	const (
+		row    = `document.querySelector("#own-share-row").innerText.replace(/\s+/g, " ").trim()`
+		result = `document.querySelector("#own-share-result").textContent`
+	)
+	shown := func(what string, want ...string) {
+		t.Helper()
+		got := []string{}
+		for _, name := range []string{"alice", "bob", "cedar"} {
+			got = append(got, ownerShownBy(t, s, name))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: everyone sees %q, want %q", what, got, want)
+		}
+	}
+	p.goesOnline("bob", keys["bob"])
+	p.lightShuts()
+	p.wait("the line of the one box", row+` === "You are online. To change it, press this picture at the foot of the screen."`, 5*time.Second)
+	p.chooses("away")
+	p.wait("away", lightWindow+`.startsWith("You are away | Everyone")`, 5*time.Second)
+	p.adds("alice", keys["alice"])
+	p.wait("still away, beside both", lightWindow+` === "You are away | Everyone can see that you are away, beside your boxes alice and bob. | Away | Add a box / Sign out"`, 5*time.Second)
+	shown("one more box while away", "away", "away", "")
+	p.chooses("offline")
+	p.wait("offline", lightWindow+`.startsWith("You are offline | Others see")`, 5*time.Second)
+	p.adds("cedar", keys["cedar"])
+	p.wait("still offline", lightWindow+`.startsWith("You are offline | Others see your boxes alice, bob and cedar and nothing of you.")`, 5*time.Second)
+	shown("one more box while offline", "", "", "")
+	p.chooses("online")
+	p.wait("online beside three", lightWindow+`.startsWith("You are online | Everyone can see that you are here, beside your boxes alice, bob and cedar.")`, 10*time.Second)
+	shown("online beside three", "online", "online", "online")
+	p.lightShuts()
+
+	p.wait("the line of one of three", row+` === "You are online. To change it, press this picture at the foot of the screen. Leave bob out"`, 5*time.Second)
+	p.snap("three", "#own-window")
+	p.click("#own-share-row button")
+	p.wait("bob left out", result+` === "You no longer show beside bob." && `+row+` === "Everyone can then see it, beside your box. Go online"`, 5*time.Second)
+	p.lit("the light of two", "online: You are online, as the owner of alice and cedar")
+	shown("bob left out", "online", "", "online")
+
+	// The server is away as cedar is left out: the page says what may still show.
+	openShowcase(p, s.origin+"/hero/cedar")
+	p.wait("YourBox.exe", `!document.querySelector("#own-window").hidden`, 10*time.Second)
+	p.wait("the line of cedar", row+`.endsWith("Leave cedar out")`, 5*time.Second)
+	eval[string](p, "the server away", `(window.kept = window.fetch, window.fetch = () => Promise.reject(new TypeError("away")), "")`)
+	p.click("#own-share-row button")
+	p.wait("unheard", result+` === "The server has not confirmed it yet, so your status may show for up to 3 more minutes."`, 5*time.Second)
+	eval[string](p, "the server back", `(window.fetch = window.kept, "")`)
+
+	// Cedar joins again and its owner gives the name up: the window offers to leave it out, and the light is quiet again.
+	p.adds("cedar", keys["cedar"])
+	p.wait("beside two", lightWindow+`.startsWith("You are online | Everyone can see that you are here, beside your boxes alice and cedar.")`, 5*time.Second)
+	admin(t, s, "release-name", "cedar")
+	eval[string](p, "the next look", `(document.dispatchEvent(new Event("visibilitychange")), "")`)
+	p.wait("cedar has ended", lightWindow+`.endsWith("Sign in again / Leave cedar out / Sign out")`, 10*time.Second)
+	p.snap("ended", "")
+	p.click(".own-foot button:nth-child(3)")
+	p.wait("cedar left out", lightWindow+` === "You are online | Everyone can see that you are here, beside your box alice. | Online | Add a box / Sign out" &&
+		document.activeElement.dataset.status === "online"`, 5*time.Second)
+	openShowcase(p, s.origin+"/badges")
+	p.lit("the next page", onlineNow)
+	p.forgive()
+	p.finish(s)
+
+	wide := newTab(t, viewport{name: "light-leaves-wide", width: 1024, height: 768, scale: 1})
+	openShowcase(wide, s.origin+"/hero/alice")
+	wide.wait("YourBox.exe", `!document.querySelector("#own-window").hidden`, 10*time.Second)
+	wide.goesOnline("alice", keys["alice"])
+	wide.wait("the line where the taskbar has a clock", row+` === "You are online. To change it, press this picture beside the clock."`, 5*time.Second)
+	if !eval[bool](wide, "the clock", `document.querySelector("#clock").checkVisibility()`) {
+		t.Error("the line points at a clock that is not there")
+	}
+	wide.finish(s)
+}
+
+// TestOwnerLightOldPage: a page of the release before stays open in another tab of the browser, and shares whatever it
+// finds under ct.presence.v1. Online after Offline puts nothing there that the server refuses, and a box that this page
+// kept for Offline stays offline when the old page goes online beside another.
+func TestOwnerLightOldPage(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	alice, bob := enrollOverHTTPAt(t, s, "alice", "Vancouver"), enrollOverHTTPAt(t, s, "bob", "Whistler")
+	p := newTab(t, viewport{name: "light-old-page", width: 1440, height: 900, scale: 1})
+	openShowcase(p, s.origin+"/badges")
+	old := p.openTab("old")
+	openShowcase(old, s.origin+"/security")
+	p.goesOnline("alice", alice)
+	p.adds("bob", bob)
+	p.lit("beside both", "online: You are online, as the owner of alice and bob")
+	const passes = `Object.values(JSON.parse(localStorage.getItem("ct.presence.v1") || localStorage.getItem("ct.presence.kept.v1")).boxes).map((v) => v.pass)`
+	before := eval[[]string](p, "the passes", passes)
+	eval[string](old, "an old page looks", `(window.__found = [], window.addEventListener("storage", (ev) => { if (ev.key === "ct.presence.v1" && ev.newValue) window.__found.push(ev.newValue); }), "")`)
+	p.chooses("offline")
+	p.wait("offline", lightWindow+`.startsWith("You are offline | Others see")`, 5*time.Second)
+	kept := eval[string](p, "what waits", `localStorage.getItem("ct.presence.kept.v1")`)
+	p.chooses("online")
+	p.wait("online", lightWindow+`.startsWith("You are online | Everyone can see")`, 5*time.Second)
+	old.wait("the old page finds both", `window.__found.length > 0 && Object.keys(JSON.parse(window.__found.at(-1)).boxes).length === 2`, 5*time.Second)
+	found := eval[string](old, "what the old page found", `window.__found.join()`)
+	for _, pass := range before {
+		if strings.Contains(found, pass) {
+			t.Error("the old page finds a pass that ended with Offline, and would sign the owner out")
+		}
+	}
+
+	eval[string](p, "the old page went online beside alice alone", `(localStorage.setItem("ct.presence.kept.v1", `+jsString(kept)+`), (() => {
+		const now = JSON.parse(localStorage.getItem("ct.presence.v1")); delete now.boxes.bob; localStorage.setItem("ct.presence.v1", JSON.stringify(now)); })(), "")`)
+	openShowcase(p, s.origin+"/security")
+	p.lit("beside alice alone", onlineNow)
+	p.lightOpens()
+	p.wait("the server has it", lightWindow+`.startsWith("You are online | Everyone can see that you are here, beside your box alice.")`, 5*time.Second)
+	if got := eval[string](p, "the passes that share", `Object.keys(JSON.parse(localStorage.getItem("ct.presence.v1")).boxes).join()`); got != "alice" {
+		t.Errorf("this browser shares beside %s, and its owner went online beside alice", got)
+	}
+	old.finish(s)
+	p.finish(s)
+}
+
+// TestOwnerLightWithoutStore (ADR 0070): in a browser that refuses to keep anything, going online works in that page.
+func TestOwnerLightWithoutStore(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	alice := enrollOverHTTPAt(t, s, "alice", "Vancouver")
+	p := newTab(t, viewport{name: "light-no-store", width: 1440, height: 900, scale: 1})
+	openShowcase(p, s.origin+"/badges")
+	eval[string](p, "refuse to keep anything", `(Object.defineProperty(window, "localStorage", { get() { throw new DOMException("no", "SecurityError"); } }), "")`)
+	p.goesOnline("alice", alice)
+	p.lit("online", onlineNow)
+	for _, step := range []struct{ press, want, everyone string }{
+		{"away", "You are away | Everyone", "away"},
+		{"offline", "You are offline | Others", ""},
+		{"online", "You are online | Everyone", "online"},
+	} {
+		p.chooses(step.press)
+		p.wait(step.press, lightWindow+`.startsWith(`+jsString(step.want)+`)`, 5*time.Second)
+		if got := ownerShownBy(t, s, "alice"); got != step.everyone {
+			t.Errorf("after %s everyone sees %q", step.press, got)
+		}
+	}
+	p.click(".own-foot button:last-child")
+	p.wait("signed out", lightSays+` === "none"`, 5*time.Second)
+	if got := ownerShownBy(t, s, "alice"); got != "" {
+		t.Errorf("after Sign out everyone sees %q", got)
+	}
+	p.finish(s)
+}
+
+// TestOwnerLightMenuLowScreen: on a common small laptop the Start menu shows its last line whole.
+func TestOwnerLightMenuLowScreen(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	keys := []string{enrollOverHTTPAt(t, s, "alice", "Vancouver"), enrollOverHTTPAt(t, s, "bob", "Whistler")}
+	p := newTab(t, viewport{name: "light-menu-low", width: 1366, height: 650, scale: 1})
+	openShowcase(p, s.origin+"/dashboard")
+	fits := func(what, want string) {
+		t.Helper()
+		p.click(".task .start")
+		p.wait("the Start menu", `document.querySelector("#menu").matches(":popover-open")`, 5*time.Second)
+		if got := eval[string](p, what, `(() => { const m = document.querySelector("#menu"), w = document.querySelector("#way-in"); return [w.innerText.trim().replace(/\n+/g, " / "), m.scrollHeight - m.clientHeight, Math.round(w.querySelector("b").getBoundingClientRect().height)].join(", "); })()`); !strings.HasPrefix(got, want+", 0, ") {
+			t.Errorf("%s: the last line, what is out of sight and its height are %s, want %s, 0", what, got, want)
+		}
+		p.snap(what, "")
+		p.do("Escape", chromedp.KeyEvent(kb.Escape))
+	}
+	fits("nobody", "Go online yourself / For owners of a box")
+	p.goesOnline("alice", keys[0])
+	p.adds("bob", keys[1])
+	p.lightShuts()
+	fits("two", "You are online / Owner of 2 boxes")
 	p.finish(s)
 }

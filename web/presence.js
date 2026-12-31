@@ -15,7 +15,9 @@ window.CTPresence = (function () {
   const PASSES = "ct.presence.v1"; // while this browser shares: {"away": bool, "boxes": {name: {"pass", "ends_at", "at", "again"}}}
   // While their owner is offline here the passes wait under this name. An older release does not read it, so after a
   // rollback it shares nothing. {"boxes": as above, "ended": [boxes that ask to sign in again], "late": until when an
-  // Offline that the server did not hear may still show, in ms}
+  // Offline that the server did not confirm may still show, in ms, "coming": their owner is online again and these
+  // boxes wait for a fresh pass, "away"}. A page of an older release still open beside this one shares whatever it finds
+  // under the first name, and signs the owner out when the gateway refuses it, so a pass that ended stays here.
   const KEPT = "ct.presence.kept.v1";
   const INPUT = "ct.presence.input.v1"; // the last input, in ms since 1970 by this computer's clock
   const RENEW = 60 * 1000; // the gateway holds a page's word for three times this
@@ -73,41 +75,47 @@ window.CTPresence = (function () {
 
   // passesIn is the passes of a stored list, with anything misshapen left out. "at" is when this browser got a pass, by
   // its own clock, and "again" marks one whose owner went offline: the gateway wants a fresh one before it counts again.
-  function passesIn(kept, again) {
+  function passesIn(kept) {
     const boxes = new Map();
     for (const [name, v] of Object.entries(kept.boxes || {})) {
       if (BOX_RE.test(name) && v && typeof v.pass === "string" && PASS_RE.test(v.pass)) {
-        boxes.set(name, { pass: v.pass, ends_at: typeof v.ends_at === "string" ? v.ends_at : "", at: Number(v.at) || 0, again: again || v.again === true });
+        boxes.set(name, { pass: v.pass, ends_at: typeof v.ends_at === "string" ? v.ends_at : "", at: Number(v.at) || 0, again: v.again === true });
       }
     }
     return boxes;
   }
 
   // load is what this browser holds: the boxes whose owner is signed in here, whether they are offline or away by
-  // choice, and the boxes that ask to sign in again.
+  // choice, and the boxes that ask to sign in again. A page of an older release that goes online leaves the other list
+  // as it was. Its boxes stay out then, since their owner chose Offline there.
   function load() {
     const now = parsed(PASSES);
     const kept = parsed(KEPT);
-    const on = passesIn(now, false);
-    const boxes = new Map([...passesIn(kept, true), ...on]);
+    const on = passesIn(now);
+    const coming = kept.coming === true;
+    const boxes = new Map([...(on.size > 0 && !coming ? [] : passesIn(kept)), ...on].sort((a, b) => (a[0] < b[0] ? -1 : 1))); // the names keep their order
     const ended = new Set((Array.isArray(kept.ended) ? kept.ended : []).filter((name) => typeof name === "string" && BOX_RE.test(name) && !boxes.has(name)));
-    return { offline: on.size === 0 && boxes.size > 0, away: now.away === true, late: Number(kept.late) || 0, boxes: boxes, ended: ended };
+    return { offline: on.size === 0 && !coming && boxes.size > 0, away: (coming ? kept : now).away === true, late: Number(kept.late) || 0, boxes: boxes, ended: ended };
   }
 
   // save writes the list that gains a box before the one that loses it, so another page never sees neither.
   function save(s) {
     const on = s.boxes.size > 0 && !s.offline;
-    const boxes = Object.fromEntries(s.boxes);
-    if (on) {
-      write(PASSES, JSON.stringify({ away: s.away, boxes: boxes }));
+    const all = [...s.boxes];
+    const ready = on ? all.filter(([, v]) => !v.again) : [];
+    const waiting = on ? all.filter(([, v]) => v.again) : all;
+    if (ready.length > 0) {
+      write(PASSES, JSON.stringify({ away: s.away, boxes: Object.fromEntries(ready) }));
     }
-    if (s.ended.size > 0 || (s.boxes.size > 0 && s.offline)) {
-      write(KEPT, JSON.stringify({ boxes: on ? {} : boxes, ended: [...s.ended], late: s.late }));
+    if (s.ended.size > 0 || waiting.length > 0) {
+      write(KEPT, JSON.stringify({ boxes: Object.fromEntries(waiting), ended: [...s.ended], late: s.late, coming: on && waiting.length > 0, away: s.away }));
     } else {
       drop(KEPT);
     }
-    if (!on) {
+    if (ready.length === 0) {
       drop(PASSES);
+    }
+    if (!on) {
       drop(INPUT);
     }
   }
@@ -233,6 +241,11 @@ window.CTPresence = (function () {
         await fresh(name, v);
       }
     }
+    const s = load();
+    if (when === "offline" && s.late > 0 && [...s.boxes.keys()].every((name) => seen.get(name) === "")) {
+      s.late = 0; // the Offline of a page that has closed since landed after all
+      save(s);
+    }
     draw();
   }
 
@@ -263,6 +276,9 @@ window.CTPresence = (function () {
       }
       if (r.status === 401 && !holds()) {
         return;
+      }
+      if (!load().boxes.has(name)) {
+        continue; // left out meanwhile
       }
       if (r.status === 401 && tried.has(v.pass)) {
         const s = load();
@@ -360,19 +376,26 @@ window.CTPresence = (function () {
   const UNKNOWN = "Something went wrong on our side. Try again in a minute.";
 
   // start signs the owner of box in on this browser with its owner key and shows them as online, beside every box they
-  // signed in for. It returns {ok, words}, words for whoever pressed. The gateway's answer is the pass alone: the status
-  // starts with the first renewal, in a browser that can also end it.
-  async function start(box, ownerKey) {
+  // signed in for. With keep, a status that stands already stays as it is, for one more box. It returns {ok, words},
+  // words for whoever pressed. The gateway's answer is the pass alone: the status starts with the first renewal, in a
+  // browser that can also end it.
+  async function start(box, ownerKey, keep) {
+    if (!/^[!-~]+$/.test(ownerKey)) { // a header takes no other letters, such as the dots that hide a key on the page
+      return { ok: false, words: "We do not know this key. Check that you copied all of it, and try again." };
+    }
     const r = await send("POST", "", ownerKey, { box: box });
     if (!gave(r)) {
       return { ok: false, words: r.status === 0 ? "Cannot reach the server. Check the connection and try again." : window.CT.said(r.message) || UNKNOWN };
     }
     const s = load();
     const old = s.boxes.get(box);
+    if (!keep || s.boxes.size === 0) {
+      s.offline = false;
+      s.away = false;
+      s.late = 0;
+    }
     s.boxes.set(box, entry(r.data));
     s.ended.delete(box);
-    s.offline = false;
-    s.away = false;
     parting = "";
     write(INPUT, String(Date.now()));
     save(s);
@@ -397,8 +420,8 @@ window.CTPresence = (function () {
     }
   }
 
-  const unsure = (r) => r.status === 0 || r.status >= 500;
-  const LATE = "The server does not answer, so your status may show for up to 3 more minutes.";
+  const unsure = (r) => !r.ok && (r.status === 0 || r.status >= 500);
+  const LATE = "The server has not confirmed it yet, so your status may show for up to 3 more minutes.";
   const others = (word, names) => "Everyone still sees you as " + word + names + ", from another browser of yours.";
 
   // choose is a press on Online, Away or Offline. Offline takes the passes out of use before the gateway hears of it, so
@@ -422,7 +445,7 @@ window.CTPresence = (function () {
     const gone = [...s.boxes];
     s.boxes = new Map(gone.map(([name, v]) => [name, Object.assign({}, v, { again: true })]));
     s.offline = true;
-    s.late = 0;
+    s.late = Date.now() + LINGER; // until the answers are in, for a page that opens before them
     save(s);
     leaving = true;
     status = "offline";
@@ -440,21 +463,23 @@ window.CTPresence = (function () {
         seen.set(name, statusOf(answers[i].data && answers[i].data.owner_status));
       }
     });
-    if (answers.some(unsure)) {
-      const now = load();
-      now.late = Date.now() + LINGER;
-      save(now);
-    }
+    const now = load();
+    now.late = answers.some(unsure) ? Date.now() + LINGER : 0;
+    save(now);
     draw();
     window.clearTimeout(timer);
     timer = window.setTimeout(look, RENEW);
   }
 
   // signOut makes this browser forget its owner. The light goes with the answers, and stays while one of them is bad news.
+  // An owner who is offline here says so once more: the first word may not have arrived, and another browser of theirs
+  // may still share.
   async function signOut() {
     press++;
     const s = load();
-    const gone = s.offline ? [] : [...s.boxes.values()];
+    const known = s.offline && Date.now() >= s.late; // the server confirmed the Offline
+    const before = new Map(seen);
+    const gone = [...s.boxes];
     s.boxes.clear();
     s.ended.clear();
     save(s);
@@ -462,19 +487,35 @@ window.CTPresence = (function () {
     seen.clear();
     leaving = gone.length > 0;
     draw();
-    const answers = await Promise.all(gone.map((v) => send("DELETE", "", v.pass, null, true)));
+    const answers = await Promise.all(gone.map(([, v]) => send("DELETE", "", v.pass, null, true)));
     leaving = false;
     if (load().boxes.size > 0) {
       return; // signed in again meanwhile
     }
-    const still = answers.map((r) => statusOf(r.data && r.data.owner_status)).filter(Boolean);
-    parting = answers.some(unsure) ? LATE : still.length > 0 ? others(still.includes("online") ? "online" : "away", "") : "";
+    const still = answers.map((r, i) => (r.ok ? statusOf(r.data && r.data.owner_status) : known ? before.get(gone[i][0]) || "" : "")).filter(Boolean);
+    parting = !known && answers.some(unsure) ? LATE : still.length > 0 ? others(still.includes("online") ? "online" : "away", "") + " Go offline there too." : "";
     draw();
     if (parting) {
       open();
     } else {
       window.CT.announce("You are signed out.");
     }
+  }
+
+  // leaveOut makes this browser forget one box of several, and the status of the others stands. It returns the words for
+  // whoever pressed.
+  async function leaveOut(box) {
+    const s = load();
+    const v = s.boxes.get(box);
+    const known = s.offline && Date.now() >= s.late;
+    s.boxes.delete(box);
+    s.ended.delete(box);
+    save(s);
+    seen.delete(box);
+    look();
+    const r = v ? await send("DELETE", "", v.pass, null, true) : { ok: true };
+    const still = statusOf(r.data && r.data.owner_status);
+    return still ? others(still, " beside " + box) : unsure(r) && !known ? LATE : "You no longer show beside " + box + ".";
   }
 
   // ---- What it says ----
@@ -503,7 +544,9 @@ window.CTPresence = (function () {
       v.look = "trouble";
       v.title = "Please sign in again";
       v.owner = false;
-      v.off = ["This browser can no longer show you beside " + spelled(ended) + ". Sign in once more with the owner key."];
+      v.leave = boxes.length + ended.length > 1 ? ended[0] : ""; // with one box alone, Sign out does it
+      v.off = ["This browser can no longer show you beside " + spelled(ended) + ". " +
+        (ended.length > 1 ? "Each box takes its own owner key: start with " + ended[0] : "Sign in once more with the owner key") + (v.leave ? ", or leave it out." : ".")];
       v.again = ended[0];
     }
     return v;
@@ -516,7 +559,7 @@ window.CTPresence = (function () {
       return { look: "offline", title: "Going offline", say: ["Telling the server."] };
     }
     if (mine && !reached) {
-      return { look: "trouble", title: "Your status is on its way", off: ["The server does not answer, so you may show as offline. This page tries again every minute."] };
+      return { look: "trouble", title: "Your status is on its way", off: ["The server has not taken it yet, so you may show as offline. This page tries again every minute."] };
     }
     if (s.offline && Date.now() < s.late) {
       return { look: "trouble", title: "You are offline here", off: [LATE] };
@@ -534,11 +577,15 @@ window.CTPresence = (function () {
     if (mine === "away" && !s.away) {
       return { look: "away", title: "You are away for now", owner: true, say: ["Ten minutes went by without a touch. " + back] };
     }
+    if (mine && boxes.some((name) => !seen.has(name))) {
+      return { look: mine, title: "You are " + mine, owner: true, say: ["Telling the server."] };
+    }
     if (mine) {
       return { look: mine, title: "You are " + mine, owner: true, say: ["Everyone can see that you are " + (mine === "away" ? "away" : "here"), ...beside] };
     }
-    return { look: "offline", title: "You are offline", say: boxes.every((name) => seen.get(name) === "") ?
-      ["Others see your " + (boxes.length > 1 ? "boxes " : "box "), ...listed(boxes), " and nothing of you."] : ["This browser shares nothing now."] };
+    return { look: "offline", title: "You are offline", say: [...(boxes.every((name) => seen.get(name) === "") ?
+      ["Others see your " + (boxes.length > 1 ? "boxes " : "box "), ...listed(boxes), " and nothing of you."] : ["This browser shares nothing now."]),
+      " On a shared computer, sign out when you leave."] };
   }
 
   // ---- The light in the taskbar and its window ----
@@ -632,9 +679,12 @@ window.CTPresence = (function () {
     win.setAttribute("popover", "");
     win.setAttribute("role", "dialog");
     win.setAttribute("aria-labelledby", "own-status-title");
+    win.setAttribute("aria-describedby", "own-status-say own-status-off");
     const head = titled("own-status-title", () => win.hidePopover());
     const say = el("p");
+    say.id = "own-status-say";
     const off = el("p", "own-off");
+    off.id = "own-status-off";
     const said = el("p", "visually-hidden"); // speaks after a press in this window, and at no other time
     said.setAttribute("role", "status");
     const rows = el("ul", "rows");
@@ -650,13 +700,24 @@ window.CTPresence = (function () {
       row.dataset.status = word;
       rows.append(el("li", "", row));
     }
-    const again = button("btn default", "Sign in again", () => signIn({ box: (view() || {}).again }));
+    const again = button("btn default", "Sign in again", () => signIn({ box: (view() || {}).again, again: true }));
     const more = button("btn sm", "Add a box", () => signIn({ more: true }));
+    const leave = button("btn sm", "", async () => {
+      const { leave: box } = view() || {};
+      if (!box) {
+        return;
+      }
+      setText(said, "");
+      setText(said, await leaveOut(box));
+      if (leave.hidden) { // the focus goes to what stands in the window now
+        (win.querySelector('.row[aria-pressed="true"]') || head.bar.querySelector("button")).focus();
+      }
+    });
     const out = button("btn sm", "Sign out", () => {
       win.hidePopover();
       signOut();
     });
-    const foot = el("div", "own-foot", again, more, out);
+    const foot = el("div", "own-foot", again, more, leave, out);
     win.append(head.bar, el("div", "own-in", say, off, rows, foot, said));
     document.body.append(tip, win);
 
@@ -684,6 +745,11 @@ window.CTPresence = (function () {
         hide();
       }
     });
+    document.addEventListener("focusin", (ev) => { // Tab past its last button leaves it, and it shuts
+      if (win.matches(":popover-open") && !win.contains(ev.target) && ev.target !== light) {
+        win.hidePopover();
+      }
+    });
     win.addEventListener("beforetoggle", (ev) => {
       if (ev.newState === "open") {
         hide();
@@ -696,7 +762,7 @@ window.CTPresence = (function () {
         draw();
       }
     });
-    return { light: light, tip: tip, win: win, head: head, say: say, off: off, rows: rows, foot: foot, again: again, more: more, out: out };
+    return { light: light, tip: tip, win: win, head: head, say: say, off: off, rows: rows, foot: foot, again: again, more: more, leave: leave };
   }
 
   function draw() {
@@ -727,6 +793,8 @@ window.CTPresence = (function () {
         ui.again.hidden = !v.again;
         ui.again.autofocus = !v.choice;
         ui.more.hidden = !v.choice || !!v.again;
+        ui.leave.hidden = !v.leave;
+        setText(ui.leave, v.leave ? "Leave " + v.leave + " out" : "");
       } else {
         ui.tip.hidden = true;
         if (ui.win.matches(":popover-open")) {
@@ -751,12 +819,22 @@ window.CTPresence = (function () {
 
   // offer wires a line of a page, class here-line, that holds words and one button to go online. how() is the box in
   // question, its owner key when the page has it, say, which writes what went wrong, and opens when the window of the
-  // light is to show itself. With a key one press is enough;
-  // without one the form opens. Once the owner is signed in for that box the line says where the status changes: the
-  // picture, and the words for a taskbar with a clock and for that of a phone. It returns the function that draws it.
+  // light is to show itself. With a key one press is enough; without one the form opens. Once the owner is signed in for
+  // that box the line says where the status changes: the picture, and the words for a taskbar with a clock and for one
+  // without. Where leaves is set, an owner of several boxes finds a button there that takes this one away again. It
+  // returns the function that draws it.
   function offer(row, how) {
     const first = [...row.childNodes];
     const go = row.querySelector("button");
+    const leave = button("btn", "", async () => {
+      const { box, say } = how();
+      say("Telling the server.");
+      hold();
+      const words = await leaveOut(box);
+      if (how().box === box) {
+        say(words);
+      }
+    });
     let drawn = "";
     const hold = () => { // the line takes the focus from a button that waits or goes, and gives it up for good
       row.tabIndex = -1;
@@ -764,16 +842,19 @@ window.CTPresence = (function () {
       row.addEventListener("blur", () => row.removeAttribute("tabindex"), { once: true });
     };
     const drawRow = () => {
-      const { box } = how();
-      const v = box && load().boxes.has(box) ? view() : null;
-      const now = v ? v.look + " " + v.title : "";
+      const { box, leaves } = how();
+      const s = load();
+      const v = box && s.boxes.has(box) ? view() : null;
+      const several = !!leaves && s.boxes.size > 1;
+      const now = v ? [v.look, v.title, several ? box : ""].join(" ") : "";
       if (now === drawn) {
         return;
       }
       drawn = now;
       const held = row.contains(document.activeElement);
+      setText(leave, "Leave " + box + " out");
       row.replaceChildren(...(v ? [picture(v.look, 24), el("span", "", v.title + ". To change it, press this picture ",
-        el("span", "by-clock", "beside the clock."), el("span", "by-foot", "at the foot of the screen."))] : first));
+        el("span", "by-clock", "beside the clock."), el("span", "by-foot", "at the foot of the screen.")), ...(several ? [leave] : [])] : first));
       if (held) {
         hold();
       }
@@ -808,8 +889,8 @@ window.CTPresence = (function () {
   function drawWayIn(v) {
     if (wayIn) {
       paint(wayIn.querySelector("img"), v ? v.look : "online");
-      setText(wayIn.querySelector("b"), v ? v.title : "Go online");
-      setText(wayIn.querySelector("small"), v && v.names ? "Owner of " + spelled(v.names) : "For owners of a box");
+      setText(wayIn.querySelector("b"), v ? v.title : "Go online yourself");
+      setText(wayIn.querySelector("small"), v && v.names ? "Owner of " + (v.names.length > 1 ? v.names.length + " boxes" : v.names[0]) : "For owners of a box");
     }
   }
   if (wayIn) {
@@ -823,11 +904,18 @@ window.CTPresence = (function () {
     });
   }
 
-  // boxOf is the name of a box in what somebody typed: the name, or the address that joining gave them.
-  const boxOf = (typed) => typed.trim().toLowerCase().replace(/^https?:\/\//, "").split(/[./]/)[0];
+  // boxOf is the name of a box in what somebody typed: the name, the address that joining gave them, or that of the box's
+  // Hero Profile. The address of the site itself stays whole, and is the name of no box.
+  function boxOf(typed) {
+    const at = typed.trim().toLowerCase().replace(/^https?:\/\//, "");
+    const hero = at.match(/^[^/]*\/hero\/([^/?#]+)/);
+    const host = at.split(/[/:?#]/)[0];
+    return hero ? hero[1] : ("." + location.hostname).endsWith("." + host) && host.includes(".") ? host : host.split(".")[0];
+  }
 
   // The form is one that a browser's password manager knows: the box is the user's name and the owner key the password.
   let form = null;
+  let keep = false; // it adds a box to a browser that is signed in, whose status stands
   function makeForm() {
     const dialog = el("dialog", "win on-top");
     dialog.id = "go-online";
@@ -847,7 +935,7 @@ window.CTPresence = (function () {
       }
       return { wrap: wrap, input: input };
     };
-    const box = field("go-online-box", "Name of your box", "text", "username", "username", "");
+    const box = field("go-online-box", "Name of your box", "text", "username", "username", "The short one, as in alice." + location.hostname);
     const key = field("go-online-key", "Owner key", "password", "password", "current-password", "You received it when your computer joined.");
     const go = el("button", "btn default", "Go online");
     go.type = "submit";
@@ -858,13 +946,11 @@ window.CTPresence = (function () {
     const result = el("p", "message");
     result.setAttribute("role", "status");
     const what = el("p");
-    const house = new Image(32, 32);
-    house.src = "/img/owner-online.svg";
-    house.alt = "";
-    const body = el("form", "own-in", el("div", "own-lead", house, what), box.wrap, key.wrap, result, el("div", "acts", go, lost),
+    const body = el("form", "own-in", what, box.wrap, key.wrap, result, el("div", "acts", go, lost),
       el("details", "", el("summary", "", "When does it end?"), el("p", "", "By itself. You show as away after ten quiet minutes, and as offline after an hour or once you close the last page. " +
-        "We keep no history of it. This browser remembers you for 90 days after your last visit, and you can sign out at any time.")));
+        "We keep no history of it. This browser remembers you for 90 days after your last visit. On a shared computer, sign out when you leave.")));
     body.noValidate = true;
+    body.method = "dialog"; // a form that something sends past the listener below shuts, and the key stays out of the address
     body.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       if (go.disabled) {
@@ -881,8 +967,8 @@ window.CTPresence = (function () {
         return;
       }
       go.disabled = true;
-      say("Going online.");
-      const r = await start(name, secret);
+      say("Checking the key.");
+      const r = await start(name, secret, keep);
       go.disabled = false;
       if (r.ok) {
         dialog.close();
@@ -902,18 +988,23 @@ window.CTPresence = (function () {
     });
     dialog.append(head.bar, body);
     document.body.append(dialog);
-    return { dialog: dialog, head: head, what: what, box: box.input, key: key.input, say: say };
+    return { dialog: dialog, call: (title) => {
+      head.call(title);
+      setText(go, title);
+    }, what: what, box: box.input, key: key.input, say: say };
   }
 
-  // signIn opens the form: for the box named, for one more, or for whoever types its name.
+  // signIn opens the form: for the box named, again for one whose sign-in ended, for one more, or for whoever types its
+  // name.
   function signIn(how) {
     form = form || makeForm();
     if (ui && ui.win.matches(":popover-open")) {
       ui.win.hidePopover();
     }
-    form.head.call(how.more ? "Add a box" : "Go online");
+    keep = !!(how.more || how.again);
+    form.call(how.more ? "Add a box" : how.again ? "Sign in again" : "Go online");
     if (how.more) {
-      form.what.replaceChildren("Show that you are here beside another box of yours too.");
+      form.what.replaceChildren("Your status then shows beside another box of yours too.");
     } else {
       form.what.replaceChildren("Show that you are here, beside your box. ", el("strong", "", "Everyone can see it."));
     }

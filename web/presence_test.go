@@ -107,7 +107,7 @@ func TestPresenceCopy(t *testing.T) {
 	for name, wants := range map[string][]string{
 		"dashboard.js": {`"Box: " + `, `"Owner: " + `, "An owner shows here once they go online."},
 		"hero.js":      {`"Box: " + `, `"Owner: " + `},
-		"presence.js":  {`"Everyone can see it."`, "We keep no history of it.", "This browser remembers you for 90 days after your last visit"},
+		"presence.js":  {`"Everyone can see it."`, "We keep no history of it.", "This browser remembers you for 90 days after your last visit", "On a shared computer, sign out when you leave."},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(read(t, name), want) {
@@ -157,7 +157,7 @@ func TestPresenceWayIn(t *testing.T) {
 			continue
 		}
 		b := last.find(byTag("button"))
-		if len(b) != 1 || b[0].attr["id"] != "way-in" || strings.Join(strings.Fields(b[0].textContent()), " ") != "Go onlineFor owners of a box" {
+		if len(b) != 1 || b[0].attr["id"] != "way-in" || strings.Join(strings.Fields(b[0].textContent()), " ") != "Go online yourselfFor owners of a box" {
 			t.Errorf("%s: the way in is %q", file, last.textContent())
 		}
 		if n := len(page.find(func(n *node) bool { return strings.Contains(n.attr["src"], "/owner-") })); n != 1 {

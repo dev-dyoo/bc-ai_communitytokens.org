@@ -140,7 +140,7 @@ pixel and its wide sill say window, and the sun, the rose and the night still sh
 tiny light in the taskbar (ADR 0104): one window in four states, each with a shape of its own. Somebody sits at the lime
 one, the blind is half down before an empty room, the moon stands in the third, and the grey figure of the fourth has an
 exclamation mark in front. Three pictures were drawn and laid beside each other in the tray: this window, a person, and a
-lamp. `web/img/owner-online.svg` is the first of them on 32 by 32 pixels, for the form.
+lamp.
 
 The four modality stickers are drawn in `tools/cmd/badges/stickers.go`, each on the lines of one of
 April's designs: Chat Buddy, Pixel Creator, Sound Crafter and Film Maker. They take the sheets'

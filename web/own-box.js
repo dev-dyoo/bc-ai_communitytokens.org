@@ -757,9 +757,10 @@
 
   // ---- The owner's own status (presence.js, ADR 0104) ----
 
-  // With the owner key in its field one press goes online. Without it the form opens, with this box named.
+  // With the owner key in its field one press goes online. Without it the form opens, with this box named. An owner who
+  // shows beside several boxes can leave this one out here.
   const drawShare = CTPresence.offer($("own-share-row"), () => ({
-    box: current, key: $("own-key").value.trim(), opens: true, say: (words, bad) => say($("own-share-result"), words, bad),
+    box: current, key: $("own-key").value.trim(), opens: true, leaves: true, say: (words, bad) => say($("own-share-result"), words, bad),
   }));
 
   // ownBox shows YourBox.exe for box. The hero profile calls it each time it draws a box.
