@@ -837,7 +837,7 @@ GO
   ok
 }
 
-# The nightly's soak is split over parallel jobs, since one round takes over 3 minutes on GitHub's
+# The nightly's soak is split over parallel jobs, since one round takes 2 to 4 minutes on GitHub's
 # runners and 20 in a row pass every limit. The parts add up to the 20 rounds of ./check.sh soak.
 case_soak_nightly_parts_make_20_rounds() {
   case_name=soak_nightly_parts_make_20_rounds
@@ -848,6 +848,7 @@ case_soak_nightly_parts_make_20_rounds() {
   rounds=$(sed -n 's/^ *SOAK_COUNT: "\([0-9]*\)"$/\1/p' <<<"${job}")
   [[ $((parts * ${rounds:-0})) -eq 20 ]] || fail_case "the nightly soaks ${parts} parts of ${rounds:-no} rounds; want 20 rounds in all"
   grep -q 'fail-fast: false' <<<"${job}" || fail_case "a failed part of the nightly's soak stops the others"
+  if grep -q -E 'continue-on-error|\|\| *true' <<<"${job}"; then fail_case "the nightly lets a failed soak pass"; fi
   ok
 }
 
