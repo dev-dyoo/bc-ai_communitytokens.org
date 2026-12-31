@@ -526,7 +526,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     layers();
     const W = svg.clientWidth;
     const H = svg.clientHeight;
-    if (!W || !H) { // the window is rolled up or closed
+    // The window is rolled up or closed, or another map has taken the drawing over: text outside the page has
+    // no size to lay out by.
+    if (!W || !H || !layer.world.isConnected) {
       gateways.forEach(stopReading);
       return;
     }
