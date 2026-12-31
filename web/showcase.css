@@ -1487,6 +1487,38 @@ code {
   font: 1.1875rem/1.15 var(--term);
 }
 
+/* The sign of a premiere, in the lamps and the neon of its cinema. It lies over the link that covers the card. */
+.now-showing {
+  position: relative;
+  z-index: 4;
+  grid-column: 1 / -1;
+  display: grid;
+  place-content: center;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.75rem 0.45rem;
+  background: #1a0826;
+  color: #eaffe4;
+  border: 3px solid #5a2c14;
+  font: 600 1.125rem/1 var(--pixel);
+  letter-spacing: 0.1em;
+  text-align: center;
+  text-decoration: none;
+  text-shadow: 0 2px 0 #0d5a00, 0 0 8px rgb(57 255 20 / 0.8);
+  text-transform: uppercase;
+}
+
+.now-showing::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px dotted #ffdf8a;
+  pointer-events: none;
+}
+
+.now-showing:hover {
+  background: #0d3a08;
+}
+
 .guest .tag .btn {
   align-self: end;
 }
@@ -2757,6 +2789,13 @@ dialog.win:not([open]) {
 
   .till .site {
     font-size: 1.1875rem;
+  }
+
+  .now-showing {
+    min-height: 2.75rem;
+    padding-inline: 0.4rem;
+    font-size: 1rem;
+    letter-spacing: 0.04em;
   }
 
   .blank {

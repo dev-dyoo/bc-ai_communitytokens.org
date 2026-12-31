@@ -23,6 +23,7 @@ func deskRows(t *testing.T, s *Store) string {
 		`SELECT revision||'|'||name||'|'||state||'|'||reason||'|'||ip||'|'||pool||'|'||decided_at||'|'||cover_type||'|'||COALESCE(hex(cover),'none')||'|'||title FROM showcase_entries ORDER BY revision`,
 		`SELECT revision||'|'||id||'|'||hex(cover) FROM showcase_looks ORDER BY revision`,
 		`SELECT name||'|'||since||'|'||until||'|'||big FROM showcase_features ORDER BY name`,
+		`SELECT name||'|'||since FROM showcase_premieres ORDER BY name`,
 	} {
 		must(t, scanRows(t.Context(), s.db, scanString(&out), query))
 	}
@@ -63,7 +64,7 @@ func TestShowcaseUndo(t *testing.T) {
 			sendEntry(t, s, testEntry("r1", "moss", "k1"))
 			must(t, s.SetShowcaseLook(t.Context(), "r1", testLook("aa")))
 			decideEntry(t, s, "r1", EntryLive, false)
-			must(t, s.FeatureShowcaseEntry(t.Context(), "moss", ShowcaseFront{Since: deskNow, Until: deskNow.Add(time.Hour), Big: true}))
+			must(t, s.FeatureShowcaseEntry(t.Context(), "moss", ShowcaseFront{Since: deskNow, Until: deskNow.Add(time.Hour), Big: true}, true))
 			sendEntry(t, s, testEntry("r2", "moss", "k1"))
 			sendEntry(t, s, testEntry("new", "fern", "k2"))
 			before := deskRows(t, s)
@@ -230,7 +231,7 @@ func TestShowcaseFront(t *testing.T) {
 		if long > 0 {
 			f.Until = f.Since.Add(long)
 		}
-		return s.FeatureShowcaseEntry(t.Context(), name, f)
+		return s.FeatureShowcaseEntry(t.Context(), name, f, false)
 	}
 	if err := front("a-1", 0, 0, false); !errors.Is(err, ErrNoRows) {
 		t.Errorf("an entry that does not exist: %v, want ErrNoRows", err)
@@ -320,7 +321,7 @@ func TestShowcaseFrontNeedsALiveEntry(t *testing.T) {
 		decideEntry(t, s, "r"+name, EntryLive, false)
 	}
 	front := func(name string) error {
-		return s.FeatureShowcaseEntry(t.Context(), name, ShowcaseFront{Since: deskNow, Big: true})
+		return s.FeatureShowcaseEntry(t.Context(), name, ShowcaseFront{Since: deskNow, Big: true}, false)
 	}
 	live("a-1")
 	must(t, front("a-1"))

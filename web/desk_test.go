@@ -24,6 +24,25 @@ func TestDeskBars(t *testing.T) {
 	}
 }
 
+// TestDeskKeepsTheWords: what stands in the desk's frames takes no focus, and a maker's words stay whole there, also
+// those that are a word of our markup.
+func TestDeskKeepsTheWords(t *testing.T) {
+	const title = `Lens autofocus Garden autofocus>`
+	e := guest("lens", false)
+	e.Title = title
+	p := madeUpPremiere()
+	p.Title = title
+	for name, page := range map[string][]byte{"the entry's page": DeskEntryPage(e), "the premiere": DeskPremierePage(p)} {
+		root := parsePage(t, "still.html", string(page))
+		if got := root.find(byTag("h1"))[0].textContent(); got != title {
+			t.Errorf("%s has the title %q", name, got)
+		}
+		if n := len(root.find(func(n *node) bool { _, ok := n.attr["autofocus"]; return ok })); n != 0 {
+			t.Errorf("%s takes the focus in %d places", name, n)
+		}
+	}
+}
+
 // TestDeskSheets: every page of the steward's desk, and what stands in its frames, takes the windows, buttons and
 // fields from the frame's sheet, ahead of all others, and the desk's host serves each sheet that they name. The
 // page of an entry stands there without a script.

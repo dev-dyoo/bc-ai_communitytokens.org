@@ -215,8 +215,8 @@ Sev, 28 December: "the approval should be simple." So the first screen after the
 What asks for a second look stands above the box: a newer version, each check, a claim of community computers, the other links
 of a new entry, and what a change to a live entry changes. Each has one short sentence.
 
-1. **The box** on its lit shelf. Below it stand three ways to look: Phone, Laptop, Its page. Each is a frame with the shelf or
-   the page, written by the templates of `/showcase` and `/showcase/{name}`, at 390 or 1440 pixels. What Sev sees
+1. **The box** on its lit shelf. Below it stand four ways to look: Phone, Laptop, Its page, and since ADR 0101 its Premiere as it
+   stands at the end of the opening. Each is a frame with the shelf or the page, written by the templates of `/showcase` and `/showcase/{name}`, at 390 or 1440 pixels. What Sev sees
    is what visitors will. The frames run no scripts, and their links lead nowhere.
 2. **The bar at the foot of the screen**: Open the game, in a new tab with `noopener noreferrer`, and Approve, the largest,
    under the right thumb. The word on the first follows the category. The bar stays there as the page scrolls. On a laptop it has
@@ -318,6 +318,8 @@ new version keeps it. Taking the entry down ends it.
 - **Put it in front** makes an entry the first of the makers' boxes on the landing page and on the Showcase, before
   those with the strip. The newest press stands first. Up to three entries stand in front at once.
 - **It ends** after 14 days. Sev may pick 7, 30 or "Until I stop it". One press stops it sooner.
+- **A premiere** opens with the same press, by a tick that is on from the start (ADR 0101). Its address outlives the time in
+  front, and "End the premiere" ends it.
 - **The big box** is a tick, off at first. The entry then takes the first and largest place on the landing page, and our
   own boxes move one place on. One entry has it at a time, and a new one takes it over. The cover's 720 pixels
   cover the 320 of that place at two pixels to one. The opening of the Showcase stays with the city, whose rooms

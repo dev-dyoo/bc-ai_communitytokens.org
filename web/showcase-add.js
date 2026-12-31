@@ -38,6 +38,7 @@
     line: { step: 2, el: $("add-line"), bad: $("add-line-bad"), called: "This line" },
     cover: { step: 2, el: $("add-picture"), bad: $("add-picture-bad"), called: "The picture" },
     by: { step: 2, el: $("add-by"), bad: $("add-by-bad"), called: "This name" },
+    created_with: { step: 2, el: $("add-created"), bad: $("add-created-bad"), called: "This line" },
     made: { step: 2, el: $("add-made"), bad: $("add-made-bad"), called: "This text" },
     trailer: { step: 2, el: $("add-trailer"), bad: $("add-trailer-bad"), called: "This link" },
     shop: { step: 2, el: $("add-shop"), bad: $("add-shop-bad"), called: "This link" },
@@ -310,7 +311,7 @@
     setText(tag.querySelector(".site"), short(site));
     tag.querySelector(".site").hidden = !site;
     tag.querySelector(".costs").hidden = !$("add-paid").checked;
-    for (const field of ["title", "line", "by", "made"]) {
+    for (const field of ["title", "line", "by", "created_with", "made"]) {
       const n = length(value(field));
       const count = FIELDS[field].el.closest(".field").querySelector(".count");
       setText(count, n > most(field) * 0.66 ? num(n) + " of " + num(most(field)) : "");
@@ -484,7 +485,7 @@
   function refused(r) {
     let field = "";
     let words = "";
-    const own = r.message.match(/^(kind|address|title|name|line|cover|by|made|trailer|shop|accept)\b/);
+    const own = r.message.match(/^(kind|address|title|name|line|cover|by|created_with|made|trailer|shop|accept)\b/);
     if (badKey(r)) {
       [field, words] = ["key", ofKey(r)];
     } else if (own) {
@@ -528,7 +529,7 @@
   async function send() {
     const entry = {
       kind: chosen().value, address: value("address"), title: value("title"), line: value("line"), by: value("by"),
-      made: value("made"), pool: $("add-pool").checked, paid: $("add-paid").checked, accept: $("add-accept").checked, cover: picture,
+      created_with: value("created_with"), made: value("made"), pool: $("add-pool").checked, paid: $("add-paid").checked, accept: $("add-accept").checked, cover: picture,
     };
     if (!$("add-slug-field").hidden) {
       entry.name = value("name");
@@ -581,7 +582,7 @@
     empty();
     changing = e;
     (kinds.find((k) => k.value === e.kind) || kinds[kinds.length - 1]).checked = true; // a word this page has never heard is another project
-    for (const [field, text] of [["address", e.address], ["trailer", e.trailer || ""], ["shop", e.shop || ""], ["title", e.title], ["line", e.line], ["by", e.by], ["made", e.made], ["name", e.name], ["key", key]]) {
+    for (const [field, text] of [["address", e.address], ["trailer", e.trailer || ""], ["shop", e.shop || ""], ["title", e.title], ["line", e.line], ["by", e.by], ["created_with", e.created_with || ""], ["made", e.made], ["name", e.name], ["key", key]]) {
       FIELDS[field].el.value = text;
     }
     $("add-pool").checked = e.claims_pool;
@@ -605,7 +606,7 @@
     yours.hidden = !yes;
     $("add").querySelector(".add-side").classList.toggle("idle", yes);
     if (yes) {
-      const typed = changing || ["address", "title", "line", "by", "made", ...LINKS].some(value) || picture;
+      const typed = changing || ["address", "title", "line", "by", "created_with", "made", ...LINKS].some(value) || picture;
       $("yours-back").hidden = !typed && !!key;
       $("yours-new").hidden = !key || (!!typed && !changing);
       setText($("yours-back"), changing ? "Back to the change" : "Back to the form");
@@ -641,7 +642,7 @@
   // SAYS is what each state means, by the class of its picture.
   const SAYS = {
     waiting: ["wait", "Waiting", () => "We have your link and will open it."],
-    live: ["up", "On the shelf", (e) => "We looked at it, and it is up." + (e.claims_pool && !e.pool ? " The lime strip comes once we have seen the calls." : "")],
+    live: ["up", "On the shelf", (e) => "We looked at it, and it is up." + (e.premiere ? " It opens with a premiere, a small show with a link to share." : "") + (e.claims_pool && !e.pool ? " The lime strip comes once we have seen the calls." : "")],
     ask: ["fix", "To change", (e) => e.reason],
     declined: ["off", "Declined", (e) => e.reason],
     removed: ["off", "Taken down", () => "It is gone, and you can send it again."],
@@ -697,7 +698,11 @@
     if (live) {
       part("look").href = "/showcase/" + encodeURIComponent(live.name);
     }
-    for (const what of ["change", "remove", "look", "yes", "keep"]) {
+    if (live && live.premiere) {
+      part("premiere").href = live.premiere;
+      part("premiere").hidden = false;
+    }
+    for (const what of ["change", "remove", "look", "premiere", "yes", "keep"]) {
       part(what).append(quiet(" " + last.title));
     }
     li.querySelector(".sure p").textContent = live ? "Take it down? It leaves the shelf at once." : "Take it down? We then stop looking at it.";

@@ -53,12 +53,13 @@ var DefaultEntryLimits = EntryLimits{KeyWaiting: 3, KeyDay: 10, AddressWaiting: 
 
 // ShowcaseEntry is one version of what a maker sent for the showcase. Name is the entry's place in the
 // address, and all its versions share it and their KeyID. Kind is the word of its category (web.Kinds).
-// Trailer and Shop are two more links, empty where the maker gave none. Pool is the lime strip, which
+// Trailer and Shop are two more links, and CreatedWith one line on what the maker used, each empty where the
+// maker gave none. Pool is the lime strip, which
 // says that community computers play or made it and which an approval alone gives. ClaimsPool is the
 // maker's word for it. IP is the network address a version came from, kept while it waits.
 type ShowcaseEntry struct {
 	Revision, Name, KeyID, Kind, Title, Line, Address, By, Made, State, Reason, IP string
-	Trailer, Shop                                                                  string
+	Trailer, Shop, CreatedWith                                                     string
 	Pool, Paid, ClaimsPool                                                         bool
 	Cover                                                                          []byte
 	CoverType                                                                      string
@@ -68,12 +69,14 @@ type ShowcaseEntry struct {
 	// Look.Cover comes with LiveShowcaseEntry alone.
 	Look  ShowcaseLook
 	Front ShowcaseFront
+	// Premiere is when a live entry got its premiere, zero while it has none (premieres.go).
+	Premiere time.Time
 }
 
 const (
 	// The word of the category stands in category. An older gateway made kind, which takes "game" and "app"
 	// alone, and left category empty.
-	entryHead = `revision,name,key_id,CASE category WHEN '' THEN kind ELSE category END,trailer,shop,title,line,address,made_by,`
+	entryHead = `revision,name,key_id,CASE category WHEN '' THEN kind ELSE category END,trailer,shop,created_with,title,line,address,made_by,`
 	entryTail = `,state,reason,ip,pool,paid,claims_pool,cover_type,sent_at,decided_at`
 	entryCols = entryHead + `made` + entryTail
 	// The lists read a NULL in the cover's place, up to 150 KB a row.
@@ -86,7 +89,7 @@ const (
 func scanEntry(row interface{ Scan(...any) error }) (ShowcaseEntry, error) {
 	var e ShowcaseEntry
 	var sent, decided int64
-	if err := row.Scan(&e.Revision, &e.Name, &e.KeyID, &e.Kind, &e.Trailer, &e.Shop, &e.Title, &e.Line, &e.Address, &e.By, &e.Made, &e.State, &e.Reason,
+	if err := row.Scan(&e.Revision, &e.Name, &e.KeyID, &e.Kind, &e.Trailer, &e.Shop, &e.CreatedWith, &e.Title, &e.Line, &e.Address, &e.By, &e.Made, &e.State, &e.Reason,
 		&e.IP, &e.Pool, &e.Paid, &e.ClaimsPool, &e.CoverType, &sent, &decided, &e.Cover); err != nil {
 		return ShowcaseEntry{}, err
 	}
@@ -177,9 +180,9 @@ func (s *Store) RenameShowcaseEntry(ctx context.Context, e ShowcaseEntry, old st
 	if e.Kind == "game" {
 		older = "game"
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO showcase_entries(revision,name,key_id,kind,category,trailer,shop,title,line,address,made_by,made,state,ip,paid,claims_pool,
-cover,cover_type,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.Revision, e.Name, e.KeyID, older, e.Kind, e.Trailer, e.Shop, e.Title, e.Line, e.Address, e.By, e.Made,
-		EntryWaiting, e.IP, e.Paid, e.ClaimsPool, e.Cover, e.CoverType, e.SentAt.UnixNano()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO showcase_entries(revision,name,key_id,kind,category,trailer,shop,created_with,title,line,address,made_by,made,state,ip,paid,claims_pool,
+cover,cover_type,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.Revision, e.Name, e.KeyID, older, e.Kind, e.Trailer, e.Shop, e.CreatedWith, e.Title, e.Line, e.Address,
+		e.By, e.Made, EntryWaiting, e.IP, e.Paid, e.ClaimsPool, e.Cover, e.CoverType, e.SentAt.UnixNano()); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -287,6 +290,12 @@ func (s *Store) LiveShowcaseEntry(ctx context.Context, name string) (ShowcaseEnt
 	switch err := s.db.QueryRowContext(ctx, `SELECT since,until,big FROM showcase_features WHERE name=?`, name).Scan(&since, &until, &big); {
 	case err == nil:
 		e.Front = frontOf(since, until, big)
+	case !errors.Is(err, sql.ErrNoRows):
+		return ShowcaseEntry{}, err
+	}
+	switch err := s.db.QueryRowContext(ctx, `SELECT since FROM showcase_premieres WHERE name=?`, name).Scan(&since); {
+	case err == nil:
+		e.Premiere = time.Unix(0, since).UTC()
 	case !errors.Is(err, sql.ErrNoRows):
 		return ShowcaseEntry{}, err
 	}
@@ -431,7 +440,7 @@ func (s *Store) RemoveShowcaseEntry(ctx context.Context, name, keyID string, at 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM showcase_features WHERE name=?`, name); err != nil {
 		return err
 	}
-	if err := dropLooks(ctx, tx); err != nil {
+	if err := dropLeftovers(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -440,7 +449,7 @@ func (s *Store) RemoveShowcaseEntry(ctx context.Context, name, keyID string, at 
 // PruneShowcaseEntries clears the text of the versions that were declined, removed or replaced
 // before the time given. Their rows stay with name, key, state and times, so the name stays taken.
 func (s *Store) PruneShowcaseEntries(ctx context.Context, before time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE showcase_entries SET title='', line='', address='', trailer='', shop='', made_by='', made='', reason=''
-WHERE state IN ('declined','removed','replaced') AND decided_at<? AND title||line||address||trailer||shop||made_by||made||reason<>''`, before.UnixNano())
+	_, err := s.db.ExecContext(ctx, `UPDATE showcase_entries SET title='', line='', address='', trailer='', shop='', created_with='', made_by='', made='', reason=''
+WHERE state IN ('declined','removed','replaced') AND decided_at<? AND title||line||address||trailer||shop||created_with||made_by||made||reason<>''`, before.UnixNano())
 	return err
 }

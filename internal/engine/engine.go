@@ -10,6 +10,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,11 +38,13 @@ const (
 )
 
 // Detected is one engine found during discovery, with its model list and whether it currently has
-// a model loaded or serving.
+// a model loaded or serving. Remote names the models Ollama lists and another computer answers for
+// (OllamaModel.Remote): Models holds none of them (ADR 0103).
 type Detected struct {
 	Info      proto.EngineInfo
 	Models    []proto.Model
 	HasLoaded bool
+	Remote    []string
 }
 
 // keyContext is the context key under which WithKey stores the engine key.
@@ -75,13 +79,20 @@ func Detect(ctx context.Context) (proto.EngineInfo, []proto.Model, error) {
 	return detect(ctx, OllamaURL, LMStudioURL, VLLMURL, LlamaURL)
 }
 
-// DetectAt probes base, the engine address a producer's agent was enrolled with, as Ollama and
-// then as an OpenAI-shaped server. A server that none of the replies names is LM Studio on its
-// own port (1234) and an OpenAI-compatible server anywhere else.
+// DetectAt is Look's engine and models.
 func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
-	info, models, _, oerr := detectOllama(ctx, base)
-	if oerr == nil {
-		return info, models, nil
+	d, err := Look(ctx, base)
+	return d.Info, d.Models, err
+}
+
+// Look probes base, the engine address a producer's agent was enrolled with, as Ollama and
+// then as an OpenAI-shaped server. A server that none of the replies names is LM Studio on its
+// own port (1234) and an OpenAI-compatible server anywhere else. An Ollama that fails to give its
+// own list is an error: its OpenAI-shaped list has no mark for a cloud model (ADR 0103).
+func Look(ctx context.Context, base string) (Detected, error) {
+	d, oerr := detectOllama(ctx, base)
+	if oerr == nil || errors.Is(oerr, errOllamaList) {
+		return d, oerr
 	}
 	fallback := NameGeneric
 	if strings.HasSuffix(strings.TrimSuffix(base, "/"), ":1234") {
@@ -89,9 +100,9 @@ func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model
 	}
 	info, models, oaerr := detectOpenAI(ctx, base, fallback)
 	if oaerr == nil {
-		return info, models, nil
+		return Detected{Info: info, Models: models, HasLoaded: len(models) > 0}, nil
 	}
-	return proto.EngineInfo{}, nil, fmt.Errorf("no engine answers at %s: as Ollama (%w); as an OpenAI-compatible server (%w)", base, oerr, oaerr)
+	return Detected{}, fmt.Errorf("no engine answers at %s: as Ollama (%w); as an OpenAI-compatible server (%w)", base, oerr, oaerr)
 }
 
 // NoEngineError says in plain words that no model server answered. The four probe errors stay in
@@ -127,8 +138,8 @@ func detectAll(ctx context.Context, ollamaURL, lmURL, vllmURL, llamaURL string) 
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		info, models, hasLoaded, err := detectOllama(ctx, ollamaURL)
-		results[0] = result{Detected{Info: info, Models: models, HasLoaded: hasLoaded}, err}
+		d, err := detectOllama(ctx, ollamaURL)
+		results[0] = result{d, err}
 	}()
 	go func() {
 		defer wg.Done()
@@ -180,6 +191,28 @@ func do(ctx context.Context, method, url string, body io.Reader, out any) error 
 	return err
 }
 
+// statusError is an engine's answer other than 200.
+type statusError struct {
+	url  string
+	code int
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("%s: status %d", e.url, e.code) }
+
+// errOllamaList is what detectOllama says of a server that gave a version and then no list.
+var errOllamaList = errors.New("it answers as Ollama and did not give its model list")
+
+// listFailed reports whether err says that the server has a list and could not give it: no answer,
+// half of one, none in time, or a status of 500 or more. Any other answer is another engine's.
+func listFailed(err error) bool {
+	var status *statusError
+	if errors.As(err, &status) {
+		return status.code >= http.StatusInternalServerError
+	}
+	var unanswered *url.Error
+	return errors.As(err, &unanswered) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 func doWithHeader(ctx context.Context, method, url string, body io.Reader, out any) (http.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -197,42 +230,88 @@ func doWithHeader(ctx context.Context, method, url string, body io.Reader, out a
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return resp.Header, fmt.Errorf("%s: status %d", url, resp.StatusCode)
+		return resp.Header, &statusError{url, resp.StatusCode}
 	}
 	return resp.Header, json.NewDecoder(resp.Body).Decode(out)
 }
 
+// OllamaModel is one entry of Ollama's GET /api/tags.
+type OllamaModel struct {
+	Name        string `json:"name"`
+	RemoteModel string `json:"remote_model"` // the model's name on the other computer
+	RemoteHost  string `json:"remote_host"`  // the address Ollama passes its calls on to
+	Details     struct {
+		ParameterSize     string `json:"parameter_size"`
+		QuantizationLevel string `json:"quantization_level"`
+		ContextLength     int    `json:"context_length"`
+	} `json:"details"`
+}
+
+// Remote reports whether an Ollama of this version passes the model's calls on to another computer
+// (ADR 0103). Its list marks such a model from 0.12.0 on, whatever the model's name. From 0.18.0
+// Ollama also passes on every call whose model has the tag "cloud" or a tag that ends in "-cloud",
+// marked or not (parseSourceSuffix, internal/modelref/modelref.go).
+func (m OllamaModel) Remote(version string) bool {
+	tag := strings.ToLower(m.Name[strings.LastIndex(m.Name, ":")+1:])
+	tagged := strings.Contains(m.Name, ":") && !strings.Contains(tag, "/") && (tag == "cloud" || strings.HasSuffix(tag, "-cloud"))
+	return m.RemoteHost != "" || m.RemoteModel != "" || tagged && AtLeast(version, 0, 18, 0)
+}
+
+// AtLeast reports whether version, as an engine names its release, is major.minor.patch or later.
+// It is false for a version it cannot read.
+func AtLeast(version string, major, minor, patch int) bool {
+	version, _, _ = strings.Cut(version, "-") // a release candidate counts as its release
+	var got [3]int
+	parts := strings.Split(version, ".")
+	if len(parts) != len(got) {
+		return false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		got[i] = n
+	}
+	return slices.Compare(got[:], []int{major, minor, patch}) >= 0
+}
+
 // detectOllama reads the version, the model list and each model's /api/show. Models currently
 // loaded in /api/ps are placed ahead of unloaded models so the default choice prefers an active
-// model. A field neither /api/tags nor /api/show gives stays empty: the card shows only what the
-// engine says.
-func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, bool, error) {
+// model. A model another computer answers for goes to Remote alone. A field neither /api/tags nor
+// /api/show gives stays empty: the card shows only what the engine says.
+func detectOllama(ctx context.Context, base string) (Detected, error) {
 	var ver struct {
 		Version string `json:"version"`
 	}
 	if err := get(ctx, base, "/api/version", &ver); err != nil {
-		return proto.EngineInfo{}, nil, false, err
+		return Detected{}, err
 	}
 	if ver.Version == "" { // some other server on Ollama's port
-		return proto.EngineInfo{}, nil, false, errors.New("no version in the /api/version reply")
+		return Detected{}, errors.New("no version in the /api/version reply")
 	}
 	var tags struct {
-		Models []struct {
-			Name    string `json:"name"`
-			Details struct {
-				ParameterSize     string `json:"parameter_size"`
-				QuantizationLevel string `json:"quantization_level"`
-				ContextLength     int    `json:"context_length"`
-			} `json:"details"`
-		} `json:"models"`
+		Models []OllamaModel `json:"models"`
 	}
-	if err := get(ctx, base, "/api/tags", &tags); err != nil {
-		return proto.EngineInfo{}, nil, false, err
+	err := get(ctx, base, "/api/tags", &tags)
+	if listFailed(err) { // once more: an Ollama that is waking may be slow the first time
+		err = get(ctx, base, "/api/tags", &tags)
+	}
+	if listFailed(err) {
+		return Detected{}, fmt.Errorf("%s: %w: %w", base, errOllamaList, err)
+	}
+	if err != nil {
+		return Detected{}, err
 	}
 	loadedCtx, loadedNames := loadedModels(ctx, base)
 	active := make([]proto.Model, 0, len(tags.Models))
 	idle := make([]proto.Model, 0, len(tags.Models))
+	var remote []string
 	for _, t := range tags.Models {
+		if t.Remote(ver.Version) { // before /api/show, which Ollama would pass on as well
+			remote = append(remote, t.Name)
+			continue
+		}
 		m := proto.Model{
 			Name:          t.Name,
 			Parameters:    t.Details.ParameterSize,
@@ -271,8 +350,8 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 			idle = append(idle, m)
 		}
 	}
-	models := append(active, idle...)
-	return proto.EngineInfo{Name: proto.EngineOllama, Version: ver.Version, BaseURL: base}, models, len(active) > 0, nil
+	return Detected{Info: proto.EngineInfo{Name: proto.EngineOllama, Version: ver.Version, BaseURL: base},
+		Models: append(active, idle...), HasLoaded: len(active) > 0, Remote: remote}, nil
 }
 
 // The labels of a model's ContextLength.

@@ -20,6 +20,7 @@
           {{if .InPage}}<button type="button" class="btn needs-js" data-play-here>Play here</button>{{else if .Guest}}<p class="site">Opens <b>{{template "host" .Host}}</b>, another site, in a new tab</p>{{else}}<p aria-hidden="true">Opens in a new tab</p>{{end}}
         </div>
         <p class="say"><bdi>{{or .Say .Line}}</bdi></p>
+        {{if .Premiere}}<p class="to-premiere"><a class="btn" href="{{.PremierePath}}"><img src="/img/showcase/icon-film.svg" width="20" height="20" alt="">See its premiere</a></p>{{end}}
         {{with .Extras}}<ul class="extras">{{range .}}<li><a class="btn" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow">{{.Verb}}<span class="visually-hidden"> of <bdi>{{$.Title}}</bdi>, opens in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="14" height="14" alt=""></a><span class="site"><span class="visually-hidden">Opens </span>{{template "host" .Host}}</span></li>{{end}}</ul>{{end}}
         {{with .Warn}}<p class="warn">{{.}}</p>{{end}}
         {{if and .Guest (or .Pool .Paid)}}<dl class="traits">{{if .Pool}}<div><dt>{{.Category.Strip}}</dt><dd>Community computers</dd></div>{{end}}{{if .Paid}}<div><dt>Price</dt><dd>Costs money</dd></div>{{end}}</dl>{{end}}

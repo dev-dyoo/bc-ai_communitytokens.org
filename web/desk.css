@@ -351,6 +351,11 @@
   --high: 740px;
 }
 
+/* The first screen of a premiere, with the board, the stage and the button */
+.view.premiere {
+  --high: 844px;
+}
+
 .view.laptop {
   --wide: 1440px;
   --high: 700px;
@@ -970,7 +975,7 @@ dialog.sheet-up::backdrop {
   }
 
   .stage-win h2 {
-    padding-right: 17rem;
+    padding-right: 21.5rem;
   }
 
   .views {
@@ -1017,8 +1022,14 @@ dialog.sheet-up::backdrop {
 
 /* The box and Approve show together on a small laptop. */
 @media (min-width: 800px) and (max-height: 860px) {
-  .view:not(.laptop) {
+  .view:not(.laptop, .premiere) {
     --high: 520px;
+  }
+
+  .view.premiere iframe {
+    --fit: 0.62;
+
+    transform-origin: 50% 0;
   }
 }
 

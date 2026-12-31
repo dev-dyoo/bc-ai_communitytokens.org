@@ -85,7 +85,8 @@ func (e entryEnv) decide(revision, state, reason string, pool bool) {
 // entryJSON holds the fields of both answers, the public list's and the maker's own.
 type entryJSON struct {
 	Revision, Name, State, Reason, Kind, Title, Line, Address, By, Made, Cover string
-	Trailer, Shop                                                              string
+	Trailer, Shop, Premiere                                                    string
+	CreatedWith                                                                string `json:"created_with"`
 	Pool, Paid                                                                 bool
 	ClaimsPool                                                                 bool       `json:"claims_pool"`
 	SentAt                                                                     *time.Time `json:"sent_at"`

@@ -103,9 +103,9 @@ func (s *Store) ShowcaseLookOf(ctx context.Context, revision string) (ShowcaseLo
 	return l, err
 }
 
-// dress gives the live entries of es their looks, without the covers, and their places in front.
+// dress gives the live entries of es their looks, without the covers, their places in front and their premieres.
 func (s *Store) dress(ctx context.Context, es []ShowcaseEntry) error {
-	looks, fronts := map[string]ShowcaseLook{}, map[string]ShowcaseFront{}
+	looks, fronts, premieres := map[string]ShowcaseLook{}, map[string]ShowcaseFront{}, map[string]time.Time{}
 	if err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
 		var revision string
 		var l ShowcaseLook
@@ -126,9 +126,18 @@ JOIN showcase_entries e ON e.revision=l.revision WHERE e.state='live'`); err != 
 	}, `SELECT name,since,until,big FROM showcase_features`); err != nil {
 		return err
 	}
+	if err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var name string
+		var since int64
+		err := rows.Scan(&name, &since)
+		premieres[name] = time.Unix(0, since).UTC()
+		return err
+	}, `SELECT name,since FROM showcase_premieres`); err != nil {
+		return err
+	}
 	for i := range es {
 		if es[i].State == EntryLive {
-			es[i].Look, es[i].Front = looks[es[i].Revision], fronts[es[i].Name]
+			es[i].Look, es[i].Front, es[i].Premiere = looks[es[i].Revision], fronts[es[i].Name], premieres[es[i].Name]
 		}
 	}
 	return nil
@@ -150,9 +159,10 @@ func (f ShowcaseFront) untilNano() int64 {
 }
 
 // FeatureShowcaseEntry puts a live entry in front from f.Since, or changes how long it stands there. The
-// big box is one entry's at a time, so it leaves the one that had it. ErrNoRows when no version is live,
-// and ErrFrontFull when MaxFront others stand in front.
-func (s *Store) FeatureShowcaseEntry(ctx context.Context, name string, f ShowcaseFront) error {
+// big box is one entry's at a time, so it leaves the one that had it. With premiere the same transaction opens
+// the entry with one from f.Since, or leaves the one that it has. ErrNoRows when no version is live, and
+// ErrFrontFull when MaxFront others stand in front.
+func (s *Store) FeatureShowcaseEntry(ctx context.Context, name string, f ShowcaseFront, premiere bool) error {
 	defer s.live.changes.Add(1) // after the commit
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if n, err := countEntries(ctx, tx, `state='live' AND name=?`, name); err != nil {
@@ -176,6 +186,9 @@ func (s *Store) FeatureShowcaseEntry(ctx context.Context, name string, f Showcas
 			}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO showcase_features(name,since,until,big) VALUES(?,?,?,?)`, name, f.Since.UnixNano(), f.untilNano(), f.Big)
+		if err == nil && premiere {
+			_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO showcase_premieres(name,since) VALUES(?,?)`, name, f.Since.UnixNano())
+		}
 		return err
 	})
 }
@@ -206,17 +219,21 @@ VALUES(?1,?2,?3,?4,?5,(SELECT since FROM showcase_features WHERE name=?1),(SELEC
 	return err
 }
 
-// endUndo forgets what the last decision on an entry dropped, and the looks that nothing needs now.
+// endUndo forgets what the last decision on an entry dropped, and the looks and premieres that nothing needs now.
 func endUndo(ctx context.Context, tx *sql.Tx, name string) error {
 	for _, query := range []string{`DELETE FROM showcase_undo WHERE name=?`, `DELETE FROM showcase_undo_rows WHERE name=?`} {
 		if _, err := tx.ExecContext(ctx, query, name); err != nil {
 			return err
 		}
 	}
-	return dropLooks(ctx, tx)
+	return dropLeftovers(ctx, tx)
 }
 
-func dropLooks(ctx context.Context, tx *sql.Tx) error {
+// dropLeftovers deletes the looks and the premieres that neither a standing version nor Undo needs.
+func dropLeftovers(ctx context.Context, tx *sql.Tx) error {
+	if err := dropPremieres(ctx, tx); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM showcase_looks WHERE revision NOT IN (SELECT revision FROM showcase_undo_rows)
 AND revision NOT IN (SELECT revision FROM showcase_entries WHERE state IN ('waiting','ask','live'))`)
 	return err
@@ -313,13 +330,14 @@ func (s *Store) ForgetShowcaseUndo(ctx context.Context, name string) error {
 }
 
 // PruneDesk deletes what the desk keeps for a time and no longer: what a decision dropped, places in front
-// that ended, sessions, codes and old lines of the log.
+// that ended, premieres of entries that are gone, sessions, codes and old lines of the log.
 func (s *Store) PruneDesk(ctx context.Context, now time.Time) error {
 	at := now.UnixNano()
 	undo := now.Add(-UndoTime).UnixNano()
 	var stale bool // a look first, since this runs every few seconds and a write takes the lock
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM showcase_undo WHERE at<=?1) OR EXISTS(SELECT 1 FROM showcase_features WHERE until<>0 AND until<=?2)
-OR EXISTS(SELECT 1 FROM desk_sessions WHERE expires_at<=?2) OR EXISTS(SELECT 1 FROM desk_codes WHERE expires_at<=?2) OR EXISTS(SELECT 1 FROM desk_log WHERE at<=?3) OR EXISTS(SELECT 1 `+sqlLostFront+`)`,
+OR EXISTS(SELECT 1 FROM desk_sessions WHERE expires_at<=?2) OR EXISTS(SELECT 1 FROM desk_codes WHERE expires_at<=?2) OR EXISTS(SELECT 1 FROM desk_log WHERE at<=?3) OR EXISTS(SELECT 1 `+sqlLostFront+`)
+OR EXISTS(SELECT 1 `+sqlLostPremiere+`)`,
 		undo, at, now.Add(-deskLogTime).UnixNano()).Scan(&stale); err != nil || !stale {
 		return err
 	}
@@ -342,7 +360,7 @@ OR EXISTS(SELECT 1 FROM desk_sessions WHERE expires_at<=?2) OR EXISTS(SELECT 1 F
 		if err := dropFronts(ctx, tx); err != nil {
 			return err
 		}
-		return dropLooks(ctx, tx)
+		return dropLeftovers(ctx, tx)
 	})
 }
 

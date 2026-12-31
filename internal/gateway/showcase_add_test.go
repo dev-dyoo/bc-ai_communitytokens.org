@@ -21,6 +21,7 @@ func TestAddFormLimits(t *testing.T) {
 		"add-line":    fmt.Sprintf(`data-most="%d"`, maxEntryLine),
 		"add-by":      fmt.Sprintf(`data-most="%d"`, maxEntryBy),
 		"add-made":    fmt.Sprintf(`data-most="%d"`, maxEntryMade),
+		"add-created": fmt.Sprintf(`data-most="%d"`, maxEntryWith),
 		"add-picture": fmt.Sprintf(`data-bytes="%d" data-pixels="%d"`, maxCoverFile, maxCoverPixels),
 	} {
 		tag := regexp.MustCompile(`<(input|textarea) id="` + field + `"[^>]*>`).FindString(page)

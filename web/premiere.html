@@ -1,0 +1,56 @@
+<a class="skip" href="#main">Skip to the content</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+<header class="window top">
+  <a class="home" href="/showcase"><img src="/img/logo.webp" width="36" height="36" alt=""><span>Community Tokens <b>Showcase</b></span></a>
+  <button type="button" class="btn skips needs-js">Skip</button>
+</header>
+<main id="main" class="night" {{with .Board}}data-title="{{.Title}}" data-by="{{.By}}" data-phone="{{.Phone}}" data-small="{{.Small}}" data-wide="{{.Wide}}" data-low="{{.Low}}"{{end}} data-words="{{.WordsStep}}">
+  <div class="scene">
+    <i class="ray l"></i><i class="ray r"></i>
+    <img class="roof l" src="/img/showcase/tank.webp" width="112" height="136" alt=""><img class="roof r" src="/img/showcase/chimney.webp" width="88" height="88" alt="">
+    <div class="shops"></div>
+    <div class="pavement"></div>
+    {{range .Shops}}<div class="shop {{.At}}" aria-hidden="true"><img class="machine" src="/img/figures/computer-{{.Computer}}.webp" alt=""><img class="off" src="/img/figures/room-{{.Room}}-dark.webp" alt=""><img class="machine asleep" src="/img/figures/computer-{{.Computer}}-asleep.webp" alt=""><i class="shade"></i></div>
+    {{end}}<i class="spill"></i>
+    <div class="front">
+      <div class="crown"></div>
+      <div class="wall"></div>
+      <p class="tubes">Premiere</p>
+      <div class="marquee">
+        <i class="lamps"></i>
+        <div class="panel"><h1 dir="auto"><bdi>{{.Title}}</bdi></h1><p class="by">{{.Kind.Billed}} <bdi>{{.MadeBy}}</bdi></p></div>
+        <div class="panel before" aria-hidden="true"><span>{{.Kind.Billed}}</span><b><bdi>{{.MadeBy}}</bdi></b></div>
+      </div>
+      <div class="door">
+        <div class="podium"><i class="beam"></i><i class="planks"></i><i class="drape"></i><i class="drape r"></i><img class="cover" fetchpriority="high" src="{{.Cover}}" width="{{.CoverW}}" height="{{.CoverH}}" alt="The {{.Kind.Front}} of {{.Title}}"><i class="frill"></i></div>
+        <div class="shine"></div><i class="wing"></i><i class="wing"></i><i class="wing"></i><i class="wing"></i>
+      </div>
+      <div class="booth" aria-hidden="true"><span class="office">Box office</span><div class="pane"><img class="machine" src="/img/figures/computer-mac.webp" alt=""><img class="off" src="/img/figures/room-plain-2-dark.webp" alt=""><img class="machine asleep" src="/img/figures/computer-mac-asleep.webp" alt=""></div><i class="sill"></i></div>
+      <i class="confetti"></i>
+    </div>
+    <img class="post l" src="/img/showcase/lamppost.webp" width="48" height="208" alt=""><img class="post r" src="/img/showcase/lamppost.webp" width="48" height="208" alt="">
+  </div>
+  <div class="scene over" aria-hidden="true">
+    <div class="troupe">
+      <span class="walker raccoon"><span class="gait"><img class="body" src="/img/showcase/cast-raccoon.webp" alt=""></span></span>
+      <span class="walker frog guest more"><span class="gait"><img class="body" src="/img/showcase/cast-frog.webp" alt=""></span></span>
+      <span class="walker pc-walks guest booted"><span class="gait"><img class="body" src="/img/figures/computer-pc.webp" alt=""><i class="boots"></i></span></span>
+      <span class="walker mac-walks booted"><span class="gait"><img class="body" src="/img/figures/computer-mac.webp" alt=""><i class="boots"></i></span></span>
+      <span class="walker robot guest more"><span class="gait"><img class="body" src="/img/showcase/cast-robot.webp" alt=""></span></span>
+      <span class="walker bear guest"><span class="gait"><img class="body" src="/img/showcase/cast-bear.webp" alt=""></span></span>
+      <span class="walker wizard"><span class="gait"><img class="body" src="/img/showcase/cast-wizard.webp" alt=""></span></span>
+      <span class="walker bunny"><span class="gait"><img class="body" src="/img/showcase/cast-bunny.webp" alt=""></span></span>
+    </div>
+    <img class="carried" src="{{.Sign}}" width="48" height="40" alt="">
+  </div>
+  <i class="rows-ahead"></i>
+  <div class="bill">
+    <div class="poster">{{with .Line}}<p dir="auto"><bdi>{{.}}</bdi></p>{{end}}{{with .CreatedWith}}<p class="made"><b>Created with</b> <bdi>{{.}}</bdi></p>{{end}}<img class="thumb" src="{{.Sign}}" width="48" height="40" alt=""></div>
+    <p class="ways">
+      <a class="btn go" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow"><span class="verb"><img src="/img/showcase/icon-{{.Kind.Sign}}.svg" width="26" height="26" alt=""><span>{{.Kind.Verb}}</span><span class="visually-hidden"> <bdi>{{.Title}}</bdi>, in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="17" height="17" alt=""></span> <span class="sites">{{with .Host}}<span class="site">Opens {{template "host" .}}</span>{{end}}{{if .Paid}} <span class="site">Costs money</span>{{end}}</span></a>
+      <button type="button" class="btn share needs-js" data-link="{{.Self}}">Copy the link</button>
+      <a class="btn share" href="{{.Page}}">More about it<span class="visually-hidden">: <bdi>{{.Title}}</bdi></span></a>
+    </p>
+  </div>
+</main>
+{{template "road" .Frame}}

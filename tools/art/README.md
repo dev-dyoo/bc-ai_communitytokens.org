@@ -207,6 +207,23 @@ python3 tools/art/desk.py
 python3 tools/art/page_previews.py sysop
 ```
 
+## The cinema of the premieres
+
+`premiere.py` draws the cinema that opens for a creation (ADR 0101): one leaf of the doors, the curtain, one scallop
+of the cloth above the stage, the heads of the first rows, the confetti, the boots of a computer that walks, and the
+sign that the parade carries for each of the nine kinds in `web/kinds.go`. It writes lossless WebP and four strips of
+lamps as SVG to `web/img/showcase/premiere-*`, and the same bytes on each run. The figures, the rooms and the street
+are the site's own. A new kind needs a sign of 48 by 40 pixels there, with a dark outline and something lime on it.
+
+It also draws `internal/preview/art/premiere.png`, the scene behind the picture of a premiere's link. The places in
+it, the board and the frame for the cover, stand in `internal/preview/premiere.go` too, so change both together, and
+raise `Look` in `internal/preview/preview.go`.
+
+```sh
+python3 tools/art/premiere.py
+go test ./internal/preview/ ./web/ -run 'Premiere|Assets'
+```
+
 ## Previews of the pages
 
 `page_previews.py` draws the picture that a shared link to a page shows in WhatsApp, on LinkedIn and

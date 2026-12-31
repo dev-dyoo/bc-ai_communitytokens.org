@@ -59,7 +59,8 @@
   <div class="tag">
     <h3><a href="/showcase/{{.Name}}"><bdi>{{.Title}}</bdi></a></h3>
     <p class="line"><bdi>{{.Line}}</bdi>{{if .Pool}}<span class="visually-hidden">{{range .StripWords}} {{.}}{{end}}.</span>{{end}}</p>
-    <div class="till">
+    {{if .Premiere}}<a class="now-showing" href="{{.PremierePath}}">Premiere<span class="visually-hidden"> of <bdi>{{.Title}}</bdi></span></a>
+    {{end}}<div class="till">
       <p class="site"><span class="visually-hidden">Opens on another site: </span>{{template "host" .Site}}</p>
       {{if .Paid}}<p class="costs">Costs money</p>{{end}}
     </div>

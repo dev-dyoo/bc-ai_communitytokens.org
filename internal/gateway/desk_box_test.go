@@ -168,9 +168,9 @@ func TestAdminShowcaseFront(t *testing.T) {
 		e.clock.Advance(time.Minute)
 	}
 	day := func(n int) string { return e.clock.Now().UTC().AddDate(0, 0, n).Format("2 January 2006") }
-	wantText(t, "in front", e.mustAdmin("showcase-feature", "old-box"), "old-box stands in front until "+day(14)+"\n")
+	wantText(t, "in front", e.mustAdmin("showcase-feature", "old-box", "--no-premiere"), "old-box stands in front until "+day(14)+"\n")
 	e.clock.Advance(time.Minute)
-	wantText(t, "the big box", e.mustAdmin("showcase-feature", "mid-box", "--days", "7", "--big"), "mid-box stands in front until "+day(7)+", as the big box of the landing page\n")
+	wantText(t, "the big box", e.mustAdmin("showcase-feature", "mid-box", "--days", "7", "--big", "--no-premiere"), "mid-box stands in front until "+day(7)+", as the big box of the landing page\n")
 	if got := strings.Join(e.shelf("/showcase"), " "); got != "mid-box old-box new-box last-box" {
 		t.Errorf("the showcase has %q", got)
 	}

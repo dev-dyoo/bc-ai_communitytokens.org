@@ -303,7 +303,7 @@ func TestDeskHeaders(t *testing.T) {
 	t.Parallel()
 	e := newDeskEnv(t)
 	sent := e.sent(nil)
-	for path, frame := range map[string]string{"/": "'none'", "/e/" + sent.Revision: "'none'", "/register": "'none'", "/e/" + sent.Revision + "/view/phone": "'self'", "/e/" + sent.Revision + "/view/page": "'self'"} {
+	for path, frame := range map[string]string{"/": "'none'", "/e/" + sent.Revision: "'none'", "/register": "'none'", "/e/" + sent.Revision + "/view/phone": "'self'", "/e/" + sent.Revision + "/view/page": "'self'", "/e/" + sent.Revision + "/view/premiere": "'self'"} {
 		h := e.at("GET", path, nil).Header()
 		for name, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow", "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin"} {
 			if got := h.Get(name); got != want {
@@ -494,7 +494,7 @@ func TestDeskMakersWordsAreText(t *testing.T) {
 	t.Parallel()
 	e := newDeskEnv(t)
 	sent := e.sent(map[string]any{"title": `<script>alert(1)</script>`, "name": "odd", "by": `"><img src=x>`, "line": `</p><form action="/n/odd/remove">`, "made": "</details><b>x</b>"})
-	for _, p := range []string{"/", "/e/" + sent.Revision, "/e/" + sent.Revision + "/view/phone", "/e/" + sent.Revision + "/view/page"} {
+	for _, p := range []string{"/", "/e/" + sent.Revision, "/e/" + sent.Revision + "/view/phone", "/e/" + sent.Revision + "/view/page", "/e/" + sent.Revision + "/view/premiere"} {
 		raw := e.at("GET", p, nil).Body.String()
 		for _, bad := range []string{"<script>alert", "<img src=x>", "</p><form action", "</details><b>"} {
 			if strings.Contains(raw, bad) {

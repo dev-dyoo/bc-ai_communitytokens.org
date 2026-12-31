@@ -402,6 +402,11 @@ func TestVisitOverPages(t *testing.T) {
 func TestVisitEvents(t *testing.T) {
 	skipWithoutBrowser(t)
 	s, g := startVisits(t, googleScript)
+	shelf := &site{origin: s.origin, st: s.st, gw: s.gw}
+	for _, revision := range sendMade(t, shelf, dressedMakers(t)[1:2]) {
+		adminCommand(t, shelf, "showcase-approve", revision)
+	}
+	adminCommand(t, shelf, "showcase-feature", "quiet-water")
 	p := newTab(t, viewport{name: "visit-events", width: 1280, height: 900, scale: 1}, g.options()...)
 	want := func(names ...string) {
 		t.Helper()
@@ -444,7 +449,7 @@ func TestVisitEvents(t *testing.T) {
 	p.click("#try-public-ai")
 	want("key_opened", "key_made", "try_public_ai")
 
-	for path, button := range map[string]string{"/showcase": `.slot[data-entry="battlehorn"] a[target]`, "/showcase/battlehorn": ".plate .acts a[target]", "/showcase/box-fighters": "[data-play-here]"} {
+	for path, button := range map[string]string{"/showcase": `.slot[data-entry="battlehorn"] a[target]`, "/showcase/battlehorn": ".plate .acts a[target]", "/showcase/box-fighters": "[data-play-here]", "/showcase/quiet-water/premiere": ".premiere .go"} {
 		open(path)
 		eval[bool](p, "press "+button, `(() => { const el = document.querySelector(`+jsString(button)+`); el.addEventListener("click", (e) => e.preventDefault()); el.click(); return true; })()`)
 		want("game_opened")

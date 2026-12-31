@@ -46,7 +46,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.36"
+	Version  = "0.1.38"
 	Revision = "dev"
 )
 
@@ -745,22 +745,68 @@ func matchModelIndex(models []proto.Model, want string) int {
 	return -1
 }
 
+// whyLeftOut is why a model that Ollama passes on to another computer stays off the box (ADR 0103).
+const whyLeftOut = "Ollama's cloud models run on another computer, and your box shares models that run on this one."
+
+// printLeftOut tells the owner which models stay off the box, and why.
+func (e Env) printLeftOut(remote []string) {
+	if len(remote) > 0 {
+		e.printf("Left out %s: %s\n", strings.Join(remote, ", "), whyLeftOut)
+	}
+}
+
+// without is names less those in out.
+func without(names, out []string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return slices.Contains(out, n) })
+}
+
+// refuseRemote is the error for a --model that names a model d passes on to another computer, and
+// nil otherwise. Ollama answers for a cloud model before its list has it, so the name counts too.
+func refuseRemote(d engine.Detected, want string) error {
+	if d.Info.Name != proto.EngineOllama {
+		return nil
+	}
+	for _, name := range unservedPicks(want) {
+		if matchModelIndex(d.Models, name) >= 0 {
+			continue
+		}
+		if slices.Contains(d.Remote, name+":latest") {
+			name += ":latest"
+		}
+		if !slices.Contains(d.Remote, name) && !(engine.OllamaModel{Name: name}).Remote(d.Info.Version) {
+			continue
+		}
+		next := "Get a model that runs on this computer, then run this command again."
+		if len(d.Models) > 0 {
+			next = "Choose from: " + strings.Join(modelNames(d.Models), ", ")
+		}
+		return event.WithCode(event.CodeModelUnavailable, fmt.Errorf("%s stays off your box: %s %s", name, whyLeftOut, next))
+	}
+	return nil
+}
+
 // chooseEngine picks one engine when discovery finds more than one. When wantModel is set and
-// matches a model on one engine, that engine wins; with no terminal, an engine that currently has
-// a model loaded or serving wins; with a terminal, the producer chooses from the list.
+// matches a model on one engine, that engine wins; when Ollama passes it on and no engine runs it
+// here, it is refused. With no terminal, an engine that currently has a model loaded or serving
+// wins; with a terminal, the producer chooses from the list.
 func chooseEngine(env Env, found []engine.Detected, wantModel string) (engine.Detected, error) {
 	if len(found) == 0 {
 		return engine.Detected{}, errors.New("no engine found")
 	}
-	if len(found) == 1 {
-		return found[0], nil
-	}
-	if wantModel != "" && !strings.EqualFold(strings.TrimSpace(wantModel), "all") {
+	if wantModel != "" && !isAll(wantModel) {
 		for _, d := range found {
 			if _, err := resolveModelList(d.Info, d.Models, wantModel, false); err == nil {
 				return d, nil
 			}
 		}
+		for _, d := range found {
+			if err := refuseRemote(d, wantModel); err != nil {
+				return engine.Detected{}, err
+			}
+		}
+	}
+	if len(found) == 1 {
+		return found[0], nil
 	}
 	defIdx := 0
 	defEngine := found[0]
@@ -830,35 +876,31 @@ func allDigits(s string) bool {
 
 // detectEngine resolves the engine and model list for enroll and configure: env.EngineURL when
 // given (loopback port or IP only), otherwise every engine answering on the default loopback ports.
-func detectEngine(ctx context.Context, env Env, wantModel string) (proto.EngineInfo, []proto.Model, error) {
+func detectEngine(ctx context.Context, env Env, wantModel string) (engine.Detected, error) {
 	if env.EngineURL != "" {
 		base, err := normalizeEngineURL(env.EngineURL)
 		if err != nil {
-			return proto.EngineInfo{}, nil, event.WithCode(event.CodeEngineAddress, err)
+			return engine.Detected{}, event.WithCode(event.CodeEngineAddress, err)
 		}
-		info, models, err := engine.DetectAt(engine.WithKey(ctx, env.EngineKey), base)
+		d, err := engine.Look(engine.WithKey(ctx, env.EngineKey), base)
 		if err != nil {
-			return proto.EngineInfo{}, nil, event.WithCode(event.CodeEngineUnavailable, fmt.Errorf("%w: start Ollama, LM Studio, vLLM, llama.cpp's llama-server or another OpenAI-compatible server on this computer and run the command again", err))
+			return engine.Detected{}, event.WithCode(event.CodeEngineUnavailable, fmt.Errorf("%w: start Ollama, LM Studio, vLLM, llama.cpp's llama-server or another OpenAI-compatible server on this computer and run the command again", err))
 		}
-		return info, models, nil
+		return d, refuseRemote(d, wantModel)
 	}
 	if env.EngineKey != "" {
-		return proto.EngineInfo{}, nil, event.WithCode(event.CodeUsage,
+		return engine.Detected{}, event.WithCode(event.CodeUsage,
 			errors.New("an engine key goes only to the engine it is for: name that engine with --engine"))
 	}
 	found, err := engine.DetectAll(ctx)
 	if err != nil {
 		var none *engine.NoEngineError
 		if errors.As(err, &none) {
-			return proto.EngineInfo{}, nil, event.WithCode(event.CodeEngineUnavailable, err)
+			return engine.Detected{}, event.WithCode(event.CodeEngineUnavailable, err)
 		}
-		return proto.EngineInfo{}, nil, event.WithCode(event.CodeEngineUnavailable, fmt.Errorf("%w: start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again", err))
+		return engine.Detected{}, event.WithCode(event.CodeEngineUnavailable, fmt.Errorf("%w: start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again", err))
 	}
-	picked, err := chooseEngine(env, found, wantModel)
-	if err != nil {
-		return proto.EngineInfo{}, nil, err
-	}
-	return picked.Info, picked.Models, nil
+	return chooseEngine(env, found, wantModel)
 }
 
 // resolveModelList resolves a model specification ("name", "a,b", "all", or when allowNumbers is
@@ -995,10 +1037,11 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		env.printf("The supervisor's box token stays here: %s does not name %s as its server.\n", env.ConfigPath, server)
 	}
 
-	info, models, err := detectEngine(ctx, env, model)
+	found, err := detectEngine(ctx, env, model)
 	if err != nil {
 		return err
 	}
+	info, models := found.Info, found.Models
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return event.WithCode(event.CodeEngineAddress, err)
 	}
@@ -1015,6 +1058,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	env.printf("  %s\n", hardwareLine(hwInfo))
 	env.printf("Engine: %s\n", engineLine(info))
 	env.printf("%s\n", serverSideToolWarning)
+	env.printLeftOut(found.Remote)
 	var chosen []proto.Model
 	picks, shareAll := unservedPicks(model), isAll(model)
 	switch {
@@ -1145,10 +1189,11 @@ func Configure(ctx context.Context, env Env, model string) error {
 		return event.WithCode(event.CodeConfigInvalid,
 			fmt.Errorf("%s lacks a box, token or server: enroll again from %s", env.ConfigPath, enrollPage(cfg.Server)))
 	}
-	info, models, err := detectEngine(ctx, env, model)
+	found, err := detectEngine(ctx, env, model)
 	if err != nil {
 		return err
 	}
+	info, models := found.Info, found.Models
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return event.WithCode(event.CodeEngineAddress, err)
 	}
@@ -1166,6 +1211,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	env.printf("  %s\n", hardwareLine(hwInfo))
 	env.printf("Engine: %s\n", engineLine(info))
 	env.printf("%s\n", serverSideToolWarning)
+	env.printLeftOut(found.Remote)
 	if len(models) == 0 {
 		// Without --model the configured models stay; they are shared once the engine loads them.
 		if model != "" {
@@ -1174,7 +1220,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 		if cfg.ShareAll {
 			env.printf("%s\n", noModelServedAll(info))
 		} else {
-			env.printf("%s\n", noModelServed(info, cfg.Models))
+			env.printf("%s\n", noModelServed(info, without(cfg.Models, found.Remote)))
 		}
 	} else {
 		env.printf("Models:\n")
@@ -1323,30 +1369,33 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Box token: missing; enroll again or supply it with --token-stdin or --token-fd\n")
 	}
 	env.printf("API: %s\n", apiAddress(cfg.Server, cfg.Box))
+	var found engine.Detected
+	engineErr := checkEngineURL(cfg.EngineBaseURL)
+	badAddress := engineErr != nil
+	if !badAddress {
+		found, engineErr = engine.Look(ctx, strings.TrimSuffix(cfg.EngineBaseURL, "/"))
+	}
+	configured := without(cfg.Models, found.Remote)
 	for _, line := range shareSummaryLines(shareSummary{
-		Models:         cfg.Models,
+		Models:         configured,
 		AllowEndpoints: cfg.AllowEndpoints,
 		AllowTools:     cfg.AllowTools,
 		VouchedOnly:    cfg.VouchedOnly,
 	}, false) {
 		env.printf("%s\n", line)
 	}
-	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
-		env.printf("Engine: %v\n", err)
-	} else if info, models, err := engine.DetectAt(ctx, strings.TrimSuffix(cfg.EngineBaseURL, "/")); err != nil {
+	switch {
+	case badAddress:
+		env.printf("Engine: %v\n", engineErr)
+	case engineErr != nil:
 		env.printf("Engine: not answering at %s\n", cfg.EngineBaseURL)
-	} else {
-		var missing []string
-		for _, n := range cfg.Models {
-			if !slices.Contains(modelNames(models), n) {
-				missing = append(missing, n)
-			}
-		}
-		line := engineLine(info)
-		if len(missing) > 0 {
+	default:
+		line := engineLine(found.Info)
+		if missing := without(configured, modelNames(found.Models)); len(missing) > 0 {
 			line += "; missing " + strings.Join(missing, ", ")
 		}
 		env.printf("Engine: %s\n", line)
+		env.printLeftOut(found.Remote)
 	}
 	status, body, err := env.call(ctx, http.MethodGet, cfg.Server+"/api/boxes/"+url.PathEscape(cfg.Box), nil, nil)
 	switch {
@@ -1494,15 +1543,18 @@ func validBox(s string) bool {
 func (r *runner) prepare(ctx context.Context) error {
 	env, cfg := r.env, r.cfg
 	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
-	info, models, err := engine.DetectAt(engine.WithKey(ctx, env.EngineKey), base)
+	found, err := engine.Look(engine.WithKey(ctx, env.EngineKey), base)
 	if err != nil {
 		return event.WithCode(event.CodeEngineUnavailable, fmt.Errorf("%w: start the engine and run ct-agent run again", err))
 	}
+	info, models := found.Info, found.Models
+	r.sayLeftOut(found.Remote)
+	configured := without(cfg.Models, found.Remote)
 	info.BaseURL = base
 	client := engineClient(env.EngineKey)
 	var shared []proto.Model
 	numCtx := map[string]int{} // each model's own num_ctx parameter
-	for _, name := range sharedNames(cfg, modelNames(models)) {
+	for _, name := range without(sharedNames(cfg, modelNames(models)), found.Remote) {
 		i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == name })
 		if i < 0 {
 			env.printf("%s is not in %s at %s; it is not shared until it is back.\n", name, info.Name, base)
@@ -1519,12 +1571,12 @@ func (r *runner) prepare(ctx context.Context) error {
 	if cfg.ShareAll && len(shared) == 0 {
 		r.say("%s at %s serves no model yet; the box goes online with no models, and a rescan shares every model it serves once one loads",
 			info.Name, base)
-	} else if len(cfg.Models) == 0 && !cfg.ShareAll {
+	} else if len(configured) == 0 && !cfg.ShareAll {
 		r.say("%s names no model to share; the box goes online with no models: name them with ct-agent configure --model NAME",
 			env.ConfigPath)
 	} else if len(shared) == 0 { // run still serves, with no models, until a rescan finds one loaded
 		r.say("%s at %s has none of the shared models (%s); the box goes online with no models, and a rescan shares them once they load",
-			info.Name, base, strings.Join(cfg.Models, ", "))
+			info.Name, base, strings.Join(configured, ", "))
 	}
 	hwInfo, err := env.Hardware(ctx)
 	if err != nil {
@@ -1542,7 +1594,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		keep = shared[0].Name
 	}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, ollama: info.Name == proto.EngineOllama, v1Off: info.Name == proto.EngineOllama && atLeast(info.Version, 0, 12, 4), warm: keep, now: env.Now, allowTools: c.allowTools,
+		keepAlive: env.KeepAlive, ollama: info.Name == proto.EngineOllama, v1Off: info.Name == proto.EngineOllama && engine.AtLeast(info.Version, 0, 12, 4), warm: keep, now: env.Now, allowTools: c.allowTools,
 		endpoints: c.endpointSet(), say: r.say, keptAt: map[string]time.Time{}}
 	r.preload = keep
 	if old != nil {
@@ -1701,6 +1753,8 @@ type runner struct {
 	// listDown records that the last rescan could not read the engine's models; only the rescan
 	// loop of the one session at a time touches it.
 	listDown bool
+	// leftOut is the models the last read of Ollama's list gave to another computer (sayLeftOut).
+	leftOut []string
 	// preload is the model to load once the gateway welcomes the agent (warm.go): the first shared
 	// model, when Env.Preload is on. It is "" once the preload was sent, and when none is due; a
 	// later connection then preloads only when Ollama has no model loaded.
@@ -1719,6 +1773,15 @@ type runner struct {
 	goneAt     time.Time  // when a call or a rescan last failed to reach the engine
 	seenAt     time.Time  // when the engine last answered one
 	lastNotice string     // avoids repeating the same advisory notice across reconnects
+}
+
+// sayLeftOut says once which models Ollama passes on to another computer, and why they stay off
+// the box: a rescan names those the last read of the list did not have.
+func (r *runner) sayLeftOut(remote []string) {
+	if fresh := without(remote, r.leftOut); len(fresh) > 0 {
+		r.say("left out %s: %s", strings.Join(fresh, ", "), whyLeftOut)
+	}
+	r.leftOut = remote
 }
 
 // say prints one timestamped status line.
@@ -1909,7 +1972,7 @@ func sharedText(ms []proto.Model) string {
 // engine_detected, as calls do.
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
-	listed, err := r.listed(ctx, base)
+	listed, remote, err := r.listed(ctx, base)
 	at := time.Now()
 	if err != nil {
 		if !r.listDown { // once per outage, not on every tick
@@ -1932,6 +1995,8 @@ func (r *runner) rescan(ctx context.Context) bool {
 		r.say("rescan: the engine's models can be read again")
 		r.listDown = false
 	}
+	r.sayLeftOut(remote)
+	r.relay.withdraw(remote) // now, before the reads below: each of them may take seconds
 	card := r.currentCard()
 	old := card.Models
 	var contexts map[string]engine.Context
@@ -2029,10 +2094,12 @@ func sharedNames(cfg Config, served []string) []string {
 	return cfg.Models
 }
 
-// listed reads the model names the engine's /v1/models lists now, in its order. It gives up after
-// ShowWait: rescans run one at a time and a session waits for its last one, so an engine that takes
-// the request and never finishes the answer would stop every later rescan and hold up the reconnect.
-func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
+// listed reads the model names the engine lists now, in its order: from /v1/models, and on Ollama
+// from /api/tags, which alone marks the models Ollama passes on to another computer. Those go to
+// remote (ADR 0103). It gives up after ShowWait: rescans run one at a time and a session waits for
+// its last one, so an engine that takes the request and never finishes the answer would stop every
+// later rescan and hold up the reconnect.
+func (r *runner) listed(ctx context.Context, base string) (names, remote []string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, r.env.ShowWait)
 	defer cancel()
 	late := func(err error) error {
@@ -2041,33 +2108,48 @@ func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
 		}
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
+	path := "/v1/models"
+	if r.relay.ollama {
+		path = "/api/tags"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resp, err := r.relay.client.Do(req)
 	if err != nil {
-		return nil, late(err)
+		return nil, nil, late(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the engine answered %d", resp.StatusCode)
+		return nil, nil, fmt.Errorf("the engine answered %d", resp.StatusCode)
 	}
 	var list struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
+		Models []engine.OllamaModel `json:"models"` // Ollama's; llama-server sends one beside data
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&list); err != nil {
-		return nil, late(errors.New("the engine sent a model list ct-agent cannot read"))
+		return nil, nil, late(errors.New("the engine sent a model list ct-agent cannot read"))
 	}
-	var names []string
-	for _, d := range list.Data {
-		if !slices.Contains(names, d.ID) {
-			names = append(names, d.ID)
+	if !r.relay.ollama {
+		for _, d := range list.Data {
+			if !slices.Contains(names, d.ID) {
+				names = append(names, d.ID)
+			}
+		}
+		return names, nil, nil
+	}
+	version := r.currentCard().Engine.Version
+	for _, m := range list.Models {
+		if m.Remote(version) {
+			remote = append(remote, m.Name)
+		} else {
+			names = append(names, m.Name)
 		}
 	}
-	return names, nil
+	return names, remote, nil
 }
 
 // reason says in a few words why a connection ended.
@@ -2459,7 +2541,7 @@ type relay struct {
 	base       string
 	client     *http.Client
 	sharedMu   sync.RWMutex
-	shared     map[string]bool  // replaced whole by setShared, read through isShared
+	shared     map[string]bool  // replaced whole by setShared and withdraw, read through isShared
 	native     map[string]int   // model: the num_ctx its calls ask for; under sharedMu once run serves
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
@@ -2670,6 +2752,16 @@ func (rl *relay) setShared(models []proto.Model) {
 	rl.sharedMu.Lock()
 	rl.shared = m
 	rl.sharedMu.Unlock()
+}
+
+// withdraw takes names out of the shared set. Calls already past the check carry on.
+func (rl *relay) withdraw(names []string) {
+	rl.sharedMu.Lock()
+	defer rl.sharedMu.Unlock()
+	rl.shared = maps.Clone(rl.shared)
+	for _, n := range names {
+		delete(rl.shared, n)
+	}
 }
 
 // nativeCtx reports whether model's chats go through Ollama's native chat, and the num_ctx they ask

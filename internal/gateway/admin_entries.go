@@ -439,6 +439,9 @@ func writeQueued(b *strings.Builder, e, live store.ShowcaseEntry, k store.Key) {
 	}
 	field("by", by)
 	check("by")
+	if with := cleanEntryLine(e.CreatedWith); with != "" {
+		field("with", with)
+	}
 	if made := cleanEntryText(e.Made); made != "" {
 		for i, line := range strings.Split(made, "\n") {
 			switch {

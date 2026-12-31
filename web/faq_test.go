@@ -425,3 +425,18 @@ func TestFAQPictures(t *testing.T) {
 		t.Errorf("the pictures weigh %d bytes", total)
 	}
 }
+
+// TestFAQOnCloudModels (ADR 0103): whoever asks how to share a computer reads which models stay out, and how to switch
+// Ollama's cloud models off.
+func TestFAQOnCloudModels(t *testing.T) {
+	text := asRead(question(t, "join"))
+	for _, want := range []string{
+		"Your box shares models that run on your computer. Ollama's cloud models run on another one, so our program leaves them out and tells you.",
+		"To switch them off in Ollama as well, set OLLAMA_NO_CLOUD=1 and restart Ollama.",
+		"Ollama's own FAQ shows how on a Mac, on Linux and on Windows.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("#join lacks %q", want)
+		}
+	}
+}

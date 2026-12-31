@@ -288,6 +288,15 @@
   overflow-wrap: anywhere;
 }
 
+/* The way to the entry's premiere */
+.to-premiere {
+  grid-column: 1 / -1;
+}
+
+.to-premiere .btn {
+  min-height: 2.75rem;
+}
+
 /* The links beside the main one, each with the name of the site that it opens */
 .extras {
   grid-column: 1 / -1;

@@ -300,7 +300,7 @@ func TestDeskWalk(t *testing.T) {
 			p.snap("home", "")
 			p.snap("home-whole", "main")
 
-			// One entry, seen in each of its three ways.
+			// One entry, seen in each of its four ways.
 			path := "/e/" + revisions[1]
 			openDesk(p, deskAt(s, path))
 			frameReady(p)
@@ -310,13 +310,21 @@ func TestDeskWalk(t *testing.T) {
 			for _, off := range eval[[]string](p, "the answers", `[...document.querySelectorAll(innerWidth < 800 ? ".yes .btn" : ".decide .btn")].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > innerHeight || r.top < 0 || r.left < 0 || r.right > innerWidth; }).map((e) => e.textContent.trim())`) {
 				t.Errorf("%s runs off the screen", off)
 			}
-			for _, view := range []string{"laptop", "page"} {
+			for _, view := range []string{"laptop", "page", "premiere"} {
 				p.click(`.views [value="` + view + `"]`)
-				frameReady(p)
+				if view == "premiere" {
+					deskFrameShows(p, ".marquee h1")
+				} else {
+					frameReady(p)
+				}
 				p.snap("view-"+view, ".stage-win")
 				if over := eval[string](p, "the laptop's page in its window", `(() => { const v = document.querySelector("#view").getBoundingClientRect(), f = document.querySelector("#stage").getBoundingClientRect(); return f.right > v.right + 1 || f.left < v.left - 1 || f.bottom < v.bottom - 2 ? f.left + " to " + f.right + " in " + v.left + " to " + v.right : ""; })()`); over != "" {
 					t.Errorf("the frame is wider than its window: %s", over)
 				}
+			}
+			if eval[bool](p, "the title under the views", `(() => { const range = document.createRange(), v = document.querySelector(".views").getBoundingClientRect(); range.selectNodeContents(document.querySelector("#stage-title"));
+				return [...range.getClientRects()].some((r) => r.right > v.left && r.left < v.right && r.bottom > v.top + 1 && r.top < v.bottom - 1); })()`) {
+				t.Error("the views lie on the title of their window")
 			}
 			p.click(`.views [value="phone"]`)
 			frameReady(p)
@@ -367,11 +375,31 @@ func TestDeskWalk(t *testing.T) {
 			p.snap("approved", "")
 			p.snap("approved-whole", "main")
 
+			if !eval[bool](p, "the tick", `document.querySelector('input[name="premiere"]').checked`) {
+				t.Error("the tick for a premiere is off at the start")
+			}
 			p.click(`input[name="big"]`)
 			p.click(`form[action$="/front"] button`)
 			p.wait("in front", `document.querySelector("#front-title").textContent === "It stands in front"`, 10*time.Second)
 			settleDesk(p)
+			deskFaults(t, p, "the entry in front")
 			p.snap("in-front", `section[aria-labelledby="front-title"]`)
+
+			// The same press opened it with a premiere, whose link stands above the entry's and goes to the clipboard.
+			p.snap("premiere", `section[aria-labelledby="premiere-title"]`)
+			link := p.text("#premiere")
+			if !strings.HasSuffix(link, "/showcase/quiet-water/premiere") || !eval[bool](p, "the order", `document.querySelector("#premiere").getBoundingClientRect().top < document.querySelector("#share").getBoundingClientRect().top`) {
+				t.Errorf("the premiere's link is %q, or stands below the entry's", link)
+			}
+			eval[bool](p, "a clipboard", `(() => { navigator.clipboard.writeText = (text) => { window.__copied = text; return Promise.resolve(); }; return true; })()`)
+			p.click(`[data-copy="premiere"]`)
+			p.wait("the link in the clipboard", `window.__copied === document.querySelector("#premiere").textContent && document.querySelector('[data-copy="premiere"]').textContent === "Copied"`, 5*time.Second)
+			p.click(`form[action$="/premiere-end"] button`)
+			p.wait("no premiere", `document.querySelector("#premiere") === null && !document.querySelector('input[name="premiere"]').checked`, 10*time.Second)
+			if e := must2(t)(s.st.LiveShowcaseEntry(t.Context(), "quiet-water")); !e.Premiere.IsZero() || e.Front.Since.IsZero() {
+				t.Errorf("after the end of the premiere: %v, in front %+v", e.Premiere, e.Front)
+			}
+			settleDesk(p)
 			p.click(`form[action$="/remove"] button`)
 			p.wait("taken down", `document.querySelector("#after-title")?.textContent === "Taken down"`, 10*time.Second)
 			settleDesk(p)
@@ -478,7 +506,7 @@ func TestDeskFirstScreen(t *testing.T) {
 				}
 				got := eval[[]string](p, "the words on the first screen", deskWords)
 				got = slices.DeleteFunc(got, func(w string) bool { // a taller phone has room for a row more
-					return size[1] == 844 && slices.Contains([]string{"Phone", "Laptop", "Its page"}, w)
+					return size[1] == 844 && slices.Contains([]string{"Phone", "Laptop", "Its page", "Premiere"}, w)
 				})
 				if size[0] == 320 && c.name == "change" {
 					continue // the warnings fill it

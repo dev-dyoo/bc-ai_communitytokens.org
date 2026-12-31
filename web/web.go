@@ -5,6 +5,7 @@
 // the pictures that a shared link shows in img/preview (preview.go, ADR 0080),
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
 // the shop that they stand in and the reception desk of /sysop (sysop.go, ADR 0089), the figures of the computers in img/figures (ADR 0083),
+// the premiere of a creation, a cinema (premiere_page.go, ADR 0101),
 // the page for a wrong address (lost.go, ADR 0092) with its shop in img/alley,
 // the questions that everybody asks (faq.go, ADR 0095) with a picture for each in img/faq,
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
@@ -67,6 +68,9 @@ import (
 
 // Security.
 //go:embed security.js security.css img/papers/stone.webp img/papers/bars.webp img/papers/lantern.webp
+
+// The premiere of a creation.
+//go:embed premiere.js premiere.css
 
 // What a wrong address gets (lost.go).
 //go:embed lost.css img/alley/shop.webp img/alley/boards.webp img/alley/tubes.webp

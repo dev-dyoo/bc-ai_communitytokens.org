@@ -86,8 +86,12 @@ func (rl *relay) refresh(ctx context.Context, model string) {
 // ask sends Ollama POST /api/generate with model and the keep-alive and no prompt, within wait,
 // and prints one line with the model's name: done when Ollama answers 200, else that asking it to
 // do what failed. It reports false, and prints nothing, when ctx ended first: a stop or a dropped
-// connection cut the call short.
+// connection cut the call short. A model a rescan withdrew gets no such call: Ollama may pass it on
+// to another computer now (ADR 0103).
 func (rl *relay) ask(ctx context.Context, model string, wait time.Duration, what, done string) bool {
+	if !rl.isShared(model) {
+		return false
+	}
 	status, err := rl.askToKeep(ctx, model, wait)
 	switch {
 	case err != nil && ctx.Err() != nil:

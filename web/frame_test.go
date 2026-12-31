@@ -107,8 +107,8 @@ func TestFrame(t *testing.T) {
 		here := page.find(func(n *node) bool { return n.attr["aria-current"] == "page" })
 		want := 1
 		switch file {
-		case "entry.html", "lost.html":
-			want = 0 // the menu has no line for one entry, and none for a wrong address
+		case "entry.html", "premiere.html", "lost.html":
+			want = 0 // the menu has no line for one entry and its premiere, and none for a wrong address
 		case "donate.html", "sysop.html":
 			want = 2 // the head keeps the two for giving and for help on every page
 		}

@@ -131,6 +131,12 @@ data-most, data-bytes and data-pixels are the gateway's own limits, which TestAd
             <p class="bad" id="add-by-bad" hidden></p>
           </div>
           <div class="field">
+            <label for="add-created">Created with <span class="maybe">(if you like)</span></label><span class="count" aria-hidden="true"></span>
+            <input id="add-created" type="text" dir="auto" autocomplete="off" enterkeyhint="next" aria-describedby="add-created-hint add-created-bad" data-most="60">
+            <p class="hint" id="add-created-hint">Tools, programs or materials, in your own words. If we open your work with a premiere, a small show of its own, they stand there.</p>
+            <p class="bad" id="add-created-bad" hidden></p>
+          </div>
+          <div class="field">
             <label for="add-made"><span data-says="made">How it was made</span> <span class="maybe">(if you like)</span></label><span class="count" aria-hidden="true"></span>
             <textarea id="add-made" rows="3" dir="auto" aria-describedby="add-made-bad" data-most="2000"></textarea>
             <p class="bad" id="add-made-bad" hidden></p>
@@ -233,6 +239,7 @@ data-most, data-bytes and data-pixels are the gateway's own limits, which TestAd
             <button type="button" class="btn" data-do="change">Change it</button>
             <button type="button" class="btn" data-do="remove">Take it down</button>
             <a class="btn" data-do="look">See its page</a>
+            <a class="btn" data-do="premiere" hidden>See its premiere</a>
           </div>
           <div class="sure" hidden>
             <p></p>

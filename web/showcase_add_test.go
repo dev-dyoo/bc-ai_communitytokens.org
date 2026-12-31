@@ -75,7 +75,7 @@ func TestAddForm(t *testing.T) {
 		}
 	}
 	if want := []string{"add-game", "add-app", "add-book", "add-blog", "add-music", "add-film", "add-art", "add-interactive", "add-other", "add-link", "add-name", "add-slug", "add-line", "add-picture",
-		"add-by", "add-made", "add-trailer", "add-shop", "add-pool", "add-paid", "add-key", "add-notice", "add-accept", "yours-key"}; !slices.Equal(fields, want) {
+		"add-by", "add-created", "add-made", "add-trailer", "add-shop", "add-pool", "add-paid", "add-key", "add-notice", "add-accept", "yours-key"}; !slices.Equal(fields, want) {
 		t.Errorf("the fields are %q, want %q", fields, want)
 	}
 	for _, group := range add.find(func(n *node) bool { return n.attr["role"] == "radiogroup" }) {

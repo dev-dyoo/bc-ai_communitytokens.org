@@ -97,7 +97,7 @@ drains it with Ctrl-Break. Closing the console, logging off and shutting down st
 var runAgent = agent.Run
 
 // defaultRescanEvery is how often run reads the engine's models when --rescan-every is left out: a
-// model loaded or unloaded shows on the box within it, for one loopback read of /v1/models.
+// model loaded or unloaded shows on the box within it, for one loopback read of the model list.
 const defaultRescanEvery = 30 * time.Second
 
 // enrollAgent enrolls this computer; tests stand in for it.
@@ -197,7 +197,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if cmd == "enroll" || cmd == "configure" {
 		fs.StringVar(engineURL, "engine", "", "local loopback `port or URL` on 127.0.0.1 or ::1 (for example 8080 or http://127.0.0.1:8080)")
-		fs.Func("model", "the `model` (or comma-separated models, or all: every model the engine serves, now and later) to share; may be repeated; without it ct-agent lists the engine's models and asks", func(v string) error {
+		fs.Func("model", "the `model` (or comma-separated models, or all: every model the engine runs on this computer, now and later) to share; Ollama's cloud models stay out, since they run on another computer; may be repeated; without it ct-agent lists the engine's models and asks", func(v string) error {
 			models = append(models, v)
 			return nil
 		})

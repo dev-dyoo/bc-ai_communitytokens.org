@@ -248,7 +248,7 @@ func TestKindsAnAuthor(t *testing.T) {
 			p.click("#add-next")
 			p.onStep(2)
 			labels := eval[[]string](p, "the labels", `[...document.querySelectorAll('[data-step="2"] label')].filter((l) => l.checkVisibility()).map((l) => l.innerText.trim())`)
-			if want := []string{"Title of the book or series", "Short description", "Cover", "Author", "How it was written (if you like)", "Link to a trailer (if you like)", "Link to buy or read it (if you like)",
+			if want := []string{"Title of the book or series", "Short description", "Cover", "Author", "Created with (if you like)", "How it was written (if you like)", "Link to a trailer (if you like)", "Link to buy or read it (if you like)",
 				"Community computers helped to write it", "It costs money"}; !slices.Equal(labels, want) {
 				t.Errorf("the second step asks for %q, want %q", labels, want)
 			}
@@ -258,6 +258,7 @@ func TestKindsAnAuthor(t *testing.T) {
 			p.fill("#add-name", "The Salt Road")
 			p.fill("#add-line", "Two sisters walk to the sea.")
 			p.fill("#add-by", "Ada Moss")
+			p.fill("#add-created", "A pencil and Scrivener")
 			p.choosePicture(pictureFile(t, "salt.png", 900, 1200))
 			p.wait("the cover", `document.querySelector("#add-box canvas").checkVisibility()`, 5*time.Second)
 			p.fill("#add-trailer", "not a link")
@@ -321,13 +322,13 @@ func TestKindsAnAuthor(t *testing.T) {
 				t.Fatalf("the queue has %d entries, %v", len(queue), err)
 			}
 			e := queue[0]
-			if got, want := []string{e.Kind, e.Title, e.By, e.Address, e.Trailer, e.Shop}, []string{"book", "The Salt Road", "Ada Moss", "https://ada-moss.example.org/", "https://video.example.org/salt", "https://books.example.com/salt"}; !slices.Equal(got, want) {
+			if got, want := []string{e.Kind, e.Title, e.By, e.Address, e.CreatedWith, e.Trailer, e.Shop}, []string{"book", "The Salt Road", "Ada Moss", "https://ada-moss.example.org/", "A pencil and Scrivener", "https://video.example.org/salt", "https://books.example.com/salt"}; !slices.Equal(got, want) {
 				t.Errorf("the queue has %q, want %q", got, want)
 			}
 			// A change opens as a book again, with both links.
 			p.click(`[data-do="change"]`)
 			p.onStep(1)
-			if got := eval[[]string](p, "the form", `["add-trailer", "add-shop"].map((id) => document.getElementById(id).value).concat(document.querySelector('[name="kind"]:checked').value)`); !slices.Equal(got, []string{e.Trailer, e.Shop, "book"}) {
+			if got := eval[[]string](p, "the form", `["add-created", "add-trailer", "add-shop"].map((id) => document.getElementById(id).value).concat(document.querySelector('[name="kind"]:checked').value)`); !slices.Equal(got, []string{e.CreatedWith, e.Trailer, e.Shop, "book"}) {
 				t.Errorf("the form opens with %q", got)
 			}
 			reads("change")

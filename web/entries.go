@@ -95,6 +95,9 @@ type Entry struct {
 	Dressed    int
 	Front, Big bool
 
+	// Premiere says that a sign or a button leads to the entry's premiere (premiere_page.go).
+	Premiere bool
+
 	// Trailer and Shop are two more links on another maker's own site or on somebody else's, empty where there
 	// is none.
 	Trailer, Shop string
@@ -194,6 +197,9 @@ func (e Entry) CoverSet() string {
 	}
 	return strings.Join(set, ", ")
 }
+
+// PremierePath is the address of the entry's premiere.
+func (e Entry) PremierePath() string { return "/showcase/" + e.Name + "/premiere" }
 
 // SmallCover is the address of another maker's cover at half its size. The gateway gives covers an address
 // that ends in the version, as in /cover?v=rev_1.

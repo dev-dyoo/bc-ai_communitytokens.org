@@ -21,6 +21,7 @@ const (
 	maxEntryLine    = 140
 	maxEntryBy      = 60
 	maxEntryMade    = 2000
+	maxEntryWith    = 60
 	maxEntryAddress = 300
 	maxEntryName    = 40
 	maxEntryMarks   = 4 // accents and vowel signs on one letter: Hebrew and Thai use up to three
@@ -32,17 +33,18 @@ const (
 
 // entryInput is what a maker sends, beside the cover and the tick.
 type entryInput struct {
-	Kind    string `json:"kind"` // the word of a category (web.Kinds)
-	Name    string `json:"name"` // the entry's name in its address; empty makes one from the title
-	Title   string `json:"title"`
-	Line    string `json:"line"`
-	Address string `json:"address"`
-	By      string `json:"by"`
-	Made    string `json:"made"`
-	Pool    bool   `json:"pool"` // the maker says that it calls community computers
-	Paid    bool   `json:"paid"`
-	Trailer string `json:"trailer"` // two more links, for the categories that have them
-	Shop    string `json:"shop"`
+	Kind        string `json:"kind"` // the word of a category (web.Kinds)
+	Name        string `json:"name"` // the entry's name in its address; empty makes one from the title
+	Title       string `json:"title"`
+	Line        string `json:"line"`
+	Address     string `json:"address"`
+	By          string `json:"by"`
+	Made        string `json:"made"`
+	CreatedWith string `json:"created_with"` // the tools, programs or materials, in the maker's words
+	Pool        bool   `json:"pool"`         // the maker says that it calls community computers
+	Paid        bool   `json:"paid"`
+	Trailer     string `json:"trailer"` // two more links, for the categories that have them
+	Shop        string `json:"shop"`
 
 	Domain string `json:"-"` // the gateway's own domain, set by the gateway
 }
@@ -81,6 +83,12 @@ func cleanEntry(in entryInput) (store.ShowcaseEntry, error) {
 	e.Made = cleanEntryText(in.Made)
 	if n := utf8.RuneCountInString(e.Made); n > maxEntryMade {
 		return store.ShowcaseEntry{}, fmt.Errorf("made must be %d characters or fewer: this text has %d", maxEntryMade, n)
+	}
+	if with := cleanEntryLine(in.CreatedWith); strings.ContainsFunc(with, drawsGlyph) { // the maker may leave it out
+		e.CreatedWith = with
+	}
+	if n := utf8.RuneCountInString(e.CreatedWith); n > maxEntryWith {
+		return store.ShowcaseEntry{}, fmt.Errorf("created_with must be %d characters or fewer: this one has %d", maxEntryWith, n)
 	}
 	if claimsUs(e.Title) {
 		return store.ShowcaseEntry{}, errors.New("title must not claim to be Community Tokens or the Economy of Wisdom Foundation")

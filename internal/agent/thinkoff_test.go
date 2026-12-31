@@ -240,8 +240,8 @@ func TestAtLeast(t *testing.T) {
 		"0.12.4": true, "0.12.10": true, "0.13.0": true, "0.40.21": true, "1.0.0": true, "0.13.0-rc1": true,
 		"0.12.3": false, "0.9.0": false, "0.9.99": false, "": false, "dev": false, "0.12": false, "0.12.x": false,
 	} {
-		if got := atLeast(v, 0, 12, 4); got != want {
-			t.Errorf("atLeast(%q, 0, 12, 4) = %v", v, got)
+		if got := engine.AtLeast(v, 0, 12, 4); got != want {
+			t.Errorf("engine.AtLeast(%q, 0, 12, 4) = %v", v, got)
 		}
 	}
 }

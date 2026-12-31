@@ -34,7 +34,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -1070,23 +1069,4 @@ func effortOff(raw []byte, body map[string]json.RawMessage) []byte {
 		return raw
 	}
 	return b
-}
-
-// atLeast reports whether version, as an engine names its release, is major.minor.patch or later.
-// It is false for a version it cannot read.
-func atLeast(version string, major, minor, patch int) bool {
-	version, _, _ = strings.Cut(version, "-") // a release candidate counts as its release
-	var got [3]int
-	parts := strings.Split(version, ".")
-	if len(parts) != len(got) {
-		return false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return false
-		}
-		got[i] = n
-	}
-	return slices.Compare(got[:], []int{major, minor, patch}) >= 0
 }

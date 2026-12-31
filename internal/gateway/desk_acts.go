@@ -26,8 +26,9 @@ type stewardStore interface {
 	RemoveShowcaseEntry(ctx context.Context, name, keyID string, at time.Time) error
 	SetShowcaseLook(ctx context.Context, revision string, l store.ShowcaseLook) error
 	ShowcaseLookOf(ctx context.Context, revision string) (store.ShowcaseLook, error)
-	FeatureShowcaseEntry(ctx context.Context, name string, f store.ShowcaseFront) error
+	FeatureShowcaseEntry(ctx context.Context, name string, f store.ShowcaseFront, premiere bool) error
 	UnfeatureShowcaseEntry(ctx context.Context, name string) error
+	EndShowcasePremiere(ctx context.Context, name string) error
 	ShowcaseUndos(ctx context.Context, at time.Time) ([]store.ShowcaseUndo, error)
 	UndoShowcaseDecision(ctx context.Context, name string, at time.Time) (store.ShowcaseUndo, error)
 	ForgetShowcaseUndo(ctx context.Context, name string) error
@@ -204,20 +205,25 @@ func (s steward) undoOf(ctx context.Context, name string) (store.ShowcaseUndo, e
 // defaultFront is how long an entry stands in front when the steward names no other time.
 const defaultFront = 14
 
-// front puts a live entry in front for so many days, 0 for until the steward stops it.
-func (s steward) front(ctx context.Context, name string, days int, big bool) (store.ShowcaseFront, error) {
+// front puts a live entry in front for so many days, 0 for until the steward stops it. With premiere the same
+// press opens it with one, and an entry that has one keeps it either way.
+func (s steward) front(ctx context.Context, name string, days int, big, premiere bool) (store.ShowcaseFront, error) {
 	f := store.ShowcaseFront{Since: s.now().UTC(), Big: big}
 	if days > 0 {
 		f.Until = f.Since.AddDate(0, 0, days)
 	}
 	live, err := s.st.LiveShowcaseEntry(ctx, name)
 	if err == nil {
-		err = s.st.FeatureShowcaseEntry(ctx, name, f)
+		err = s.st.FeatureShowcaseEntry(ctx, name, f, premiere)
 	}
 	if err != nil {
 		return f, err
 	}
-	return f, s.did(ctx, live.Revision, "in front")
+	err = s.did(ctx, live.Revision, "in front")
+	if err == nil && premiere && live.Premiere.IsZero() {
+		err = s.did(ctx, live.Revision, "premiere")
+	}
+	return f, err
 }
 
 func (s steward) unfront(ctx context.Context, name string) error {
@@ -229,6 +235,23 @@ func (s steward) unfront(ctx context.Context, name string) error {
 		return err
 	}
 	return s.did(ctx, live.Revision, "not in front")
+}
+
+var errNoPremiere = errors.New("the entry has no premiere")
+
+// endPremiere takes the premiere of a live entry away, and leaves its place in front. errNoPremiere when it has
+// none.
+func (s steward) endPremiere(ctx context.Context, name string) error {
+	live, err := s.st.LiveShowcaseEntry(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := s.st.EndShowcasePremiere(ctx, name); errors.Is(err, store.ErrNoRows) {
+		return errNoPremiere
+	} else if err != nil {
+		return err
+	}
+	return s.did(ctx, live.Revision, "premiere ended")
 }
 
 func (s steward) undo(ctx context.Context, name string) (store.ShowcaseUndo, error) {

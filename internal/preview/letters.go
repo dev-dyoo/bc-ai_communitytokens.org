@@ -1,6 +1,7 @@
 package preview
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"image/draw"
@@ -107,6 +108,7 @@ const (
 type lettering struct {
 	face  font.Face
 	heavy int // thirds of a dot by which each letter is widened, for a title on a picture
+	least int // the fewest pixels in a dot that largest goes down to, 3 when 0
 	seen  map[rune]glyph
 }
 
@@ -250,14 +252,14 @@ func (t title) edge() int  { return max(2, t.dot/3) }
 func (t title) depth() int { return max(2, t.dot*2/5) }
 
 // largest letters s as large as the room allows, in at most four lines: from dot pixels in a dot down to
-// three. It breaks a word only when the smallest letters leave no other way.
+// l.least. It breaks a word only when the smallest letters leave no other way.
 func (l *lettering) largest(s string, room image.Point, dot int) title {
 	above, below := 0, 0
 	for _, r := range s {
 		g := l.glyph(r)
 		above, below = max(above, g.top), max(below, g.h-g.top)
 	}
-	const least = 3
+	least := cmp.Or(l.least, 3)
 	t := title{from: l, above: above, below: below, step: above + below + 2*third}
 	for t.dot = max(dot, least); ; t.dot-- {
 		pad := 2*t.edge() + t.depth()
@@ -320,40 +322,48 @@ func (c ramp) at(part float64, x, y int) color.RGBA {
 	return c.bottom
 }
 
-// draw letters the title with its upper left corner at p.
-func (t title) draw(to *image.RGBA, p image.Point, c ramp) {
-	each := func(paint func(cell image.Rectangle, row int)) {
-		for i, line := range t.lines {
-			x, in := 0, t.edge()
-			if t.middle > 0 {
-				in = (t.middle - t.from.width(line)*t.dot/third) / 2
+// each calls paint with the place of each piece of a letter, for the title with its upper left corner at p, and the
+// row of thirds that it stands in.
+func (t title) each(p image.Point, paint func(cell image.Rectangle, row int)) {
+	for i, line := range t.lines {
+		x, in := 0, t.edge()
+		if t.middle > 0 {
+			in = (t.middle - t.from.width(line)*t.dot/third) / 2
+		}
+		for _, r := range line {
+			if r == ' ' {
+				x += wordGap - letterGap
+				continue
 			}
-			for _, r := range line {
-				if r == ' ' {
-					x += wordGap - letterGap
-					continue
-				}
-				g := t.from.glyph(r)
-				for gy := range g.h {
-					for gx := range g.w {
-						if g.ink[gy*g.w+gx] {
-							row := t.above - g.top + gy
-							y := i*t.step + row
-							cell := image.Rect((x+gx)*t.dot/third, y*t.dot/third, (x+gx+1)*t.dot/third, (y+1)*t.dot/third)
-							paint(cell.Add(p).Add(image.Pt(in, t.edge())), row)
-						}
+			g := t.from.glyph(r)
+			for gy := range g.h {
+				for gx := range g.w {
+					if g.ink[gy*g.w+gx] {
+						row := t.above - g.top + gy
+						y := i*t.step + row
+						cell := image.Rect((x+gx)*t.dot/third, y*t.dot/third, (x+gx+1)*t.dot/third, (y+1)*t.dot/third)
+						paint(cell.Add(p).Add(image.Pt(in, t.edge())), row)
 					}
 				}
-				x += g.w + letterGap
 			}
+			x += g.w + letterGap
 		}
 	}
-	each(func(cell image.Rectangle, _ int) {
+}
+
+// flat letters the title in one colour, without an edge.
+func (t title) flat(to *image.RGBA, p image.Point, c color.RGBA) {
+	t.each(p, func(cell image.Rectangle, _ int) { fill(to, cell, c) })
+}
+
+// draw letters the title with its upper left corner at p.
+func (t title) draw(to *image.RGBA, p image.Point, c ramp) {
+	t.each(p, func(cell image.Rectangle, _ int) {
 		cell.Max.Y += t.depth()
 		fill(to, cell.Inset(-t.edge()), ink)
 	})
-	each(func(cell image.Rectangle, _ int) { fill(to, cell.Add(image.Pt(0, t.depth())), c.side) })
-	each(func(cell image.Rectangle, row int) {
+	t.each(p, func(cell image.Rectangle, _ int) { fill(to, cell.Add(image.Pt(0, t.depth())), c.side) })
+	t.each(p, func(cell image.Rectangle, row int) {
 		const grain = 2
 		for y := cell.Min.Y; y < cell.Max.Y; y++ {
 			// Accents over a capital and tails under the line take the colours of its ends.

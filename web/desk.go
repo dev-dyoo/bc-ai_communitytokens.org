@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	_ "embed"
 	"html/template"
 	"regexp"
@@ -131,7 +130,7 @@ type DeskEntry struct {
 	DeskFrame
 	Entry    Entry // as the shelf shows it, dressed with the values of the form
 	Revision string
-	View     string // phone, laptop or page
+	View     string // the Name of one of Views
 	Trying   bool   // the address holds values for the box
 	Rules    string // the address of the Community Rules
 	Query    string // the values of the form, for the addresses of the frame
@@ -149,6 +148,7 @@ type DeskEntry struct {
 
 	// The three links, spelled out in ASCII. The last two are empty where the maker gave none.
 	Address, Trailer, Shop string
+	CreatedWith            string // what the maker used, in the maker's words; empty when they left it out
 
 	// Of a live entry, and of one that has its answer now.
 	Action string // where the form of the box goes
@@ -159,6 +159,8 @@ type DeskEntry struct {
 	Big    string // whose place the big box takes
 	Full   bool   // as many stand in front as may
 
+	Premiere string // the link of its premiere, empty while it has none
+
 	State, Reason string // of a version that waits no longer
 }
 
@@ -167,7 +169,7 @@ type DeskView struct{ Name, Label string }
 
 // Views are the ways to look at the box.
 func (DeskEntry) Views() []DeskView {
-	return []DeskView{{"phone", "Phone"}, {"laptop", "Laptop"}, {"page", "Its page"}}
+	return []DeskView{{"phone", "Phone"}, {"laptop", "Laptop"}, {"page", "Its page"}, {"premiere", "Premiere"}}
 }
 
 // Here is the address of the page itself.
@@ -248,7 +250,7 @@ type DeskInvite struct {
 func DeskPage(name string, data any) []byte { return fillFrom(deskPages(), "desk-"+name, data) }
 
 // deskScripts are the scripts of the site's own pages. The desk shows those pages without them.
-var deskScripts = regexp.MustCompile(`<script src="[^"]*" defer></script>\n?`)
+var deskScripts = regexp.MustCompile(`<script src="[^"]*"(?: defer)?></script>\n?`)
 
 // DeskShelf is the shelf with one maker's box on it, and ours beside it.
 func DeskShelf(e Entry) []byte {
@@ -260,12 +262,23 @@ func DeskShelf(e Entry) []byte {
 
 // DeskEntryPage is the entry's own page on the showcase as visitors would see it.
 func DeskEntryPage(e Entry) []byte {
-	page := deskScripts.ReplaceAll(EntryPage(EntryHead{Guest: true, Kind: e.Kind, Verb: e.Verb, Title: e.Title, Line: e.Line, Body: EntryBody(e)}), nil)
-	return bytes.ReplaceAll(page, []byte(" autofocus"), nil)
+	return stillPage(EntryPage(EntryHead{Guest: true, Kind: e.Kind, Verb: e.Verb, Title: e.Title, Line: e.Line, Body: EntryBody(e)}))
+}
+
+// DeskPremierePage is a premiere as it stands at the end of its opening, which takes the script that the desk leaves out.
+func DeskPremierePage(p Premiere) []byte { return stillPage(PremierePage(p)) }
+
+// takesFocus is a tag of our markup with autofocus among its attributes. A maker's words stand between tags or in
+// quotes, so the same word there is none.
+var takesFocus = regexp.MustCompile(`(<[a-z][a-z0-9]*(?:\s+[a-z-]+(?:="[^"]*")?)*?)\s+autofocus([\s>])`)
+
+// stillPage is a page of the site for a frame that runs no script and takes no focus.
+func stillPage(page []byte) []byte {
+	return takesFocus.ReplaceAll(deskScripts.ReplaceAll(page, nil), []byte("$1$2"))
 }
 
 // deskShares are the files of the site that the desk's pages use, beside its pictures and fonts.
-var deskShares = []string{"/frame.css", "/showcase.css", "/entries.css", "/entry.css"}
+var deskShares = []string{"/frame.css", "/showcase.css", "/entries.css", "/entry.css", "/premiere.css"}
 
 // DeskShares reports whether the desk serves that file of the site.
 func DeskShares(path string) bool { return slices.Contains(deskShares, path) }

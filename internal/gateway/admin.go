@@ -113,9 +113,11 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
                            dress a version's box: the title in moonlight, sunset, steel, gold or leaf, or none for a picture that has it,
                            the side in one of 48 colours, the picture up to 160 per cent closer; without values it prints the ones that hold
   showcase-box REVISION    write the dressed front of a version's box to standard output, for a file: showcase-box REVISION > box.png
-  showcase-feature NAME [--days N | --until-stopped] [--big]
-                           put an entry first of the makers' boxes, for 14 days unless you say; --big gives it the landing page's first place
-  showcase-unfeature NAME  put it back in its own place
+  showcase-feature NAME [--days N | --until-stopped] [--big] [--no-premiere]
+                           put an entry first of the makers' boxes, for 14 days unless you say; --big gives it the landing page's first place;
+                           it opens with a premiere, a page with a link of its own to share, unless --no-premiere says otherwise
+  showcase-unfeature NAME  put it back in its own place; its premiere stays
+  showcase-premiere-end NAME  end an entry's premiere; its link leads to the entry's page from then on
   showcase-undo NAME       take back the last decision on an entry, for 30 minutes and until its maker sends another version
   showcase-forget NAME     delete what the last decision on an entry dropped, before the 30 minutes are over
   desk-code LABEL          make a code for one new passkey of the steward's desk and print it; it works for 10 minutes. LABEL says whose or which
@@ -800,7 +802,7 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		return adminTools(ctx, st, cmd, rest, out, now)
 	case "showcase-queue", "showcase-picture", "showcase-approve", "showcase-ask", "showcase-decline", "showcase-decline-key", "showcase-remove":
 		return adminEntries(ctx, st, cmd, rest, out, now)
-	case "showcase-dress", "showcase-box", "showcase-feature", "showcase-unfeature", "showcase-undo", "showcase-forget",
+	case "showcase-dress", "showcase-box", "showcase-feature", "showcase-unfeature", "showcase-premiere-end", "showcase-undo", "showcase-forget",
 		"desk-code", "desk-passkeys", "desk-passkey-remove", "desk-close", "desk-log":
 		return adminDesk(ctx, st, cmd, rest, out, now)
 	default:

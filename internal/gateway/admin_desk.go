@@ -21,7 +21,7 @@ func terminal(st *store.Store, now func() time.Time) steward {
 
 const (
 	dressForms = "takes REVISION or NAME, and any of --letters moonlight|sunset|steel|gold|leaf|none, --place top|foot, --side 1 to 48, --closer 100 to 160, --at X,Y with each from 0 to 100"
-	frontForms = "takes NAME, and --days 1 to 365 or --until-stopped, and --big for the first place of the landing page"
+	frontForms = "takes NAME, and --days 1 to 365 or --until-stopped, --big for the first place of the landing page, and --no-premiere to open it without one"
 )
 
 // adminDesk runs the commands that dress a maker's box, put it in front, take a decision back and read who
@@ -54,7 +54,11 @@ func adminDesk(ctx context.Context, st *store.Store, cmd string, rest []string, 
 		}
 		return adminBox(ctx, s, revision, out)
 	case "showcase-feature":
-		line, err := adminFront(ctx, s, rest)
+		origin, err := st.Setting(ctx, settingSiteOrigin)
+		if err != nil {
+			return err
+		}
+		line, err := adminFront(ctx, s, rest, origin)
 		if err != nil {
 			return err
 		}
@@ -70,6 +74,20 @@ func adminDesk(ctx context.Context, st *store.Store, cmd string, rest []string, 
 			return err
 		}
 		return say("%s stands in its own place again\n", name)
+	case "showcase-premiere-end":
+		name, err := one("the entry's NAME")
+		if err != nil {
+			return err
+		}
+		switch err := s.endPremiere(ctx, name); {
+		case errors.Is(err, store.ErrNoRows):
+			return fmt.Errorf("no entry %s is live", name)
+		case errors.Is(err, errNoPremiere):
+			return fmt.Errorf("%s has no premiere", name)
+		case err != nil:
+			return err
+		}
+		return say("the premiere of %s is over; its link leads to the entry's page\n", name)
 	case "showcase-undo":
 		name, err := one("the entry's NAME")
 		if err != nil {
@@ -344,13 +362,17 @@ func adminBox(ctx context.Context, s steward, revision string, out io.Writer) er
 	return nil
 }
 
-func adminFront(ctx context.Context, s steward, rest []string) (string, error) {
+// adminFront puts an entry in front as showcase-feature's arguments say, and names its premiere under origin,
+// the site's address.
+func adminFront(ctx context.Context, s steward, rest []string, origin string) (string, error) {
 	bad := fmt.Errorf("showcase-feature %s\n%s", frontForms, AdminUsage)
-	name, days, timed, big := "", defaultFront, false, false
+	name, days, timed, big, premiere := "", defaultFront, false, false, true
 	for i := 0; i < len(rest); i++ {
 		switch word := strings.TrimSpace(rest[i]); {
 		case word == "--big" && !big:
 			big = true
+		case word == "--no-premiere" && premiere:
+			premiere = false
 		case word == "--until-stopped" && !timed:
 			days, timed = 0, true
 		case word == "--days" && !timed && i+1 < len(rest):
@@ -369,7 +391,7 @@ func adminFront(ctx context.Context, s steward, rest []string) (string, error) {
 	if name == "" {
 		return "", bad
 	}
-	f, err := s.front(ctx, name, days, big)
+	f, err := s.front(ctx, name, days, big, premiere)
 	switch {
 	case errors.Is(err, store.ErrNoRows):
 		return "", fmt.Errorf("no entry %s is live", name)
@@ -385,5 +407,11 @@ func adminFront(ctx context.Context, s steward, rest []string) (string, error) {
 	if big {
 		line += ", as the big box of the landing page"
 	}
-	return line + "\n", nil
+	line += "\n"
+	if e, err := s.st.LiveShowcaseEntry(ctx, name); err != nil {
+		return "", fmt.Errorf("it is done, and its premiere could not be looked up: %w", err)
+	} else if !e.Premiere.IsZero() {
+		line += "its premiere is at " + origin + premierePath(name) + "\n"
+	}
+	return line, nil
 }

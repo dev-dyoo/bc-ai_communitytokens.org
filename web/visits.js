@@ -20,7 +20,7 @@
   // The presses that count by themselves. The pages' scripts tell of the rest, by CT.visit in common.js.
   const PRESSES = [
     ["try_public_ai", '#try-public-ai, #get-an-api-key a[href="/messenger"]:not(#key-messenger)'],
-    ["game_opened", ".slot[data-entry] a[target], .plate .acts a[target], [data-play-here]"],
+    ["game_opened", ".slot[data-entry] a[target], .plate .acts a[target], .premiere .go, [data-play-here]"],
   ];
 
   // A browser that asks sites to leave its owner alone gets no frame.

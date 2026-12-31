@@ -263,27 +263,39 @@ func makerPreviewPath(e store.ShowcaseEntry) string {
 	return "/showcase/" + e.Name + "/preview.png?v=" + makerKey(e)
 }
 
+// liveToDraw reads the live entry that a picture is about. It answers and says false where there is none.
+func (g *Gateway) liveToDraw(w http.ResponseWriter, r *http.Request) (store.ShowcaseEntry, bool) {
+	if g.Site == nil || !g.ShowcaseEntries {
+		http.NotFound(w, r)
+		return store.ShowcaseEntry{}, false
+	}
+	e, err := g.st.LiveShowcaseEntry(context.WithoutCancel(r.Context()), r.PathValue("name"))
+	switch {
+	case errors.Is(err, store.ErrNoRows):
+		http.NotFound(w, r)
+	case err != nil:
+		g.hub.logf("preview: an entry cannot be read: %v", err)
+		http.Error(w, "this picture cannot be drawn now", http.StatusInternalServerError)
+	}
+	return e, err == nil
+}
+
+// shownCover is the front of a live entry's box: the maker's picture as the steward dressed it.
+func shownCover(e store.ShowcaseEntry) []byte {
+	if e.Look.ID != "" {
+		return e.Look.Cover
+	}
+	return e.Cover
+}
+
 // makerPreview serves the picture of a live entry that a maker sent. Our own games have theirs in
 // web/img/showcase.
 func (g *Gateway) makerPreview(w http.ResponseWriter, r *http.Request) {
-	if g.Site == nil || !g.ShowcaseEntries {
-		http.NotFound(w, r)
+	e, ok := g.liveToDraw(w, r)
+	if !ok {
 		return
 	}
-	e, err := g.st.LiveShowcaseEntry(context.WithoutCancel(r.Context()), r.PathValue("name"))
-	if errors.Is(err, store.ErrNoRows) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		g.hub.logf("preview: an entry cannot be read: %v", err)
-		http.Error(w, "this picture cannot be drawn now", http.StatusInternalServerError)
-		return
-	}
-	box := preview.Box{Entry: e.Name, Title: e.Title, Line: e.Line, Cover: e.Cover, Pool: e.Pool, Strip: makerStrip(e), Pages: hasPages(e), Framed: inFrame(e)}
-	if e.Look.ID != "" {
-		box.Cover = e.Look.Cover
-	}
+	box := preview.Box{Entry: e.Name, Title: e.Title, Line: e.Line, Cover: shownCover(e), Pool: e.Pool, Strip: makerStrip(e), Pages: hasPages(e), Framed: inFrame(e)}
 	box.Side, box.Ink = makerEntry(e).BoxColours()
 	g.serveDrawn(w, r, makerKey(e), box.PNG)
 }

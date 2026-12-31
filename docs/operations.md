@@ -594,7 +594,8 @@ deploy/admin.sh showcase-picture REVISION > cover.png
 
 Then open the address in a private window, with no key and no account in it, and
 play, read, watch or listen. Open the `trailer` and the `shop` too, where the queue
-has them. The gateway never opened any of them. Check that:
+has them. The gateway never opened any of them. `with` is what the maker used, in
+their words, and is there when they gave it. Check that:
 
 - it is what the title, the line, the picture and the category say, and the two
   other links lead where their names say;
@@ -693,8 +694,9 @@ and ask its maker to send it again.
 
 `https://steward.communitytokens.org` shows what waits, as visitors would see it, and
 decides on it: approve, ask for a change, decline, or take it down. **Undo** takes any of
-these four back for 30 minutes (ADR 0090). It also dresses the box and puts it in front.
-Those two have no Undo: dress it again, or press **Stop it**. A passkey opens the desk.
+these four back for 30 minutes (ADR 0090). It also dresses the box, puts it in front and
+opens it with a premiere. Those have no Undo: dress it again, or press **Stop it** or
+**End the premiere**. A passkey opens the desk.
 The hub alone has it, since the hub alone takes entries.
 
 ### Setting it up, once
@@ -766,6 +768,16 @@ waits after a day gets one reminder.
 - **Put it in front:** the entry stands first of the makers' boxes on the landing page
   and the Showcase, for 14 days unless you choose another time. Three may stand
   there at once. As the big box it takes the landing page's first place.
+- **Open it with a premiere:** a tick beside the place in front, on from the start, so the
+  same press does both. The premiere is a page of its own at `/showcase/NAME/premiere`.
+  **Premiere**, beside **Its page** under the box, shows how it will look at the end of its
+  opening. While the entry stands in front, a sign on its box leads visitors there.
+  After the press its link stands on the entry's page of the desk, with **Copy** and
+  **Share**. It works as long as the entry is on the shelf, also after the time in front
+  is over or you pressed **Stop it**. **End the premiere** takes it away, and the link then
+  leads to the entry's page. An entry that is taken down loses its premiere once Undo is over;
+  Undo brings both back. For an entry that stands in front without one, set the tick and
+  press **Change it**.
 - **Undo** lasts 30 minutes, and takes back the answer that the page shows. It ends sooner
   when the maker sends another version. When another device decided again since, the desk
   says so. **Forget it now** deletes a declined picture at once.
@@ -777,7 +789,9 @@ deploy/admin.sh showcase-dress REVISION --letters gold --place foot --side 7 --c
 deploy/admin.sh showcase-box REVISION > box.png
 deploy/admin.sh showcase-feature NAME --days 7
 deploy/admin.sh showcase-feature NAME --big
+deploy/admin.sh showcase-feature NAME --no-premiere
 deploy/admin.sh showcase-unfeature NAME
+deploy/admin.sh showcase-premiere-end NAME
 deploy/admin.sh showcase-undo NAME
 deploy/admin.sh showcase-forget NAME
 ```
@@ -814,6 +828,12 @@ topic has none.
 **After a rollback** to a release from before the desk, mails and desk are gone until the
 next deploy, boxes show the makers' plain pictures, and `showcase-queue` shows what
 waits. The next deploy brings all of it back, with a mail for what came meanwhile.
+
+**After a rollback** to a release from before the premieres, their links answer 404 until the
+next deploy, which brings back those of the entries that are still live. Entries keep what
+their makers created them with, and the older release shows it nowhere. An entry that the older
+release took down and approved again has its old premiere after the next deploy: press
+**End the premiere** if it is to have none.
 
 ## Counting visits
 

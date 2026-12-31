@@ -1,6 +1,9 @@
 package web
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // The shelves of the showcase, by the words that its tabs and its addresses (?show=) use.
 const (
@@ -135,6 +138,19 @@ func (k Kind) Sign() string {
 		return "look"
 	}
 	return "play"
+}
+
+// Billed is what the board of a premiere says before the maker's name (premiere_page.go), with the article of the
+// category: "A game by", "An app by", "Music by".
+func (k Kind) Billed() string {
+	switch called := strings.ToLower(k.Called); {
+	case k.Word == "music":
+		return k.Called + " by"
+	case strings.ContainsRune("aeiou", rune(called[0])):
+		return "An " + called + " by"
+	default:
+		return "A " + called + " by"
+	}
 }
 
 // Whole says that the front shows all of the maker's picture, on a soft copy of itself where the shape is

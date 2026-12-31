@@ -10,6 +10,10 @@ Amended 2026-12-26: on LM Studio a rescan also sends a context that changed
 Amended 2026-12-29: a model a rescan shares gets the thinking setting start-up
 reads, on Ollama too (#338).
 
+Amended 2026-12-30: on Ollama a rescan reads `/api/tags` in place of
+`/v1/models`, and withdraws a model that turns out to be a cloud model
+(ADR 0103).
+
 ## Context
 
 `ct-agent run` reads the engine's models once, when it starts. It shares the

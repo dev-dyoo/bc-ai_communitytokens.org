@@ -240,6 +240,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /showcase", g.showcaseShelves)
 	m.HandleFunc("GET /showcase/{name}", g.showcaseEntry)
 	m.HandleFunc("GET /showcase/{name}/preview.png", g.makerPreview)
+	m.HandleFunc("GET /showcase/{name}/premiere", g.premiere)
+	m.HandleFunc("GET /showcase/{name}/premiere.png", g.premierePreview)
 	m.HandleFunc("GET /hero/{box}", g.heroPage)
 	m.HandleFunc("GET /hero/{box}/preview.png", g.heroPreview)
 	m.HandleFunc("GET /messenger", g.messenger)

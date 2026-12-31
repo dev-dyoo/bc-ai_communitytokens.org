@@ -178,7 +178,8 @@ func TestPageKeepsToCSP(t *testing.T) {
 		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
 			"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "localStorage", "sessionStorage",
 			"document.cookie", "http://", "https://", "indexedDB"} {
-			if name == "frame.js" && bad == "localStorage" { // it remembers the pause of motion: TestShowcaseRemembersPause
+			// The one remembers the pause of motion, and the other asks for it: TestShowcaseRemembersPause, TestPremiereStartsBeforeThePaint.
+			if (name == "frame.js" || name == "premiere.js") && bad == "localStorage" {
 				continue
 			}
 			if strings.Contains(js, bad) {
@@ -276,7 +277,8 @@ func TestAssetsEmbedded(t *testing.T) {
 		refs = append(refs, p.Picture)
 	}
 	for _, k := range Kinds() { // the pages draw these for each category, on the makers' entries too
-		refs = append(refs, "/img/showcase/icon-"+k.Word+".svg", "/img/showcase/icon-"+k.Sign()+".svg", "/img/showcase/icon-"+k.Sign()+"-lime.svg")
+		refs = append(refs, "/img/showcase/icon-"+k.Word+".svg", "/img/showcase/icon-"+k.Sign()+".svg", "/img/showcase/icon-"+k.Sign()+"-lime.svg",
+			"/img/showcase/premiere-sign-"+k.Word+".webp")
 	}
 	for _, e := range Entries() { // the showcase draws these from entries.json
 		refs = append(refs, e.pictures()...)

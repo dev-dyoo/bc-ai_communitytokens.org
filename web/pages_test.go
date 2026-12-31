@@ -95,6 +95,11 @@ var sitePages = []sitePage{
 		scripts: "common.js presence.js frame.js letter.js sysop.js window-buttons.js",
 		windows: 1,
 	},
+	{ // the premiere of Box Fighters stands for those of all entries
+		file:    "premiere.html",
+		path:    "/showcase/box-fighters/premiere",
+		scripts: "premiere.js! common.js presence.js frame.js window-buttons.js",
+	},
 	{ // what the gateway writes for a wrong address, under the status 404
 		file:    "lost.html",
 		path:    lostPath,
@@ -151,6 +156,8 @@ func read(t *testing.T, name string) string {
 		t.Fatal(err)
 	case name == "entry.html":
 		return boxFightersPage(t)
+	case name == "premiere.html":
+		return boxFightersPremiere(t)
 	case name == "lost.html":
 		return string(LostPage(firstSite, nil))
 	}
@@ -210,11 +217,11 @@ func siteScripts() []string {
 
 // TestSitePages: the tests know every page of the site, and each table entry is a page.
 func TestSitePages(t *testing.T) {
-	if n := len(allPages(t)); n != len(pagePaths())+2 { // and the page of an entry, and the one for a wrong address
-		t.Errorf("sitePages has %d pages, and the site %d", n, len(pagePaths())+2)
+	if n := len(allPages(t)); n != len(pagePaths())+3 { // and the page of an entry, its premiere, and the one for a wrong address
+		t.Errorf("sitePages has %d pages, and the site %d", n, len(pagePaths())+3)
 	}
 	for _, p := range sitePages {
-		if p.file != "index.html" && p.file != "entry.html" && p.file != "lost.html" && pagePath(p.file) != p.path {
+		if p.file != "index.html" && p.file != "entry.html" && p.file != "premiere.html" && p.file != "lost.html" && pagePath(p.file) != p.path {
 			t.Errorf("%s stands at %s", p.file, p.path)
 		}
 		if path.Ext(p.file) != ".html" {

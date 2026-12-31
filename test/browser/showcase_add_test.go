@@ -355,6 +355,7 @@ func TestAddYoursSends(t *testing.T) {
 	p.typeInto("#add-name", odd)
 	p.typeInto("#add-line", "Grow moss.")
 	p.fill("#add-by", "Ada <i>")
+	p.fill("#add-created", "Godot & <i>two</i> brushes")
 	p.fill("#add-made", "One evening.\n\nTwo mornings.")
 	p.click(`label[for="add-pool"]`)
 	p.choosePicture(pictureFile(t, "wide.jpg", 2400, 1200))
@@ -387,8 +388,8 @@ func TestAddYoursSends(t *testing.T) {
 		t.Fatalf("%d entries arrived, want one", len(es))
 	}
 	e := es[0]
-	got := []string{e.Kind, e.Title, e.Line, e.Address, e.By, e.Made, e.State, fmt.Sprint(e.ClaimsPool, e.Paid)}
-	if want := []string{"game", odd, "Grow moss.", "https://moss.example.org/play?a=1", "Ada <i>", "One evening.\n\nTwo mornings.", "waiting", "true false"}; !slices.Equal(got, want) {
+	got := []string{e.Kind, e.Title, e.Line, e.Address, e.By, e.CreatedWith, e.Made, e.State, fmt.Sprint(e.ClaimsPool, e.Paid)}
+	if want := []string{"game", odd, "Grow moss.", "https://moss.example.org/play?a=1", "Ada <i>", "Godot & <i>two</i> brushes", "One evening.\n\nTwo mornings.", "waiting", "true false"}; !slices.Equal(got, want) {
 		t.Errorf("the queue has %q, want %q", got, want)
 	}
 	if want := []string{odd + " | Waiting: We have your link and will open it. | Change it, Take it down"}; !slices.Equal(yoursList(p), want) {
@@ -796,7 +797,7 @@ func TestAddYoursByKeyboard(t *testing.T) {
 	on("add-link")
 	keys("https://moss.example.org/\r")
 	p.onStep(2)
-	for _, id := range []string{"add-name", "add-line", "add-picture", "add-by", "add-made", "add-pool", "add-paid", "add-sent", "add-back", "add-next"} {
+	for _, id := range []string{"add-name", "add-line", "add-picture", "add-by", "add-created", "add-made", "add-pool", "add-paid", "add-sent", "add-back", "add-next"} {
 		keys("\t")
 		on(id)
 	}
@@ -809,8 +810,8 @@ func TestAddYoursByKeyboard(t *testing.T) {
 	eval[bool](p, "back to the picture", `(document.getElementById("add-picture").focus(), true)`)
 	keys("\tAda")
 	p.enter() // to the next field, and from a tick to the next step
-	on("add-made")
-	keys("\t\t")
+	on("add-created")
+	keys("\t\t\t")
 	on("add-paid")
 	keys("\r")
 	p.onStep(3)
@@ -844,8 +845,9 @@ func TestAddYoursOddWords(t *testing.T) {
 		p.wait("the picture", `document.querySelector("#add-box canvas").checkVisibility()`, 5*time.Second)
 		p.fill("#add-by", strings.Repeat("🦎", 60))
 		p.fill("#add-line", strings.Repeat("Щ", 141))
+		p.fill("#add-created", strings.Repeat("Ю", 61))
 		p.fill("#add-name", vp.name[len(vp.name)-4:]+strings.Repeat("W", 56))
-		if got := eval[[]string](p, "the counts", `["add-name", "add-line", "add-by", "add-made"].map((id) => document.getElementById(id).closest(".field").querySelector(".count").textContent)`); !slices.Equal(got, []string{"60 of 60", "141 of 140", "60 of 60", ""}) {
+		if got := eval[[]string](p, "the counts", `["add-name", "add-line", "add-by", "add-created", "add-made"].map((id) => document.getElementById(id).closest(".field").querySelector(".count").textContent)`); !slices.Equal(got, []string{"60 of 60", "141 of 140", "60 of 60", "61 of 60", ""}) {
 			t.Errorf("the counts are %q", got)
 		}
 		p.click("#add-next")
@@ -862,6 +864,9 @@ func TestAddYoursOddWords(t *testing.T) {
 		p.snap("long-title", "")
 		p.fill("#add-line", "Moss.")
 		p.choosePicture(pictureFile(t, "moss.png", 720, 960))
+		p.click("#add-next")
+		p.untilFault("add-created|true|This line must be 60 characters or fewer. This has 61.|")
+		p.fill("#add-created", strings.Repeat("Ю", 60))
 		p.click("#add-next")
 		p.onStep(3)
 		p.fill("#add-key", key)

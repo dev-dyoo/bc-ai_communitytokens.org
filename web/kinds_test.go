@@ -232,3 +232,18 @@ func TestKeyNotice(t *testing.T) {
 		}
 	}
 }
+
+// TestKindsOnTheBoard: the board of a premiere says what a work of each category is before its maker's name, with
+// its article. Nobody but the maker of a game or an app reads the word for one there.
+func TestKindsOnTheBoard(t *testing.T) {
+	want := map[string]string{"game": "A game by", "app": "An app by", "book": "A book by", "blog": "A publication by", "music": "Music by",
+		"film": "A film by", "art": "An artwork by", "interactive": "An interactive experience by", "other": "A creative project by"}
+	for _, k := range Kinds() {
+		if got := k.Billed(); got != want[k.Word] {
+			t.Errorf("%s: the board says %q, want %q", k.Word, got, want[k.Word])
+		}
+	}
+	if len(want) != len(Kinds()) {
+		t.Errorf("the site has %d categories, and the test knows %d", len(Kinds()), len(want))
+	}
+}

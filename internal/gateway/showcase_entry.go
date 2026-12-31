@@ -74,6 +74,7 @@ func (g *Gateway) shelf(live []store.ShowcaseEntry) web.Shelf {
 		m := makerEntry(e)
 		m.Front = e.Front.At(now)
 		m.Big = m.Front && e.Front.Big
+		m.Premiere = m.Front && m.Premiere // the sign is for the time in front, and the address for longer
 		s.Makers = append(s.Makers, m)
 	}
 	return s
@@ -101,7 +102,8 @@ func (g *Gateway) showcaseAdd() web.Add {
 // makerEntry is a maker's live entry as the pages show it.
 func makerEntry(e store.ShowcaseEntry) web.Entry {
 	out := web.Entry{Guest: true, Name: e.Name, Kind: e.Kind, Title: e.Title, Line: e.Line, Address: e.Address, By: e.By,
-		Verb: web.KindOf(e.Kind).Verb, Pool: e.Pool, Paid: e.Paid, Trailer: e.Trailer, Shop: e.Shop, Cover: entryCoverPath(e), Dressed: e.Look.Side}
+		Verb: web.KindOf(e.Kind).Verb, Pool: e.Pool, Paid: e.Paid, Trailer: e.Trailer, Shop: e.Shop, Cover: entryCoverPath(e), Dressed: e.Look.Side,
+		Premiere: !e.Premiere.IsZero()}
 	if e.Made != "" {
 		out.Made = strings.Split(e.Made, "\n\n")
 	}
@@ -120,23 +122,31 @@ func (g *Gateway) showcaseEntry(w http.ResponseWriter, r *http.Request) {
 		serveWritten(w, r, web.EntryPage(e.Head(g.baseURL())))
 		return
 	}
-	if !g.ShowcaseEntries {
-		g.notFound(w, r)
-		return
-	}
-	live, err := g.st.LiveShowcaseEntry(context.WithoutCancel(r.Context()), r.PathValue("name"))
-	switch {
-	case errors.Is(err, store.ErrNoRows):
-		g.notFound(w, r)
-		return
-	case err != nil:
-		g.hub.logf("showcase: an entry cannot be read: %v", err)
-		http.Error(w, "this page cannot be read now: try again in a moment", http.StatusInternalServerError)
+	live, ok := g.liveForPage(w, r)
+	if !ok {
 		return
 	}
 	e := makerEntry(live)
 	serveWritten(w, r, web.EntryPage(web.EntryHead{Guest: true, Kind: e.Kind, Verb: e.Verb, Title: e.Title, Line: e.Line, URL: g.baseURL() + "/showcase/" + e.Name,
 		Image: g.baseURL() + makerPreviewPath(live), ImageW: preview.W, ImageH: preview.H, Body: web.EntryBody(e)}))
+}
+
+// liveForPage reads the live entry that a page is about. Where there is none, or this gateway takes no entries, it
+// answers with the page that tells the visitor so, and says false.
+func (g *Gateway) liveForPage(w http.ResponseWriter, r *http.Request) (store.ShowcaseEntry, bool) {
+	if !g.ShowcaseEntries {
+		g.notFound(w, r)
+		return store.ShowcaseEntry{}, false
+	}
+	e, err := g.st.LiveShowcaseEntry(context.WithoutCancel(r.Context()), r.PathValue("name"))
+	switch {
+	case errors.Is(err, store.ErrNoRows):
+		g.notFound(w, r)
+	case err != nil:
+		g.hub.logf("showcase: an entry cannot be read: %v", err)
+		http.Error(w, "this page cannot be read now: try again in a moment", http.StatusInternalServerError)
+	}
+	return e, err == nil
 }
 
 // gzips keeps gzip's writers from one page to the next, since each takes most of a megabyte.

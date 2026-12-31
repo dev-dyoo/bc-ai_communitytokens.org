@@ -133,7 +133,8 @@ func TestAddYoursEnterGoesOn(t *testing.T) {
 	enter("Moss Garden", "add-line")
 	enter("Grow moss.", "add-picture")
 	eval[bool](p, "past the picture", `(document.getElementById("add-by").focus(), true)`)
-	enter("Ada", "add-made")
+	enter("Ada", "add-created")
+	enter("Two brushes", "add-made")
 	enter("One evening.", "add-made") // a text of several lines
 	if got := eval[string](p, "the text", `document.getElementById("add-made").value`); got != "One evening.\n" {
 		t.Errorf("Enter in the text about how it was made leaves %q", got)

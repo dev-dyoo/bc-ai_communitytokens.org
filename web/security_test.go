@@ -90,6 +90,9 @@ func TestSecurityPageCopy(t *testing.T) {
 		"NSFC",
 		// Q3: exact prompt-handling wording, ledger fields, Showcase, Co-Create rooms, /browser-node CSP & Cache Storage
 		"The gateway reads each call to check limits and pass it on. It keeps counts and timings, and stores no prompt or answer text. The owner of the computer that answers can read your prompt.",
+		// Q3: models that run on another computer (ADR 0103)
+		"From version 0.1.38 on, ct-agent leaves out Ollama's cloud models, which run on another computer.",
+		"Other model programs may pass a call on to another computer with no mark that we can see.",
 		"6-character",
 		"Showcase",
 		"45 minutes",
@@ -106,7 +109,9 @@ func TestSecurityPageCopy(t *testing.T) {
 		"its picture goes within 30 minutes and its text 30 days later",
 		"The steward can take an answer back in that time.",
 		"When you change it or take it down yourself, its picture goes at once.",
-		"An email tells the steward what you typed, but for how you made it. It goes through Amazon's email service.",
+		"An email tells the steward what you typed, but for how you made it and what you created it with. It goes through Amazon's email service.",
+		"everyone can see the words, the picture, the name of who made it and what they created it with",
+		"The steward may also open it with a premiere: one more page with the same words and picture, at an address to share.",
 		"when you leave the page, also one that it made for you",
 		"the buttons open the maker's own site and the two others that you may add, each in a new tab",
 		"One that we send back to you stays, with its picture, until you change it or take it down, or we decline it.",

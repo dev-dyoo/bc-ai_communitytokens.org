@@ -146,6 +146,7 @@ func (d *desk) routes() {
 		"POST /n/{name}/dress":          d.dressLive,
 		"POST /n/{name}/front":          d.front,
 		"POST /n/{name}/unfront":        d.unfront,
+		"POST /n/{name}/premiere-end":   d.endPremiere,
 		"POST /n/{name}/remove":         d.remove,
 		"POST /n/{name}/undo":           d.undo,
 		"POST /n/{name}/forget":         d.forget,
@@ -625,8 +626,8 @@ func boxed(e store.ShowcaseEntry, dress preview.Dress) web.Entry {
 	return out
 }
 
-// view serves what the frame shows: the shelf with the box on it, or the entry's own page, written by the
-// templates of the showcase. It runs no script, and its links lead nowhere.
+// view serves what the frame shows: the shelf with the box on it, the entry's own page, or its premiere as it stands
+// at the end of the opening, written by the templates of the showcase. It runs no script, and its links lead nowhere.
 func (d *desk) view(w http.ResponseWriter, r *http.Request, s steward) {
 	e, dress, ok := d.boxes(w, r, s)
 	if !ok {
@@ -639,6 +640,10 @@ func (d *desk) view(w http.ResponseWriter, r *http.Request, s steward) {
 		page(w, http.StatusOK, web.DeskShelf(shown))
 	case "page":
 		page(w, http.StatusOK, web.DeskEntryPage(shown))
+	case "premiere":
+		p := premiereOf(e, d.site)
+		p.Cover = shown.Cover
+		page(w, http.StatusOK, web.DeskPremierePage(p))
 	default:
 		http.NotFound(w, r)
 	}
@@ -656,8 +661,8 @@ func (d *desk) about(ctx context.Context, s steward, e store.ShowcaseEntry, try 
 		dress, trying = have.Dress, false
 	}
 	p := web.DeskEntry{Entry: boxed(e, dress), Revision: e.Revision, View: try.Get("view"), Query: dressQuery(dress), Trying: trying,
-		Rules: d.site + rulesPath, Sent: deskTime(e.SentAt, d.now()), Address: asciiAddress(e.Address), Trailer: asciiAddress(e.Trailer), Shop: asciiAddress(e.Shop)}
-	if p.View != "laptop" && p.View != "page" {
+		Rules: d.site + rulesPath, Sent: deskTime(e.SentAt, d.now()), Address: asciiAddress(e.Address), Trailer: asciiAddress(e.Trailer), Shop: asciiAddress(e.Shop), CreatedWith: e.CreatedWith}
+	if !slices.ContainsFunc(p.Views(), func(v web.DeskView) bool { return v.Name == p.View }) {
 		p.View = "phone"
 	}
 	m, _, err := image.Decode(bytes.NewReader(e.Cover))
@@ -755,6 +760,7 @@ func entryChanges(live, e store.ShowcaseEntry) []web.DeskChange {
 	money := map[bool]string{true: "Money", false: "Free"}
 	var out []web.DeskChange
 	for _, c := range []web.DeskChange{{What: "Title", Was: live.Title, Now: e.Title}, {What: "Line", Was: live.Line, Now: e.Line}, {What: "By", Was: live.By, Now: e.By},
+		{What: "Created with", Was: live.CreatedWith, Now: e.CreatedWith},
 		{What: "Address", Was: asciiAddress(live.Address), Now: asciiAddress(e.Address)},
 		{What: "Trailer", Was: asciiAddress(live.Trailer), Now: asciiAddress(e.Trailer)}, {What: "Shop", Was: asciiAddress(live.Shop), Now: asciiAddress(e.Shop)}, {What: "Costs", Was: money[live.Paid], Now: money[e.Paid]},
 		{What: "Kind", Was: web.KindOf(live.Kind).Spoken(), Now: web.KindOf(e.Kind).Spoken()}, {What: "Made", Was: live.Made, Now: e.Made}} {
@@ -879,6 +885,9 @@ func (d *desk) live(w http.ResponseWriter, r *http.Request, s steward) {
 	}
 	p.DeskFrame = d.frame(ctx, e.Title)
 	p.Action, p.Share, p.Sent = "/n/"+e.Name+"/dress", d.site+"/showcase/"+e.Name, strings.TrimPrefix(deskTime(e.DecidedAt, now), "on ")
+	if !e.Premiere.IsZero() {
+		p.Premiere = d.site + premierePath(e.Name)
+	}
 	p.Big = web.Entries()[0].Title
 	if p.Next, err = d.newest(ctx, e.Name); err != nil {
 		d.broken(w, err)
@@ -941,7 +950,7 @@ func (d *desk) front(w http.ResponseWriter, r *http.Request, s steward) {
 		d.word(w, r, http.StatusBadRequest, "For how long?", "Choose one of the times that the form offers.", "/n/"+name, "Back to the entry")
 		return
 	}
-	_, err = s.front(r.Context(), name, days, r.PostForm.Get("big") == "1")
+	_, err = s.front(r.Context(), name, days, r.PostForm.Get("big") == "1", r.PostForm.Get("premiere") == "1")
 	if errors.Is(err, store.ErrFrontFull) {
 		d.word(w, r, http.StatusConflict, "Three stand in front already", "That is as many as may. Stop one of them first.", "/#shelf", "See the shelf")
 		return
@@ -952,6 +961,16 @@ func (d *desk) front(w http.ResponseWriter, r *http.Request, s steward) {
 func (d *desk) unfront(w http.ResponseWriter, r *http.Request, s steward) {
 	name := r.PathValue("name")
 	d.leadTo(w, r, "/n/"+name, s.unfront(r.Context(), name))
+}
+
+// endPremiere ends an entry's premiere. A second press finds it ended, which is what it asks for.
+func (d *desk) endPremiere(w http.ResponseWriter, r *http.Request, s steward) {
+	name := r.PathValue("name")
+	err := s.endPremiere(r.Context(), name)
+	if errors.Is(err, errNoPremiere) {
+		err = nil
+	}
+	d.leadTo(w, r, "/n/"+name, err)
 }
 
 // leadTo goes on to a page when err is nil.

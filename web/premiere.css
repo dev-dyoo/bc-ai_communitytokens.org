@@ -1,0 +1,1666 @@
+/* The premiere of a creation: a cinema on the street of the landing page (ADR 0101). This is the picture at rest,
+   and it stands without a script, with reduced motion and with motion paused. The class play on the root adds the
+   opening (premiere.js), and what moves stands at the foot of this sheet.
+
+   Most lengths are pixels of the drawing times --u, which is one of them on the page: the whole front grows and
+   shrinks with the window. Words keep 16 px at the least. */
+:root {
+  --head: 3rem;
+  --room: calc(100svh - var(--head) - var(--task));
+}
+
+/* ---- The head, which stays in sight for Skip, and the taskbar ---- */
+
+.premiere .top {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0;
+  min-height: var(--head);
+  padding: 0 0.25rem 0 1rem;
+  box-shadow: inset 0 2px 0 #fff;
+}
+
+.premiere .top .home {
+  gap: 0.6rem;
+}
+
+.premiere .top .home img {
+  width: 2rem;
+}
+
+.premiere .top .home b {
+  display: inline;
+}
+
+.top .skips {
+  min-height: 2.5rem;
+  padding: 0.1rem 1.2rem 0.25rem;
+  font-size: 1.1875rem;
+}
+
+.task .parts .btn img {
+  height: 20px;
+  object-fit: contain;
+}
+
+/* ---- The street, and the view of it. Wide, it is a drawing of 1440 by 800 ---- */
+
+.night {
+  --u: min(100vw / 1440, var(--room) / 800);
+  --w: 1440;
+  --h: 800;
+  --neon: 2;
+  --board-t: 58;
+  --board-w: 1010;
+  --board-h: 132;
+  --door-t: 200;
+  --door-w: 864;
+  --door-h: 486;
+  --floor: 686;
+  --line-y: 742;
+  --rest-y: 772;
+  --k: 2;
+  --gap: 132;
+  --run: 560;
+  --far: 0.78;
+  --far-y: 0;
+  --red: #a8203c;
+  --ink: #05051a;
+  --dots: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+  position: relative;
+  min-height: var(--room);
+  overflow: clip;
+  background: #1a1a44 url("/img/showcase/city-night-large.webp") 50% 30% / 1920px 1080px;
+  image-rendering: pixelated;
+}
+
+.scene {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: calc(var(--w) * var(--u));
+  height: calc(var(--h) * var(--u));
+  margin-left: calc(var(--w) * var(--u) / -2);
+  transform-origin: 50% 100%;
+}
+
+.scene > *,
+.front > *,
+.door > *,
+.podium > *,
+.shop > *,
+.booth > *,
+.booth .pane > * {
+  position: absolute;
+}
+
+.scene img,
+.over img {
+  max-width: none;
+}
+
+.over {
+  z-index: 8; /* behind the buttons, for a window where they meet */
+  pointer-events: none;
+}
+
+.pavement {
+  left: 50%;
+  top: calc(var(--floor) * var(--u));
+  width: calc(3200 * var(--u));
+  height: calc(1500 * var(--u));
+  margin-left: calc(-1600 * var(--u));
+  background: url("/img/showcase/pavement.webp") 50% 0 / calc(240 * var(--u)) calc(148 * var(--u)) repeat-x, #0e0c24;
+}
+
+.pavement::before {
+  content: "";
+  position: absolute;
+  inset: calc(146 * var(--u)) 0 0;
+  background: repeating-linear-gradient(90deg, #6a5f8c 0 calc(44 * var(--u)), transparent calc(44 * var(--u)) calc(92 * var(--u))) calc(20 * var(--u)) calc(74 * var(--u)) / 100% calc(5 * var(--u)) no-repeat, linear-gradient(#17132f, #0e0c24 calc(260 * var(--u)));
+}
+
+/* what the wet road gives back of the lights */
+.pavement::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: calc(150 * var(--u));
+  width: calc(560 * var(--u));
+  height: calc(190 * var(--u));
+  margin-left: calc(-280 * var(--u));
+  background: repeating-linear-gradient(transparent 0 calc(4 * var(--u)), #0f0d26 calc(4 * var(--u)) calc(7 * var(--u)), transparent calc(7 * var(--u)) calc(12 * var(--u))), linear-gradient(90deg, transparent, rgb(255 190 110 / 0.32) 22% 40%, rgb(57 255 20 / 0.3) 50%, rgb(255 190 110 / 0.32) 60% 78%, transparent);
+  -webkit-mask: linear-gradient(#000, transparent), var(--dots);
+  -webkit-mask-composite: source-in;
+  mask: linear-gradient(#000, transparent), var(--dots);
+  mask-composite: intersect;
+}
+
+.shops {
+  left: 50%;
+  top: calc((var(--floor) - 420) * var(--u));
+  width: calc(3200 * var(--u));
+  height: calc(420 * var(--u));
+  margin-left: calc(-1600 * var(--u));
+  background: url("/img/showcase/cornice.webp") 0 0 / calc(32 * var(--u)) calc(48 * var(--u)) repeat-x, #251322 url("/img/showcase/brick.webp") 0 0 / calc(256 * var(--u)) calc(256 * var(--u));
+}
+
+.roof.l {
+  left: calc(-110 * var(--u));
+  top: calc(104 * var(--u));
+  width: calc(112 * var(--u));
+}
+
+.roof.r {
+  right: calc(-96 * var(--u));
+  top: calc(158 * var(--u));
+  width: calc(88 * var(--u));
+}
+
+/* A shop window with a computer in it. Its other two pictures are the dark room and the same computer asleep:
+   the opening shows them until the light comes on. --n is its turn. */
+.shop {
+  bottom: calc(156 * var(--u));
+  width: calc(288 * var(--u));
+  height: calc(226 * var(--u));
+  border: calc(9 * var(--u)) solid #17101f;
+  outline: calc(3 * var(--u)) solid #4c3f5d;
+  background: 50% 50% / 100% 100%;
+  box-shadow: 0 0 calc(60 * var(--u)) calc(6 * var(--u)) rgb(255 181 96 / 0.3);
+}
+
+.shop .off,
+.booth .off {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.off,
+.asleep {
+  opacity: 0;
+}
+
+.shop .machine {
+  left: 50%;
+  bottom: calc(14 * var(--u));
+  width: calc(192 * var(--u));
+  height: calc(168 * var(--u));
+  margin-left: calc(-96 * var(--u));
+  object-fit: cover;
+  object-position: 0 0;
+}
+
+.shop .shade {
+  left: calc(-28 * var(--u));
+  top: calc(-46 * var(--u));
+  width: calc(336 * var(--u));
+  height: calc(60 * var(--u));
+  background: url("/img/showcase/awning.webp") 0 0 / calc(56 * var(--u)) calc(60 * var(--u));
+  filter: drop-shadow(0 calc(8 * var(--u)) 0 rgb(3 4 24 / 0.5));
+}
+
+.shop.a {
+  --n: 1;
+  left: calc(-300 * var(--u));
+  background-image: url("/img/figures/room-books-1.webp");
+}
+
+.shop.b {
+  --n: 4;
+  right: calc(-300 * var(--u));
+  background-image: url("/img/figures/room-pictures-1.webp");
+}
+
+.shop.c {
+  --n: 0;
+  left: calc(-680 * var(--u));
+  background-image: url("/img/figures/room-sounds-1.webp");
+}
+
+.shop.d {
+  --n: 5;
+  right: calc(-680 * var(--u));
+  background-image: url("/img/figures/room-plain-2.webp");
+}
+
+.shop:is(.b, .c) .shade {
+  background-image: url("/img/showcase/awning-amber.webp");
+}
+
+.post {
+  bottom: calc(40 * var(--u));
+  width: calc(48 * var(--u));
+}
+
+.post.l {
+  left: calc(-384 * var(--u));
+}
+
+.post.r {
+  right: calc(-384 * var(--u));
+}
+
+/* two beams in the sky */
+.ray {
+  left: 50%;
+  top: calc((var(--board-t) + 40) * var(--u));
+  width: calc(440 * var(--u));
+  height: calc(900 * var(--u));
+  margin-top: calc(-900 * var(--u));
+  background: linear-gradient(0deg, rgb(205 255 190 / 0.9), rgb(205 255 190 / 0.1) 85%);
+  clip-path: polygon(47% 100%, 53% 100%, 100% 0, 0 0);
+  -webkit-mask: var(--dots);
+  mask: var(--dots);
+  transform-origin: 50% 100%;
+}
+
+.ray.l {
+  margin-left: calc(-640 * var(--u));
+  transform: rotate(-32deg);
+}
+
+.ray.r {
+  margin-left: calc(200 * var(--u));
+  transform: rotate(32deg);
+}
+
+/* ---- The front of the cinema ---- */
+
+.front {
+  left: 50%;
+  top: 0;
+  width: calc(1424 * var(--u));
+  height: calc(var(--floor) * var(--u));
+  margin-left: calc(-712 * var(--u));
+}
+
+.wall {
+  inset: calc((var(--board-t) + 34) * var(--u)) 0 0;
+  background: linear-gradient(rgb(5 6 42 / 0), rgb(5 6 42 / 0.4)), repeating-linear-gradient(90deg, #3d2f86 0 calc(6 * var(--u)), #2c2168 calc(6 * var(--u)) calc(26 * var(--u)), #1d1550 calc(26 * var(--u)) calc(32 * var(--u)));
+  box-shadow: inset calc(6 * var(--u)) 0 0 #120c34, inset calc(-6 * var(--u)) 0 0 #120c34, inset 0 calc(6 * var(--u)) 0 #5a49ae;
+}
+
+.crown {
+  left: 50%;
+  top: calc((var(--neon) - 4) * var(--u));
+  width: calc(560 * var(--u));
+  height: calc(110 * var(--u));
+  margin-left: calc(-280 * var(--u));
+  background: linear-gradient(#5a49ae 0 calc(6 * var(--u)), #2c2168 calc(6 * var(--u)));
+  clip-path: polygon(0 100%, 0 50%, 8% 50%, 8% 26%, 17% 26%, 17% 0, 83% 0, 83% 26%, 92% 26%, 92% 50%, 100% 50%, 100% 100%);
+}
+
+.tubes {
+  left: 0;
+  right: 0;
+  top: calc((var(--neon) + 9) * var(--u));
+  color: #eaffe4;
+  font: 600 calc(40 * var(--u))/1 var(--pixel);
+  letter-spacing: 0.14em;
+  text-align: center;
+  text-shadow: 0 calc(3 * var(--u)) 0 #0d5a00, 0 0 calc(16 * var(--u)) rgb(57 255 20 / 0.9);
+  text-transform: uppercase;
+}
+
+.marquee {
+  z-index: 5;
+  left: 50%;
+  top: calc(var(--board-t) * var(--u));
+  width: calc(var(--board-w) * var(--u));
+  height: calc(var(--board-h) * var(--u));
+  margin-left: calc(var(--board-w) * var(--u) / -2);
+  box-shadow: 0 calc(8 * var(--u)) 0 #0c0618, 0 calc(24 * var(--u)) calc(40 * var(--u)) calc(4 * var(--u)) rgb(255 200 120 / 0.3);
+}
+
+/* The lamps around it. The same ones with their turns changed lie over them, and show every other moment. */
+.lamps {
+  position: absolute;
+  inset: 0;
+  background: #4a1f10;
+  box-shadow: inset 0 0 0 calc(2 * var(--u)) #1a0a08, inset 0 0 0 calc(4 * var(--u)) #8a4a1c;
+}
+
+.lamps::before,
+.lamps::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/img/showcase/premiere-lamps-row.svg") 0 0 / calc(36 * var(--u)) calc(18 * var(--u)) round no-repeat, url("/img/showcase/premiere-lamps-row.svg") 0 100% / calc(36 * var(--u)) calc(18 * var(--u)) round no-repeat, url("/img/showcase/premiere-lamps-col.svg") 0 50% / calc(18 * var(--u)) calc(36 * var(--u)) no-repeat round, url("/img/showcase/premiere-lamps-col.svg") 100% 50% / calc(18 * var(--u)) calc(36 * var(--u)) no-repeat round;
+}
+
+.lamps::after {
+  background-color: #4a1f10;
+  background-image: url("/img/showcase/premiere-lamps-row-turned.svg"), url("/img/showcase/premiere-lamps-row-turned.svg"), url("/img/showcase/premiere-lamps-col-turned.svg"), url("/img/showcase/premiere-lamps-col-turned.svg");
+  opacity: 0;
+}
+
+.panel {
+  position: absolute;
+  inset: calc(18 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(5 * var(--u));
+  padding: 0 calc(22 * var(--u)) calc(4 * var(--u));
+  background: linear-gradient(rgb(255 255 255 / 0.55), transparent 30%, rgb(226 160 80 / 0.22)), repeating-linear-gradient(#fff3cf 0 calc(31 * var(--u)), #e6d09c calc(31 * var(--u)) calc(32 * var(--u)), #fffbea calc(32 * var(--u)) calc(33 * var(--u)));
+  box-shadow: inset 0 0 0 calc(3 * var(--u)) var(--ink);
+  color: #23092c;
+  text-align: center;
+}
+
+.panel > * {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* The title has five sizes, by its length and its longest word (premiere_page.go). */
+.panel h1 {
+  font: 600 calc(58 * var(--u))/0.94 var(--pixel);
+}
+
+.panel .by {
+  color: var(--red);
+  font: 600 max(1rem, calc(24 * var(--u)))/1.05 var(--pixel);
+}
+
+[data-title="3"] h1 {
+  font-size: calc(44 * var(--u));
+}
+
+[data-title="4"] h1 {
+  font-size: calc(34 * var(--u));
+}
+
+[data-title="5"] h1 {
+  font-size: max(1rem, calc(29 * var(--u)));
+}
+
+:is([data-title="4"], [data-title="5"]) .by {
+  font-size: max(1rem, calc(20 * var(--u)));
+}
+
+/* what the board says until the title lights up */
+.panel.before {
+  background: repeating-linear-gradient(#1c0f2c 0 calc(31 * var(--u)), #10081c calc(31 * var(--u)) calc(32 * var(--u)), #1f1232 calc(32 * var(--u)) calc(33 * var(--u)));
+  color: #ffd98a;
+  font: 600 max(1rem, calc(24 * var(--u)))/1.05 var(--pixel);
+  opacity: 0;
+  text-shadow: 0 0 calc(14 * var(--u)) rgb(255 184 74 / 0.75);
+}
+
+.before b {
+  color: #fff3cf;
+  font: 600 calc(46 * var(--u))/0.96 var(--pixel);
+}
+
+[data-by="2"] .before b {
+  font-size: max(1rem, calc(30 * var(--u)));
+}
+
+.confetti {
+  z-index: 6;
+  left: 50%;
+  top: calc((var(--board-t) + 60) * var(--u));
+  width: calc(1200 * var(--u));
+  height: calc(600 * var(--u));
+  margin-left: calc(-600 * var(--u));
+  background: url("/img/showcase/premiere-confetti.webp") 0 0 / calc(400 * var(--u)) calc(400 * var(--u));
+  opacity: 0;
+}
+
+/* ---- The doorway, and the stage behind it with the cover between two curtains ---- */
+
+.door {
+  left: 50%;
+  top: calc(var(--door-t) * var(--u));
+  width: calc(var(--door-w) * var(--u));
+  height: calc(var(--door-h) * var(--u));
+  margin-left: calc(var(--door-w) * var(--u) / -2);
+  overflow: hidden;
+  background: var(--ink);
+  box-shadow: 0 0 0 calc(4 * var(--u)) #120c34, 0 0 0 calc(7 * var(--u)) #8a5a1c, 0 0 calc(60 * var(--u)) calc(14 * var(--u)) rgb(255 200 120 / 0.3);
+}
+
+.wing {
+  top: 0;
+  width: 25.2%;
+  height: 100%;
+  background: #7a2030 url("/img/showcase/premiere-doors.webp") 0 0 / 100% 100%; /* red while the picture is on its way */
+  transform-origin: 0 50%;
+  visibility: hidden;
+}
+
+.wing:nth-of-type(1) {
+  left: 0;
+}
+
+.wing:nth-of-type(2) {
+  left: 50%;
+  scale: -1 1;
+}
+
+.wing:nth-of-type(3) {
+  left: 50%;
+}
+
+.wing:nth-of-type(4) {
+  left: 100%;
+  scale: -1 1;
+}
+
+.shine {
+  inset: 0;
+  background: radial-gradient(#fffbe0, #ffe08a 60%, #ffb84a);
+  opacity: 0;
+}
+
+.spill {
+  left: 50%;
+  top: calc(var(--floor) * var(--u));
+  width: calc((var(--door-w) + 240) * var(--u));
+  height: calc(114 * var(--u));
+  margin-left: calc((var(--door-w) + 240) * var(--u) / -2);
+  background: linear-gradient(rgb(255 220 150 / 0.7), rgb(255 200 120 / 0.1));
+  clip-path: polygon(calc(120 * var(--u)) 0, calc(100% - calc(120 * var(--u))) 0, 100% 100%, 0 100%);
+  -webkit-mask: var(--dots);
+  mask: var(--dots);
+}
+
+.podium {
+  inset: 0;
+  background: radial-gradient(60% 70% at 50% 55%, #174a58, #07202c 75%, #04131c);
+}
+
+.podium .beam {
+  left: 50%;
+  top: 0;
+  width: calc(620 * var(--u));
+  height: calc(100% - calc(14 * var(--u)));
+  margin-left: calc(-310 * var(--u));
+  background: url("/img/showcase/cone.webp") 50% 0 / 100% 100%;
+  opacity: 0.75;
+}
+
+.podium .planks {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(46 * var(--u));
+  background: linear-gradient(transparent 60%, rgb(3 4 24 / 0.45)), url("/img/showcase/board.webp") 50% 0 / calc(640 * var(--u)) calc(76 * var(--u));
+  box-shadow: inset 0 calc(3 * var(--u)) 0 #ffcf8a;
+}
+
+.podium .drape {
+  left: 0;
+  top: 0;
+  height: calc(100% - calc(10 * var(--u)));
+  aspect-ratio: 88 / 300;
+  background: url("/img/showcase/premiere-drape.webp") 0 0 / 100% 100%;
+}
+
+.podium .drape.r {
+  left: auto;
+  right: 0;
+  scale: -1 1;
+}
+
+.podium .cover {
+  left: 50%;
+  bottom: calc(24 * var(--u));
+  width: auto;
+  height: 82%;
+  aspect-ratio: 3 / 4;
+  background: var(--ink);
+  box-shadow: 0 0 0 calc(4 * var(--u)) var(--ink), calc(12 * var(--u)) calc(8 * var(--u)) 0 calc(4 * var(--u)) rgb(3 4 24 / 0.55), 0 0 calc(50 * var(--u)) calc(10 * var(--u)) rgb(255 220 150 / 0.35);
+  image-rendering: auto;
+  object-fit: cover;
+  translate: -50% 0;
+}
+
+.podium .frill {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: calc(52 * var(--u));
+  background: url("/img/showcase/premiere-valance.webp") 50% 0 / calc(76 * var(--u)) calc(52 * var(--u)) round;
+}
+
+/* ---- The box office ---- */
+
+.booth {
+  --n: 4;
+  right: calc(40 * var(--u));
+  top: calc(222 * var(--u));
+  width: calc(200 * var(--u));
+  height: calc(396 * var(--u));
+  border: calc(6 * var(--u)) solid #17101f;
+  outline: calc(3 * var(--u)) solid #8a5a1c;
+  background: linear-gradient(90deg, #5a1424, #8a2436 12% 88%, #4a1020);
+}
+
+.booth .office {
+  left: calc(10 * var(--u));
+  right: calc(10 * var(--u));
+  top: calc(10 * var(--u));
+  height: calc(40 * var(--u));
+  background: var(--ink);
+  box-shadow: 0 0 0 calc(2 * var(--u)) #8a5a1c;
+  color: #ffd98a;
+  font: 600 max(1rem, calc(24 * var(--u)))/calc(36 * var(--u)) var(--pixel);
+  text-align: center;
+  text-shadow: 0 0 calc(10 * var(--u)) rgb(255 184 74 / 0.8);
+  white-space: nowrap;
+}
+
+.booth .pane {
+  left: calc(10 * var(--u));
+  right: calc(10 * var(--u));
+  top: calc(66 * var(--u));
+  height: calc(196 * var(--u));
+  overflow: hidden;
+  background: 50% 60% / calc(251 * var(--u)) calc(196 * var(--u)) url("/img/figures/room-plain-2.webp");
+  box-shadow: 0 0 0 calc(4 * var(--u)) #17101f, 0 0 calc(40 * var(--u)) calc(6 * var(--u)) rgb(255 200 120 / 0.4);
+}
+
+.booth .machine {
+  left: 50%;
+  bottom: calc(-10 * var(--u));
+  width: calc(192 * var(--u));
+  height: calc(168 * var(--u));
+  margin-left: calc(-96 * var(--u));
+  object-fit: cover;
+  object-position: 0 0;
+}
+
+.booth .sill {
+  left: calc(-12 * var(--u));
+  right: calc(-12 * var(--u));
+  top: calc(264 * var(--u));
+  height: calc(18 * var(--u));
+  background: #c98a3c;
+  box-shadow: inset 0 calc(3 * var(--u)) 0 #ffcf8a, inset 0 calc(-4 * var(--u)) 0 #8a5a1c, 0 calc(6 * var(--u)) 0 rgb(3 4 24 / 0.4);
+}
+
+/* ---- The words and the buttons ---- */
+
+.bill {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  bottom: 0;
+  width: calc(1440 * var(--u));
+  height: calc(800 * var(--u));
+  margin-left: calc(-720 * var(--u));
+  pointer-events: none;
+  transform-origin: 50% 100%;
+}
+
+.poster {
+  pointer-events: auto;
+}
+
+.poster {
+  position: absolute;
+  right: calc(1166 * var(--u));
+  top: calc(222 * var(--u));
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--u));
+  width: min(max(calc(222 * var(--u)), 15.5rem), 50vw - calc(458 * var(--u)));
+  height: calc(396 * var(--u));
+  padding: calc(16 * var(--u)) calc(15 * var(--u));
+  border: calc(8 * var(--u)) solid #17101f;
+  outline: calc(3 * var(--u)) solid #8a5a1c;
+  background: var(--paper);
+  box-shadow: inset 0 0 calc(26 * var(--u)) rgb(226 160 80 / 0.5), 0 0 calc(40 * var(--u)) calc(4 * var(--u)) rgb(255 200 120 / 0.3);
+  color: #000;
+  font-size: max(1rem, calc(19 * var(--u)));
+  line-height: 1.36;
+}
+
+.poster p {
+  overflow-wrap: anywhere;
+}
+
+.poster .made {
+  color: #4a3a30;
+  font-size: max(1rem, calc(17 * var(--u)));
+}
+
+.made b {
+  display: block;
+  color: var(--red);
+  font: 600 max(1rem, calc(21 * var(--u)))/1.25 var(--pixel);
+}
+
+.poster .thumb {
+  width: calc(72 * var(--u));
+  margin: auto auto 0;
+}
+
+[data-words="2"] .poster {
+  gap: calc(6 * var(--u));
+  padding: calc(11 * var(--u));
+  font-size: max(1rem, calc(16 * var(--u)));
+  line-height: 1.28;
+}
+
+[data-words="2"] .poster .made {
+  font-size: max(1rem, calc(16 * var(--u)));
+}
+
+[data-words="2"] .thumb {
+  display: none;
+}
+
+.ways {
+  position: absolute;
+  inset: auto 0 calc(14 * var(--u));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(16 * var(--u));
+  pointer-events: none;
+}
+
+.ways .btn {
+  pointer-events: auto;
+}
+
+.ways .btn.go {
+  flex-direction: column;
+  gap: 3px;
+  min-height: max(3rem, calc(80 * var(--u)));
+  padding: 0.3rem calc(34 * var(--u)) 0.4rem;
+  box-shadow: 0 0 0 3px var(--ink), 0 0 40px 8px rgb(57 255 20 / 0.4);
+  font-size: max(1.5rem, calc(36 * var(--u)));
+}
+
+.go .verb {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(15 * var(--u));
+}
+
+.go .verb img {
+  width: calc(26 * var(--u));
+}
+
+.go .verb .out {
+  width: calc(17 * var(--u));
+}
+
+.go .sites {
+  display: grid;
+  gap: 3px;
+}
+
+.go .site {
+  max-width: 24rem;
+  font: 1rem/1.2 var(--body);
+  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: normal;
+}
+
+.ways .share {
+  min-height: max(2.75rem, calc(60 * var(--u)));
+  box-shadow: 0 0 0 3px var(--ink);
+  font-size: max(1.1875rem, calc(23 * var(--u)));
+}
+
+/* ---- The parade. It walks in a layer of its own, and in front of the poster while the opening plays. --a is a place in the line and
+   --x the place at the end, both from the middle ---- */
+
+.troupe {
+  left: 50%;
+  top: 0;
+  width: 0;
+  height: 100%;
+}
+
+.walker {
+  position: absolute;
+  left: 0;
+  bottom: calc((var(--h) - var(--rest-y)) * var(--u));
+  width: calc(96 * var(--k) * var(--u));
+  height: calc(84 * var(--k) * var(--u));
+  margin-left: calc(-48 * var(--k) * var(--u));
+  transform: translateX(calc(var(--x) * var(--u)));
+  transform-origin: 50% 100%;
+}
+
+.walker::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 24%;
+  right: 24%;
+  bottom: -1%;
+  height: 7%;
+  border-radius: 50%;
+  background: var(--ink);
+  opacity: 0.45;
+}
+
+/* those who go in through the doors */
+.walker.guest {
+  visibility: hidden;
+}
+
+.walker .gait {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+}
+
+.walker .body {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 0 0;
+}
+
+.booted .body {
+  inset: auto 0 calc(9 * var(--k) * var(--u));
+}
+
+.boots {
+  position: absolute;
+  left: calc(28 * var(--k) * var(--u));
+  bottom: 0;
+  width: calc(40 * var(--k) * var(--u));
+  height: calc(14 * var(--k) * var(--u));
+  background: url("/img/showcase/premiere-boots.webp") 0 0 / 200% 100% no-repeat;
+}
+
+.raccoon {
+  --a: -3.5;
+  --x: -640;
+}
+
+.frog {
+  --a: -2.5;
+  --x: 0;
+}
+
+.pc-walks {
+  --a: -1.5;
+  --x: 0;
+}
+
+.mac-walks {
+  --a: -0.5;
+  --x: -522;
+}
+
+.robot {
+  --a: 0.5;
+  --x: 0;
+}
+
+.bear {
+  --a: 1.5;
+  --x: 0;
+}
+
+.wizard {
+  --a: 2.5;
+  --x: 522;
+}
+
+.bunny {
+  --a: 3.5;
+  --x: 636;
+}
+
+.carried {
+  position: absolute;
+  z-index: 8;
+  left: 50%;
+  top: calc((var(--line-y) - 330) * var(--u));
+  width: calc(132 * var(--u));
+  margin-left: calc(-66 * var(--u));
+  opacity: 0;
+}
+
+/* the first rows, seen from behind */
+.rows-ahead {
+  position: fixed;
+  z-index: 11;
+  inset: auto 0 calc(var(--task) - 3px);
+  height: 78px;
+  background: url("/img/showcase/premiere-crowd.webp") 50% 0 / 720px 96px repeat-x;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+/* ---- A low window: the longest words take a higher board and a wider poster ---- */
+
+.night[data-wide="2"] {
+  --board-h: 158;
+}
+
+@media (max-height: 860px) {
+  .night[data-low="2"] {
+    --board-h: 158;
+  }
+
+  [data-words="2"] .poster {
+    width: min(max(calc(222 * var(--u)), 19rem), 50vw - calc(458 * var(--u)));
+  }
+}
+
+/* The words keep their size there, so the buttons take more of the pavement, and the figures stand further apart. */
+@media (max-height: 760px) and (min-aspect-ratio: 8/5) {
+  .raccoon {
+    --x: -700;
+  }
+
+  .mac-walks {
+    --x: -590;
+  }
+
+  .wizard {
+    --x: 590;
+  }
+
+  .bunny {
+    --x: 700;
+  }
+}
+
+@media (max-height: 680px) {
+  .go .sites {
+    display: flex;
+    gap: 0.8rem;
+  }
+
+  .ways .btn.go {
+    padding-inline: 0.9rem;
+  }
+
+  .ways .share {
+    padding-inline: 0.7rem;
+  }
+}
+
+/* ---- A phone, a tall window, a very low one: the front above, the words and buttons under it ---- */
+
+@media (max-aspect-ratio: 1/1), (max-width: 1180px), (max-height: 590px) {
+  .night {
+    --u: max(min(100vw / 390, var(--room) / 744), min(100vw / 390, 0.92px));
+    --w: 390;
+    --h: calc(var(--floor) + 49);
+    --neon: 0;
+    --board-t: 42;
+    --board-w: 384;
+    --board-h: 126;
+    --door-t: calc(var(--board-t) + var(--board-h) + 9);
+    --door-w: 366;
+    --door-h: 258;
+    --floor: calc(var(--door-t) + var(--door-h));
+    --line-y: calc(var(--floor) + 78);
+    --rest-y: calc(var(--floor) + 43);
+    --k: 1;
+    --gap: 58;
+    --run: 150;
+    --far: 0.84;
+    --far-y: 90;
+    --near-y: 58;
+    display: flex;
+    flex-direction: column;
+    background-image: url("/img/showcase/city-night-phone.webp");
+    background-size: 900px 1600px;
+  }
+
+  /* the height of the board for its words, which premiere_board.go works out */
+  .night[data-phone] {
+    --board-h: 126;
+  }
+
+  .night[data-phone="2"] {
+    --board-h: 142;
+  }
+
+  .night[data-phone="3"] {
+    --board-h: 160;
+  }
+
+  .night[data-phone="4"] {
+    --board-h: 178;
+  }
+
+  .night[data-phone="5"] {
+    --board-h: 196;
+  }
+
+  .night[data-phone="6"] {
+    --board-h: 214;
+  }
+
+  .night[data-phone="7"] {
+    --board-h: 232;
+  }
+
+  .scene {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    flex: none;
+    margin: 0 auto;
+    transform-origin: 50% 0;
+  }
+
+  .scene.over {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    margin-left: calc(-195 * var(--u));
+  }
+
+  .front {
+    width: calc(390 * var(--u));
+    margin-left: calc(-195 * var(--u));
+  }
+
+  .shops {
+    top: calc((var(--floor) - 300) * var(--u));
+    height: calc(300 * var(--u));
+  }
+
+  .shop {
+    top: calc((var(--floor) - 160) * var(--u));
+    bottom: auto;
+    width: calc(150 * var(--u));
+    height: calc(118 * var(--u));
+    border-width: calc(5 * var(--u));
+  }
+
+  .shop .machine {
+    bottom: calc(6 * var(--u));
+    width: calc(96 * var(--u));
+    height: calc(84 * var(--u));
+    margin-left: calc(-48 * var(--u));
+  }
+
+  .shop.a {
+    left: calc(-166 * var(--u));
+  }
+
+  .shop.a .machine {
+    margin-left: calc(-4 * var(--u));
+  }
+
+  .shop.b {
+    right: calc(-166 * var(--u));
+  }
+
+  .shop.b .machine {
+    margin-left: calc(-92 * var(--u));
+  }
+
+  .shop.c {
+    left: calc(-340 * var(--u));
+  }
+
+  .shop.d {
+    right: calc(-340 * var(--u));
+  }
+
+  .shop .shade {
+    left: calc(-14 * var(--u));
+    top: calc(-28 * var(--u));
+    width: calc(168 * var(--u));
+    height: calc(30 * var(--u));
+    background-size: calc(28 * var(--u)) calc(30 * var(--u));
+  }
+
+  .roof,
+  .post,
+  .booth,
+  .walker.more {
+    display: none;
+  }
+
+  .crown {
+    width: calc(262 * var(--u));
+    height: calc(90 * var(--u));
+    margin-left: calc(-131 * var(--u));
+  }
+
+  .tubes {
+    top: calc(8 * var(--u));
+    font-size: calc(26 * var(--u));
+  }
+
+  .lamps::before,
+  .lamps::after {
+    background-size: calc(32 * var(--u)) calc(16 * var(--u)), calc(32 * var(--u)) calc(16 * var(--u)), calc(16 * var(--u)) calc(32 * var(--u)), calc(16 * var(--u)) calc(32 * var(--u));
+  }
+
+  .panel {
+    inset: calc(16 * var(--u));
+    padding: 0 calc(16 * var(--u)) calc(3 * var(--u));
+  }
+
+  .panel h1 {
+    font-size: calc(43 * var(--u));
+  }
+
+  .panel .by {
+    font-size: max(1rem, calc(17 * var(--u)));
+  }
+
+  [data-title="2"] h1 {
+    font-size: calc(32 * var(--u));
+  }
+
+  [data-title="3"] h1 {
+    font-size: calc(28 * var(--u));
+  }
+
+  [data-title="4"] h1 {
+    font-size: calc(24 * var(--u));
+  }
+
+  [data-title="5"] h1 {
+    font-size: max(1rem, calc(21 * var(--u)));
+  }
+
+  [data-title="5"] .panel {
+    gap: calc(3 * var(--u));
+  }
+
+  :is([data-title="4"], [data-title="5"]) .by {
+    font-size: max(1rem, calc(16 * var(--u)));
+    line-height: 1;
+    text-wrap: wrap;
+  }
+
+  .panel.before {
+    font-size: max(1rem, calc(19 * var(--u)));
+  }
+
+  .before b {
+    font-size: calc(31 * var(--u));
+  }
+
+  [data-by="2"] .before b {
+    font-size: max(1rem, calc(24 * var(--u)));
+  }
+
+  .confetti {
+    width: calc(390 * var(--u));
+    height: calc(420 * var(--u));
+    margin-left: calc(-195 * var(--u));
+    background-size: calc(300 * var(--u)) calc(300 * var(--u));
+  }
+
+  .spill {
+    width: calc(450 * var(--u));
+    height: calc(80 * var(--u));
+    margin-left: calc(-225 * var(--u));
+    clip-path: polygon(calc(42 * var(--u)) 0, calc(100% - calc(42 * var(--u))) 0, 100% 100%, 0 100%);
+  }
+
+  .podium .beam {
+    width: calc(340 * var(--u));
+    margin-left: calc(-170 * var(--u));
+  }
+
+  .podium .planks {
+    height: calc(26 * var(--u));
+    background-size: 100% 100%, calc(420 * var(--u)) calc(50 * var(--u));
+  }
+
+  .podium .drape {
+    height: calc(100% - calc(5 * var(--u)));
+  }
+
+  .podium .cover {
+    bottom: calc(13 * var(--u));
+    height: 88%;
+  }
+
+  .podium .frill {
+    height: calc(21 * var(--u));
+    background-size: calc(31 * var(--u)) calc(21 * var(--u));
+  }
+
+  .raccoon {
+    --a: -2.5;
+    --x: -245;
+  }
+
+  .pc-walks {
+    --a: -1.5;
+  }
+
+  .mac-walks {
+    --a: -0.5;
+    --x: -142;
+  }
+
+  .bear {
+    --a: 0.5;
+  }
+
+  .wizard {
+    --a: 1.5;
+    --x: 245;
+  }
+
+  .bunny {
+    --a: 2.5;
+    --x: 142;
+  }
+
+  /* the cover leaves room for two of them, and these walk on */
+  .raccoon,
+  .wizard {
+    visibility: hidden;
+  }
+
+  .carried {
+    top: calc((var(--line-y) - 172) * var(--u));
+    width: calc(72 * var(--u));
+    margin-left: calc(-58 * var(--u));
+  }
+
+  .rows-ahead {
+    height: 104px;
+    background-position: calc(50% - 66px) 0;
+    background-size: 1080px 144px;
+  }
+
+  .bill {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    width: calc(100% - 12px);
+    max-width: 30rem;
+    height: auto;
+    margin: 0 auto 4px;
+    padding: 9px 11px 10px;
+    border: 4px solid #17101f;
+    outline: 2px solid #ffb84a;
+    outline-offset: -2px;
+    background: var(--paper);
+  }
+
+  .ways {
+    display: contents;
+  }
+
+  .ways .btn.go {
+    order: 1;
+    grid-column: 1 / -1;
+    min-width: 0;
+    min-height: 4rem;
+    padding: 0.25rem 0.5rem 0.4rem;
+    box-shadow: 0 0 0 1px #000;
+    font-size: 1.875rem;
+  }
+
+  .go .verb {
+    gap: 0.9rem;
+  }
+
+  .go .sites {
+    display: grid;
+    gap: 3px;
+  }
+
+  .go .verb img {
+    width: 24px;
+  }
+
+  .go .verb .out {
+    width: 16px;
+  }
+
+  .poster,
+  [data-words="2"] .poster {
+    position: static;
+    order: 2;
+    grid-column: 1 / -1;
+    gap: 4px;
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    box-shadow: none;
+    font-size: 1rem;
+    line-height: 1.35;
+  }
+
+  .poster .made,
+  [data-words="2"] .poster .made {
+    font-size: 1rem;
+  }
+
+  .made b {
+    display: inline;
+    font: inherit;
+    font-weight: 700;
+  }
+
+  .poster .thumb {
+    display: none;
+  }
+
+  .ways .share {
+    order: 3;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding-inline: 0.3rem;
+    box-shadow: none;
+    font-size: 1.1875rem;
+  }
+
+  :root:not(.js) .ways .share {
+    grid-column: 1 / -1;
+  }
+}
+
+/* On the smallest phones the words are at their 16 px, so the longest ones need more of the board. */
+@media (max-width: 350px) {
+  .night[data-small="2"] {
+    --board-h: 142;
+  }
+
+  .night[data-small="3"] {
+    --board-h: 160;
+  }
+
+  .night[data-small="4"] {
+    --board-h: 178;
+  }
+
+  .night[data-small="5"] {
+    --board-h: 196;
+  }
+
+  .night[data-small="6"] {
+    --board-h: 214;
+  }
+
+  .night[data-small="7"] {
+    --board-h: 232;
+  }
+}
+
+/* A phone has one part in its taskbar, so Pause motion has room beside it. */
+@media (max-width: 700px) {
+  .premiere .top {
+    padding: 0 0.2rem 0 0.9rem;
+  }
+
+  .premiere .top .home {
+    font-size: 1rem;
+  }
+
+  .top .skips {
+    min-height: 2.75rem;
+  }
+
+  .premiere .task .parts {
+    flex: none;
+  }
+
+  .premiere .task .parts .btn {
+    padding-inline: 0.7rem;
+  }
+
+  .premiere .tray {
+    display: flex;
+    height: 100%;
+    padding: 0;
+    border: 0;
+  }
+
+  .premiere .tray > :not(.calm) {
+    display: none;
+  }
+
+  .premiere .tray .calm {
+    min-height: 2.75rem;
+    border: 2px solid;
+    border-color: var(--sunk);
+  }
+
+  .premiere .tray .calm span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .premiere .top {
+    padding-left: 0.5rem;
+  }
+
+  .premiere .top .home {
+    gap: 0.4rem;
+  }
+
+  .top .skips {
+    padding-inline: 0.9rem;
+  }
+}
+
+@media (max-width: 374px) {
+  .premiere .top .home img {
+    display: none;
+  }
+
+  .premiere .top .home {
+    letter-spacing: -0.03em;
+  }
+}
+
+/* Whoever takes no motion or has paused it has no opening to skip. */
+:root.still .skips {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top .skips,
+  .premiere .tray .calm {
+    display: none;
+  }
+}
+
+/* ---- What moves. The opening takes --T. At rest the lamps alone take turns ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --T: 5s;
+  }
+
+  :root:not(.still) .lamps::after {
+    animation: turns 1.4s steps(1) infinite;
+  }
+
+  .play.held * {
+    animation-play-state: paused !important; /* the first picture waits for its files (premiere.js), and the lamps go on */
+  }
+
+  .play .lamps::after {
+    animation-duration: 0.5s !important;
+  }
+
+  .play .scene,
+  .play .bill {
+    animation: closer var(--T) cubic-bezier(0.45, 0, 0.3, 1) both;
+  }
+
+  .play .tubes {
+    animation: tube var(--T) steps(1) both;
+  }
+
+  .play .over {
+    z-index: 10;
+  }
+
+  .play .marquee {
+    animation: lit var(--T) steps(1) both;
+  }
+
+  .play .before {
+    animation: first var(--T) steps(1) both;
+  }
+
+  .play .ray {
+    animation: rays var(--T) both;
+  }
+
+  .play .confetti {
+    animation: party var(--T) linear both;
+  }
+
+  .play .wing {
+    animation: swing var(--T) cubic-bezier(0.5, 0, 0.3, 1) both;
+    visibility: visible;
+  }
+
+  .play .shine {
+    animation: shine var(--T) linear both;
+  }
+
+  .play .spill {
+    animation: spill var(--T) both;
+  }
+
+  .play .off,
+  .play .asleep {
+    animation: wake var(--T) steps(1) calc(var(--n) * 0.22s) both;
+  }
+
+  .play .walker {
+    animation: march var(--T) linear both;
+  }
+
+  .play .walker.guest {
+    animation-name: enter;
+    visibility: visible;
+  }
+
+  .play .gait {
+    animation: waddle 0.4s linear 4, hop 0.36s ease-out 1.66s 1, waddle 0.4s linear 2.04s 2;
+  }
+
+  .play .boots {
+    animation: paces 0.4s steps(2) 4, paces 0.4s steps(2) 2.04s 2;
+  }
+
+  .play .walker .body {
+    animation: strides 3.2s steps(8) infinite;
+  }
+
+  .play .carried {
+    animation: carry var(--T) both;
+  }
+
+  .play .rows-ahead {
+    animation: leave var(--T) cubic-bezier(0.5, 0, 0.8, 0.4) both;
+    visibility: visible;
+  }
+
+  .play .poster {
+    animation: glow var(--T) both;
+  }
+
+  .play .poster > * {
+    animation: words var(--T) steps(1) both;
+  }
+
+  .play .ways .btn {
+    animation: pop var(--T) both;
+  }
+
+  @media (max-aspect-ratio: 1/1), (max-width: 1180px), (max-height: 590px) {
+    .play .scene {
+      animation: nearer var(--T) cubic-bezier(0.45, 0, 0.3, 1) both;
+    }
+
+    .play .bill {
+      animation: rise var(--T) cubic-bezier(0.2, 0.8, 0.3, 1) both;
+    }
+
+    .play .poster,
+    .play .poster > *,
+    .play .ways .btn {
+      animation: none;
+    }
+
+    .play :is(.raccoon, .wizard) {
+      animation-name: stroll;
+      visibility: visible;
+    }
+
+    .carried {
+      --gap: 0;
+    }
+  }
+
+  @keyframes turns {
+    50% { opacity: 1; }
+  }
+
+  @keyframes closer {
+    0%, 18% { transform: translateY(calc(var(--far-y) * var(--u))) scale(var(--far)); }
+    66%, 100% { transform: none; }
+  }
+
+  @keyframes nearer {
+    0%, 18% { transform: translateY(calc(var(--far-y) * var(--u))) scale(var(--far)); }
+    60%, 71% { transform: translateY(calc(var(--near-y) * var(--u))); }
+    82%, 100% { transform: none; }
+  }
+
+  @keyframes rise {
+    0%, 70% { opacity: 0; transform: translateY(100%); }
+    71% { opacity: 1; transform: translateY(100%); }
+    82%, 100% { opacity: 1; transform: none; }
+  }
+
+  @keyframes tube {
+    0%, 7%, 11%, 100% { opacity: 1; }
+    5% { opacity: 0.4; }
+    9% { opacity: 0.55; }
+  }
+
+  @keyframes lit {
+    0%, 32% { filter: brightness(0.8); }
+    33% { filter: brightness(1.5); }
+    34.5% { filter: brightness(0.6); }
+    36% { filter: brightness(1.25); }
+    39%, 100% { filter: none; }
+  }
+
+  @keyframes first {
+    0%, 34.5% { opacity: 1; }
+    33%, 36%, 100% { opacity: 0; }
+  }
+
+  @keyframes rays {
+    0%, 33% { opacity: 0; rotate: 0deg; }
+    40% { opacity: 1; }
+    66% { rotate: 8deg; }
+    100% { opacity: 1; rotate: 0deg; }
+  }
+
+  @keyframes party {
+    0%, 33% { clip-path: inset(60% 0 0 0); opacity: 0; transform: translateY(-60%); }
+    34%, 70% { opacity: 1; }
+    84%, 100% { clip-path: inset(0 0 0 0); opacity: 0; transform: translateY(0); }
+  }
+
+  @keyframes swing {
+    0%, 46% { transform: none; }
+    64% { transform: scaleX(0.02); }
+    68%, 100% { transform: scaleX(0); } /* out of the way of the cover */
+  }
+
+  @keyframes shine {
+    0%, 62% { opacity: 1; }
+    76%, 100% { opacity: 0; }
+  }
+
+  @keyframes spill {
+    0%, 46% { opacity: 0; }
+    62%, 100% { opacity: 1; }
+  }
+
+  @keyframes wake {
+    0% { opacity: 1; }
+    7%, 100% { opacity: 0; }
+  }
+
+  /* along the pavement, a hop as the title lights up, and to one's place beside the door */
+  @keyframes march {
+    0% { scale: 1.4; transform: translateX(calc((var(--a) * var(--gap) - var(--run)) * var(--u) / 1.4)) translateY(calc((var(--line-y) - var(--rest-y)) * var(--u) / 1.4)); }
+    32%, 40% { scale: 1.4; transform: translateX(calc(var(--a) * var(--gap) * var(--u) / 1.4)) translateY(calc((var(--line-y) - var(--rest-y)) * var(--u) / 1.4)); }
+    57%, 100% { scale: 1; transform: translateX(calc(var(--x) * var(--u))) translateY(0); }
+  }
+
+  /* the same, and through the doors */
+  @keyframes enter {
+    0% { opacity: 1; scale: 1.4; transform: translateX(calc((var(--a) * var(--gap) - var(--run)) * var(--u) / 1.4)) translateY(calc((var(--line-y) - var(--rest-y)) * var(--u) / 1.4)); }
+    32%, 46% { opacity: 1; scale: 1.4; transform: translateX(calc(var(--a) * var(--gap) * var(--u) / 1.4)) translateY(calc((var(--line-y) - var(--rest-y)) * var(--u) / 1.4)); }
+    62% { opacity: 1; scale: 0.8; transform: translateX(calc(var(--a) * var(--gap) * var(--u) * 0.8)) translateY(calc((var(--floor) - var(--rest-y) - 6) * var(--u) / 0.8)); }
+    68%, 100% { opacity: 0; scale: 0.7; transform: translateX(calc(var(--a) * var(--gap) * var(--u) * 0.7)) translateY(calc((var(--floor) - var(--rest-y) - 14) * var(--u) / 0.7)); }
+  }
+
+  /* those who walk on */
+  @keyframes stroll {
+    0% { opacity: 1; scale: 1.4; transform: translateX(calc((var(--a) * var(--gap) - var(--run)) * var(--u) / 1.4)) translateY(calc((var(--line-y) - var(--rest-y)) * var(--u) / 1.4)); }
+    32%, 40% { opacity: 1; scale: 1.4; transform: translateX(calc(var(--a) * var(--gap) * var(--u) / 1.4)) translateY(calc((var(--line-y) - var(--rest-y)) * var(--u) / 1.4)); }
+    57%, 71% { opacity: 1; scale: 1; transform: translateX(calc(var(--x) * var(--u))) translateY(0); }
+    80%, 100% { opacity: 0; scale: 1; transform: translateX(calc(var(--x) * var(--u))) translateY(0); }
+  }
+
+  @keyframes waddle {
+    0%, 100% { transform: rotate(-5deg); }
+    25%, 75% { transform: translateY(-5%); }
+    50% { transform: rotate(5deg); }
+  }
+
+  @keyframes hop {
+    50% { transform: translateY(-16%); }
+  }
+
+  @keyframes paces {
+    to { background-position: 200% 0; }
+  }
+
+  @keyframes strides {
+    to { object-position: calc(-768 * var(--k) * var(--u)) 0; }
+  }
+
+  @keyframes carry {
+    0% { opacity: 1; transform: translateX(calc((var(--gap) * -1 - var(--run)) * var(--u))) rotate(-4deg); }
+    30% { opacity: 1; transform: translateX(calc(var(--gap) * var(--u) * -1)); }
+    36% { opacity: 1; transform: translate(0, calc((var(--board-t) + 370 - var(--line-y)) * var(--u))) scale(1.2); }
+    37%, 100% { opacity: 0; transform: translate(0, calc((var(--board-t) + 370 - var(--line-y)) * var(--u))) scale(1.2); }
+  }
+
+  @keyframes leave {
+    0%, 46% { transform: none; }
+    62%, 100% { transform: translateY(110%); }
+  }
+
+  @keyframes glow {
+    0%, 72% { background: #1c1236; box-shadow: none; }
+    74%, 100% { background: var(--paper); }
+  }
+
+  @keyframes words {
+    0% { opacity: 0; }
+    73%, 100% { opacity: 1; }
+  }
+
+  @keyframes pop {
+    0%, 76% { opacity: 0; pointer-events: none; transform: translateY(30%) scale(0.8); } /* no press on what nobody sees */
+    81% { opacity: 1; transform: scale(1.07); }
+    85%, 100% { opacity: 1; transform: none; }
+  }
+}

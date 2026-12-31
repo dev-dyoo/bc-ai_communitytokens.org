@@ -36,49 +36,55 @@ const (
 
 // entryView is a live entry on GET /api/showcase/entries. Pool is the strip that the steward gave.
 type entryView struct {
-	Name       string    `json:"name"`
-	Kind       string    `json:"kind"`
-	Title      string    `json:"title"`
-	Line       string    `json:"line"`
-	Address    string    `json:"address"`
-	By         string    `json:"by"`
-	Pool       bool      `json:"pool"`
-	Paid       bool      `json:"paid"`
-	Trailer    string    `json:"trailer,omitempty"`
-	Shop       string    `json:"shop,omitempty"`
-	Cover      string    `json:"cover"`
-	ApprovedAt time.Time `json:"approved_at"`
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind"`
+	Title       string    `json:"title"`
+	Line        string    `json:"line"`
+	Address     string    `json:"address"`
+	By          string    `json:"by"`
+	Pool        bool      `json:"pool"`
+	Paid        bool      `json:"paid"`
+	Trailer     string    `json:"trailer,omitempty"`
+	Shop        string    `json:"shop,omitempty"`
+	CreatedWith string    `json:"created_with,omitempty"`
+	Cover       string    `json:"cover"`
+	ApprovedAt  time.Time `json:"approved_at"`
 }
 
 // myEntryView is one version of an entry as its maker sees it. ClaimsPool is the maker's own word
 // for the strip, and Cover is there while the version is live.
 type myEntryView struct {
-	Revision   string    `json:"revision"`
-	Name       string    `json:"name"`
-	State      string    `json:"state"`
-	Reason     string    `json:"reason,omitempty"`
-	Kind       string    `json:"kind"`
-	Title      string    `json:"title"`
-	Line       string    `json:"line"`
-	Address    string    `json:"address"`
-	By         string    `json:"by"`
-	Made       string    `json:"made"`
-	Pool       bool      `json:"pool"`
-	ClaimsPool bool      `json:"claims_pool"`
-	Paid       bool      `json:"paid"`
-	Trailer    string    `json:"trailer,omitempty"`
-	Shop       string    `json:"shop,omitempty"`
-	Cover      string    `json:"cover,omitempty"`
-	SentAt     time.Time `json:"sent_at"`
-	DecidedAt  time.Time `json:"decided_at,omitzero"`
+	Revision    string    `json:"revision"`
+	Name        string    `json:"name"`
+	State       string    `json:"state"`
+	Reason      string    `json:"reason,omitempty"`
+	Kind        string    `json:"kind"`
+	Title       string    `json:"title"`
+	Line        string    `json:"line"`
+	Address     string    `json:"address"`
+	By          string    `json:"by"`
+	Made        string    `json:"made"`
+	Pool        bool      `json:"pool"`
+	ClaimsPool  bool      `json:"claims_pool"`
+	Paid        bool      `json:"paid"`
+	Trailer     string    `json:"trailer,omitempty"`
+	Shop        string    `json:"shop,omitempty"`
+	CreatedWith string    `json:"created_with,omitempty"`
+	Cover       string    `json:"cover,omitempty"`
+	Premiere    string    `json:"premiere,omitempty"` // the path of its page, while the entry has one
+	SentAt      time.Time `json:"sent_at"`
+	DecidedAt   time.Time `json:"decided_at,omitzero"`
 }
 
 func myEntryViewOf(e store.ShowcaseEntry) myEntryView {
 	v := myEntryView{Revision: e.Revision, Name: e.Name, State: e.State, Reason: e.Reason, Kind: e.Kind, Title: e.Title, Line: e.Line,
 		Address: e.Address, By: e.By, Made: e.Made, Pool: e.Pool, ClaimsPool: e.ClaimsPool, Paid: e.Paid, Trailer: e.Trailer, Shop: e.Shop,
-		SentAt: e.SentAt, DecidedAt: e.DecidedAt}
+		CreatedWith: e.CreatedWith, SentAt: e.SentAt, DecidedAt: e.DecidedAt}
 	if e.State == store.EntryLive {
 		v.Cover = entryCoverPath(e)
+	}
+	if !e.Premiere.IsZero() {
+		v.Premiere = premierePath(e.Name)
 	}
 	return v
 }
@@ -101,7 +107,8 @@ func (g *Gateway) listEntries(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, e := range es {
 			out = append(out, entryView{Name: e.Name, Kind: e.Kind, Title: e.Title, Line: e.Line, Address: e.Address, By: e.By,
-				Pool: e.Pool, Paid: e.Paid, Trailer: e.Trailer, Shop: e.Shop, Cover: entryCoverPath(e), ApprovedAt: e.DecidedAt})
+				Pool: e.Pool, Paid: e.Paid, Trailer: e.Trailer, Shop: e.Shop, CreatedWith: e.CreatedWith,
+				Cover: entryCoverPath(e), ApprovedAt: e.DecidedAt})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

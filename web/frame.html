@@ -83,7 +83,11 @@ and the image stays away. */}}
   <img class="pet late robot" src="/img/showcase/cast-{{index . 1}}.webp" width="96" height="84" alt="" loading="lazy">
   <img class="pet later frog" src="/img/showcase/cast-{{index . 2}}.webp" width="96" height="84" alt="" loading="lazy">{{end}}
 </div>
-<footer class="road">
+{{template "road" .}}
+{{end}}
+
+{{/* The footer. A page with a street of its own calls it alone. */}}
+{{define "road"}}<footer class="road">
   <div class="in">
     {{if .Partners}}<div class="marks">
       <picture><source type="image/webp" srcset="/img/economyofwisdom-logo.webp"><img src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo" loading="lazy"></picture>

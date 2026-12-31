@@ -212,7 +212,11 @@ func TestMenusTellHelpFromSupport(t *testing.T) {
 		got := squash(read(t, page))
 		want := `<li class="aid"><a href="/donate"` + here(page, "donate.html") + `>Support Public AI</a><a href="/sysop"` + here(page, "sysop.html") +
 			` title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>`
-		if n := strings.Count(got, want); n != 1 {
+		most := 1
+		if page == "premiere.html" { // the curtain opens under a short head, which has the Showcase and Skip alone
+			most = 0
+		}
+		if n := strings.Count(got, want); n != most {
 			t.Errorf("%s has %d menus with %s", page, n, want)
 		}
 		if strings.Contains(got, ">Support</a>") {

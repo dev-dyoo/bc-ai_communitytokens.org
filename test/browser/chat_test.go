@@ -99,6 +99,7 @@ type chatSite struct {
 	origin, boxOrigin, server string
 	port                      int
 	st                        *store.Store
+	gw                        *gateway.Gateway
 }
 
 func startChatSite(t *testing.T) *chatSite {
@@ -148,7 +149,7 @@ func startChatSiteWith(t *testing.T, wrap func(http.Handler) http.Handler) *chat
 		_ = st.Close()
 	})
 	return &chatSite{origin: origin, boxOrigin: "http://" + chatBox + "." + chatDomain + ":" + strconv.Itoa(port),
-		server: srv.URL, port: port, st: st}
+		server: srv.URL, port: port, st: st, gw: gw}
 }
 
 // chatEngine is a stub Ollama: detection for enrollment, and chat completions that stream with a

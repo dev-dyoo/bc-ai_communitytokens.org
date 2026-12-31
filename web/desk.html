@@ -177,6 +177,7 @@
     <div><dt>Opens</dt><dd class="addr">{{.Address}}</dd></div>
     {{with .Trailer}}<div><dt>Trailer</dt><dd class="addr">{{.}}</dd></div>{{end}}
     {{with .Shop}}<div><dt>Shop</dt><dd class="addr">{{.}}</dd></div>{{end}}
+    {{with .CreatedWith}}<div><dt>Created with</dt><dd><bdi>{{.}}</bdi></dd></div>{{end}}
     <div><dt>Costs</dt><dd>{{.Costs}}</dd></div>
     <div><dt>Community computers</dt><dd>{{.Pool}}</dd></div>
   </dl>
@@ -267,7 +268,14 @@
   {{with .Undo}}{{template "desk-undo" .}}{{end}}
 </section>
 
-<section class="window" aria-labelledby="front-title"><div class="titlebar"><img src="/img/showcase/icon-other.svg" width="20" height="20" alt=""><h2 id="front-title">{{if .Front}}It stands in front{{else}}Put it in front{{end}}</h2></div>
+{{with .Premiere}}<section class="window" aria-labelledby="premiere-title"><div class="titlebar"><img src="/img/showcase/icon-film.svg" width="20" height="20" alt=""><h2 id="premiere-title">Its premiere</h2></div><div class="in">
+  <p class="url" id="premiere">{{.}}</p>
+  <div class="pair"><button type="button" class="btn needs-js" data-share="premiere" aria-label="Share the premiere" hidden>Share</button><button type="button" class="btn needs-js" data-copy="premiere" aria-label="Copy the link of the premiere">Copy</button><a class="btn" href="{{.}}" target="_blank" rel="noopener">See it</a></div>
+  <p>The link works as long as the {{$.Entry.Category.Object}} is on the shelf. When you end the premiere, it leads to the entry's page.</p>
+  <form method="post" action="/n/{{$.Entry.Name}}/premiere-end"><button class="btn wide-btn">End the premiere</button></form>
+</div></section>
+
+{{end}}<section class="window" aria-labelledby="front-title"><div class="titlebar"><img src="/img/showcase/icon-other.svg" width="20" height="20" alt=""><h2 id="front-title">{{if .Front}}It stands in front{{else}}Put it in front{{end}}</h2></div>
 <div class="in">
   {{if .Front}}<p>{{with .Front.Until}}Until {{.}}{{else}}Until you stop it{{end}}{{if .Front.Big}}, as the big {{.Entry.Category.Object}} of the landing page{{end}}.</p>
   <form method="post" action="/n/{{.Entry.Name}}/unfront"><button class="btn wide-btn">Stop it</button></form>
@@ -277,6 +285,7 @@
     <fieldset><legend>{{if .Front}}From today{{else}}For how long{{end}}</legend><div class="picks">
       <label><input type="radio" name="days" value="7">7 days</label><label><input type="radio" name="days" value="14" checked>14 days</label><label><input type="radio" name="days" value="30">30 days</label><label><input type="radio" name="days" value="0">Until I stop it</label></div></fieldset>
     <label class="strip plainly"><input type="checkbox" name="big" value="1"{{if .Front}}{{if .Front.Big}} checked{{end}}{{end}}><span><b>As the big {{.Entry.Category.Object}}</b> on the landing page, in place of {{.Big}}, which moves one place on.</span></label>
+    {{if not .Premiere}}<label class="strip plainly"><input type="checkbox" name="premiere" value="1"{{if not .Front}} checked{{end}}><span><b>Open it with a premiere,</b> a small show to share.</span></label>{{end}}
     <button class="btn{{if not .Front}} go{{end}} wide-btn">{{if .Front}}Change it{{else}}Put it in front{{end}}</button>
   </form>{{end}}
 </div></section>
