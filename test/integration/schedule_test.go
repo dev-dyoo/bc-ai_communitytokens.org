@@ -44,11 +44,20 @@ func laterToday() string {
 	return from.Format("15:04") + "-" + from.Add(time.Hour).Format("15:04")
 }
 
-// TestScheduleEndToEnd (#229): hours set beside a running agent pause its box. The public card says so,
-// with the hours and the time it is back, and a chat gets 503 with Retry-After. --online 24/7 brings the
-// box back on the same connection, and a chat is answered. A box that starts outside its hours is
-// paused from its first moment.
-func TestScheduleEndToEnd(t *testing.T) {
+// sharedBox is a box with no hours, enrolled on a new site and online, whose agent looks at its
+// configuration every 50 ms.
+type sharedBox struct {
+	*site
+	name, key string
+	body      []byte // a chat with its model
+	env       agent.Env
+	eng       *StubEngine
+	out       *lockedBuffer
+	stop      func() error
+}
+
+func shareBox(t *testing.T) *sharedBox {
+	t.Helper()
 	const model, box = "qwen4:35b-a3b", "alpha"
 	s := startSite(t, time.Now, time.After)
 	key := s.issueKey(t)
@@ -73,13 +82,23 @@ func TestScheduleEndToEnd(t *testing.T) {
 	}
 	enroll(t, s, s.url, box, model, env, out)
 	env.EngineURL = "" // the flag; run and configure read the saved engine
-	stop := runAgent(t, env)
+	b := &sharedBox{site: s, name: box, key: key, env: env, eng: eng, out: out, stop: runAgent(t, env),
+		body: []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"Say hello."}]}`)}
 	waitFor(t, "the box online", 10*time.Second, func() bool { return s.hoursCard(t, box).Status == "online" })
+	return b
+}
+
+// TestScheduleEndToEnd (#229): hours set beside a running agent pause its box. The public card says so,
+// with the hours and the time it is back, and a chat gets 503 with Retry-After. --online 24/7 brings the
+// box back on the same connection, and a chat is answered. A box that starts outside its hours is
+// paused from its first moment.
+func TestScheduleEndToEnd(t *testing.T) {
+	s := shareBox(t)
+	box, key, body, env, eng, out, stop := s.name, s.key, s.body, s.env, s.eng, s.out, s.stop
 	if c := s.hoursCard(t, box); c.Schedule != nil || c.NextChange != nil {
 		t.Errorf("a box with no hours: %+v", c)
 	}
 
-	body := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"Say hello."}]}`)
 	refused := func(what string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

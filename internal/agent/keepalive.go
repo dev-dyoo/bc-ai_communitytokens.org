@@ -59,7 +59,7 @@ func (rl *relay) forget(model string) {
 }
 
 // refreshDue reports whether a call through /v1 for model is due a refresh: the engine is Ollama,
-// the keep-alive is above 0, the box is inside its sharing hours, and the model's last refresh or
+// the keep-alive is above 0, the box is not paused, and the model's last refresh or
 // native chat is at least half the keep-alive old. A refresh that is due counts from now, so calls
 // that end together send one. forwardMethod asks before the call's end frame.
 func (rl *relay) refreshDue(model string) bool {
@@ -85,7 +85,7 @@ func (rl *relay) refresh(ctx context.Context, model string) {
 }
 
 // unloadKept asks Ollama to unload each model that is loaded for the agent's own keep-alive, once the
-// box's sharing hours are over. A call within half a keep-alive of the last one the agent sent goes
+// box is paused. A call within half a keep-alive of the last one the agent sent goes
 // without (refreshDue) and restarts it at Ollama, so one can last a keep-alive and a half. A model
 // loaded after that is another program's, and stays.
 func (rl *relay) unloadKept(ctx context.Context) {
@@ -101,7 +101,7 @@ func (rl *relay) unloadKept(ctx context.Context) {
 	rl.keptMu.Unlock()
 	slices.Sort(models)
 	for _, m := range models {
-		if rl.ask(ctx, m, 0, refreshWait, "unload it", "asked Ollama to unload it until the sharing hours begin again") {
+		if rl.ask(ctx, m, 0, refreshWait, "unload it", "asked Ollama to unload it until the box shares again") {
 			rl.forget(m)
 		}
 	}
@@ -110,7 +110,7 @@ func (rl *relay) unloadKept(ctx context.Context) {
 // ask sends Ollama POST /api/generate with model, the keep-alive keep and no prompt, within wait,
 // and prints one line with the model's name: done when Ollama answers 200, else that asking it to
 // do what failed. It reports false, and prints nothing, when ctx ended first: a stop, a dropped
-// connection or a change of the sharing hours cut the call short. A model a rescan withdrew gets no
+// connection or a change of the box's state cut the call short. A model a rescan withdrew gets no
 // such call, an unload included: Ollama may pass it on to another computer now (ADR 0103).
 func (rl *relay) ask(ctx context.Context, model string, keep, wait time.Duration, what, done string) bool {
 	if !rl.isShared(model) {

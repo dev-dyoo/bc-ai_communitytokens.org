@@ -77,7 +77,7 @@ func (rl *relay) loadedModels(ctx context.Context, shared []string) (loaded []st
 	return loaded, len(ps.Models), true
 }
 
-// warm runs beside the heartbeat while a connection is open and the box is inside its sharing hours,
+// warm runs beside the heartbeat while a connection is open and the box is not paused,
 // until ctx ends, on Ollama only. It sends the preload when one is due, then reports the loaded models
 // to the gateway at once, after each call (poke) and every loadedEvery, and refreshes the preloaded
 // model while Ollama lists it.

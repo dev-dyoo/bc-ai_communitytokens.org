@@ -68,6 +68,7 @@ func TestReloadEqualsRestart(t *testing.T) {
 		"AllowEndpoints":      {change: func(c *Config) { c.AllowEndpoints = []string{proto.CapImages} }},
 		"VouchedOnly":         {change: func(c *Config) { c.VouchedOnly = true }},
 		"Online":              {change: func(c *Config) { c.Online = "22:00-07:00" }, same: true}, // the open connection follows it
+		"Paused":              {change: func(c *Config) { c.Paused = true }, same: true},          // and this
 	}
 	for i := range reflect.TypeFor[Config]().NumField() {
 		name := reflect.TypeFor[Config]().Field(i).Name

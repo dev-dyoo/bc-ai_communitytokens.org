@@ -110,7 +110,7 @@ A code from another gateway needs that gateway's address in front, as in `CT_SER
 
 </details>
 
-Press Ctrl-C to stop sharing. To start again, run `~/.communitytokens/bin/ct-agent run`. A computer that shares earns badges and has a page of its own, and its owner's calls go first on it.
+Press Ctrl-C to stop sharing. To keep the computer to yourself for a while, run `~/.communitytokens/bin/ct-agent pause`: your box stays connected, shows as paused and takes no new calls until `ct-agent resume`. To start again after a stop, run `~/.communitytokens/bin/ct-agent run`. A computer that shares earns badges and has a page of its own, and its owner's calls go first on it.
 
 <p>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/genesis-member@2x.png" width="88" height="31" alt="Badge: Genesis Member"></a>

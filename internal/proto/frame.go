@@ -77,6 +77,7 @@ const (
 const (
 	ReasonDrain    = "drain"    // the agent is stopping
 	ReasonSchedule = "schedule" // the producer's sharing hours are over
+	ReasonProducer = "producer" // the producer paused the box, until they resume it
 )
 
 // Notice is a gateway-to-agent message explaining an available update, an unsupported agent

@@ -47,7 +47,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.39"
+	Version  = "0.1.40"
 	Revision = "dev"
 )
 
@@ -107,6 +107,8 @@ type Config struct {
 	VouchedOnly    bool     `json:"vouched_only,omitempty"`
 	// Online is the weekly hours the box shares in, as internal/schedule writes them. "" is always.
 	Online string `json:"online,omitempty"`
+	// Paused is ct-agent pause: the box takes no call until ct-agent resume, whatever its hours.
+	Paused bool `json:"paused,omitempty"`
 }
 
 // TokenLinePrefix starts the one line enroll --no-save-token prints with the new box token, so the
@@ -1178,7 +1180,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return err
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: picks, ShareAll: shareAll, EngineBaseURL: info.BaseURL,
-		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly, Online: old.Online}
+		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly, Online: old.Online, Paused: old.Paused}
 	env.setOnline(&cfg)
 	if env.NoSaveToken {
 		cfg.Token, cfg.TokenFromSupervisor = "", true
@@ -1554,7 +1556,7 @@ func Run(ctx context.Context, env Env) error {
 			}
 		}()
 	}
-	r := &runner{env: env, cfg: cfg, server: server, supervised: supervised, aborted: aborted, sharing: sharing}
+	r := &runner{env: env, cfg: cfg, server: server, supervised: supervised, aborted: aborted, sharing: sharing, paused: cfg.Paused}
 	r.report(&event.Starting{Box: cfg.Box, Server: server, AgentVersion: Version})
 	if err := r.prepare(ctx); err != nil {
 		if ctx.Err() != nil {
@@ -1828,9 +1830,10 @@ type runner struct {
 	engineDown bool       // engine_lost went out, and no engine_detected since
 	goneAt     time.Time  // when a call or a rescan last failed to reach the engine
 	seenAt     time.Time  // when the engine last answered one
-	// sharing is the box's hours as last read from the configuration, and badHours what kept the latest
-	// read from replacing them (readHours). A session and its goroutine for the state use them in turn.
+	// sharing is the box's hours and paused the producer's own pause, as last read from the configuration,
+	// and badHours what kept the latest read from replacing them (readHours). A session and its goroutine for the state use them in turn.
 	sharing    schedule.Schedule
+	paused     bool
 	badHours   string
 	lastNotice string // avoids repeating the same advisory notice across reconnects
 }
@@ -1967,7 +1970,7 @@ func (r *runner) reload(ctx context.Context) error {
 	}
 	was := r.cfg // takes the new fields one kind at a time; once it equals cfg, that kind is all that changed
 	was.Server, was.Token, was.TokenFromSupervisor = cfg.Server, cfg.Token, cfg.TokenFromSupervisor
-	was.Online = cfg.Online // the open connection's own poll follows the hours
+	was.Online, was.Paused = cfg.Online, cfg.Paused // the open connection's own poll follows them
 	if slices.Equal(was.Models, cfg.Models) {
 		was.Models = cfg.Models // [] and null both share no model, and DeepEqual tells them apart
 	}
@@ -2266,7 +2269,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	r.readHours()
 	hours := r.hoursNow()
 	hello := proto.Frame{T: "hello", Card: &card, ComputerID: r.computerID}
-	if hours.info != nil { // without hours the box serves, as a hello without avail says
+	if hours.info != nil || hours.paused { // without either the box serves, as a hello without avail says
 		hello.Avail = hours.avail()
 	}
 	err = codec.Send(hctx, hello)
@@ -2286,7 +2289,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	}
 	welcomedAt := r.env.Now()
 	r.report(&event.Connected{Box: r.cfg.Box, API: apiAddress(r.server, r.cfg.Box), Models: modelNames(card.Models)})
-	if hours.info != nil {
+	if hours.info != nil || hours.paused {
 		r.say("%s", hours.line())
 	}
 	if w.Notice != nil {
@@ -2569,7 +2572,7 @@ type relay struct {
 	seq        atomic.Int64
 	keptMu     sync.Mutex
 	keptAt     map[string]time.Time // model: when Ollama last took its keep-alive from the agent
-	resting    atomic.Bool          // the box is outside its sharing hours: a call gets no refresh
+	resting    atomic.Bool          // the box is paused: a call gets no refresh
 }
 
 // filterCapabilities intersects probed capabilities with a producer's endpoint allowlist.

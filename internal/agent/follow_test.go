@@ -325,11 +325,11 @@ func TestScheduleEdited(t *testing.T) {
 	const zone = "America/Denver"
 	h := startHours(t, nights, noon)
 	h.setHours("Mo-Fr 20:00-08:00")
-	h.pass(29 * time.Second)
+	h.pass(time.Second)
 	h.noAvail("before the next look")
 	h.pass(time.Second)
 	h.wantAvail("later hours", h.nextAvail(), proto.StatePaused, h.at(5, 20), "Mo-Fr 20:00-08:00", zone)
-	h.wantRefused("a call", h.chat(), "28770")
+	h.wantRefused("a call", h.chat(), "28798")
 
 	h.setHours("Mo-Fr 20:00-07:00")
 	h.pass(30 * time.Second)
@@ -349,7 +349,7 @@ func TestScheduleEdited(t *testing.T) {
 			t.Errorf("%s: three looks said %q, want one line", broken, said)
 		}
 	}
-	h.wantRefused("a call with a broken file", h.chat(), "28560")
+	h.wantRefused("a call with a broken file", h.chat(), "28588")
 	if err := os.WriteFile(h.env.ConfigPath, good, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +498,7 @@ func TestPauseUnloads(t *testing.T) {
 	if got := h.eng.waitGens(t, 5); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the last call: %v, want %v", got, want)
 	}
-	waitOut(t, h.out, big+": asked Ollama to unload it until the sharing hours begin again\n")
+	waitOut(t, h.out, big+": asked Ollama to unload it until the box shares again\n")
 	h.eng.psCtx.Store(0)
 	h.eng.psSmall.Store(true)
 	h.pass(5 * time.Hour)

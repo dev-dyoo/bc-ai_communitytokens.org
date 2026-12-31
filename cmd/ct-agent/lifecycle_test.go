@@ -171,6 +171,8 @@ func TestLifecycleCLIHelpAndSubcommands(t *testing.T) {
 	helpText := strings.Join(strings.Fields(out.String()), " ")
 	for _, want := range []string{
 		"ct-agent stop",
+		"ct-agent pause",
+		"ct-agent resume",
 		"ct-agent service",
 		"ct-agent uninstall",
 		"Public ledger rows stay public",
@@ -208,6 +210,36 @@ func TestLifecycleCLIHelpAndSubcommands(t *testing.T) {
 		}
 		if !strings.Contains(out.String(), "Public ledger rows stay public") {
 			t.Errorf("uninstall CLI output lacks public ledger notice:\n%s", out.String())
+		}
+	}
+}
+
+// TestPauseAndResumeCommands (#260): each command reaches the configuration it is given, takes no
+// argument, and exits 1 on a computer that is not enrolled.
+func TestPauseAndResumeCommands(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if err := agent.SaveConfig(config, agent.Config{Server: "https://communitytokens.org", Box: "sevslaptop", Token: "ctt_test"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args   []string
+		code   int
+		says   string
+		paused bool
+	}{
+		{[]string{"pause", "--config", config}, 0, "Paused sevslaptop.", true},
+		{[]string{"pause", "now", "--config", config}, 2, "Usage: ct-agent pause [--config PATH]", true},
+		{[]string{"resume", "now", "--config", config}, 2, "Usage: ct-agent resume [--config PATH]", true},
+		{[]string{"resume", "--config", config}, 0, "Resumed sevslaptop.", false},
+		{[]string{"pause", "--config", config + ".none"}, 1, "not enrolled", false},
+		{[]string{"resume", "--config", config + ".none"}, 1, "not enrolled", false},
+	} {
+		var out bytes.Buffer
+		if code := run(t.Context(), tc.args, &out, &out); code != tc.code || !strings.Contains(out.String(), tc.says) {
+			t.Errorf("%q: exit %d, output %q; want %d and %q", tc.args, code, out.String(), tc.code, tc.says)
+		}
+		if cfg, err := agent.LoadConfig(config); err != nil || cfg.Paused != tc.paused {
+			t.Errorf("%q: saved paused %v (%v), want %v", tc.args, cfg.Paused, err, tc.paused)
 		}
 	}
 }

@@ -50,7 +50,8 @@ stops ct-agent. Two things follow:
 
 - ct-exec. It is on the MCP stack (#214, #215), which has yet to merge. The
   schedule code lives in its own package so ct-exec can use it after.
-- A manual pause command, and holidays and dated exceptions.
+- A manual pause command, which ADR 0107 adds, and holidays and dated
+  exceptions.
 - Setting the schedule from the site. This design keeps the path open: the
   gateway already holds each box's schedule, and a later change adds a frame
   from gateway to agent that carries a new one, sent only for the box's

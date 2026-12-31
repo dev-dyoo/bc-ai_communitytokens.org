@@ -8,6 +8,8 @@
 //	             [--online SCHEDULE] [--engine-key-fd N] [--events json] [--config PATH]
 //	ct-agent status [--config PATH]
 //	ct-agent stop [--config PATH]
+//	ct-agent pause [--config PATH]
+//	ct-agent resume [--config PATH]
 //	ct-agent service <install|remove> [--config PATH]
 //	ct-agent update [--server URL] [--check] [--no-restart] [--json] [--config PATH]
 //	ct-agent recommend [--modality NAME] [--json] [--config PATH]
@@ -55,6 +57,9 @@ Usage:
                                                        again on that interval (default 30s; 0 turns it off)
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent stop                                        stop a running ct-agent for this configuration
+  ct-agent pause                                       take no new calls until ct-agent resume: the box stays connected
+                                                       and shows as paused, and the calls in flight finish
+  ct-agent resume                                      take calls again, within the sharing hours when it has any
   ct-agent service <install|remove>                    write or remove an opt-in launchd or systemd user unit
   ct-agent update [--server URL] [--check] [--no-restart] [--json]
                                                        download, verify and install the latest ct-agent binary
@@ -137,6 +142,8 @@ var synopsis = map[string]string{
 		"[--online SCHEDULE] [--engine-key-fd N] [--events json] [--config PATH]",
 	"status":    "ct-agent status [--config PATH]",
 	"stop":      "ct-agent stop [--config PATH]",
+	"pause":     "ct-agent pause [--config PATH]",
+	"resume":    "ct-agent resume [--config PATH]",
 	"service":   "ct-agent service <install|remove> [--config PATH]",
 	"update":    "ct-agent update [--server URL] [--check] [--no-restart] [--json] [--config PATH]",
 	"recommend": "ct-agent recommend [--modality NAME] [--json] [--config PATH]",
@@ -180,7 +187,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
-	case "gateways", "enroll", "configure", "run", "status", "stop", "service", "update", "recommend", "leave", "uninstall":
+	case "gateways", "enroll", "configure", "run", "status", "stop", "pause", "resume", "service", "update", "recommend", "leave", "uninstall":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -373,7 +380,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if msg != "" {
 		return usageError(msg)
 	}
-	want := map[string]int{"gateways": 0, "enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "update": 0, "recommend": 0, "leave": 0, "uninstall": 0}[cmd]
+	want := map[string]int{"gateways": 0, "enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "pause": 0, "resume": 0, "service": 1, "update": 0, "recommend": 0, "leave": 0, "uninstall": 0}[cmd]
 	if len(pos) != want {
 		return failed(2, &event.Failure{Code: event.CodeUsage, Message: "Usage: " + synopsis[cmd]},
 			func() { _, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd]) })
@@ -457,6 +464,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	case "stop":
 		err = agent.Stop(ctx, env)
+	case "pause":
+		err = agent.Pause(env)
+	case "resume":
+		err = agent.Resume(env)
 	case "service":
 		if pos[0] == "install" {
 			binPath, berr := os.Executable()

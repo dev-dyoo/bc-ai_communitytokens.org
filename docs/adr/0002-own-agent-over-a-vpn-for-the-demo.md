@@ -66,7 +66,9 @@ producer's enrollment is shown on a projector.
   60 s.
 - The agent runs in the foreground, so closing its terminal takes the box
   offline, which the demo shows. A launchd or systemd user service comes
-  after the demo (design, "After the demo").
+  after the demo (design, "After the demo"). Amended by ADR 0107:
+  `ct-agent service install` writes that service, and `ct-agent pause` keeps
+  the connection and takes no calls.
 - A producer who loses both the agent's configuration and the owner key needs
   Sev to release the name. Amended by ADR 0069: a producer who holds both takes
   the box off the network themselves with `ct-agent leave`, and one who lost

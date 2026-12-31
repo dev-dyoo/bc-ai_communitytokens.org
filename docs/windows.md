@@ -29,4 +29,6 @@ To serve again later, run `~\.communitytokens\bin\ct-agent.exe run`. Ctrl-C stop
 
 To share only at some hours, run `~\.communitytokens\bin\ct-agent.exe configure --online "Mo-Fr 18:00-08:00; Sa,Su 00:00-24:00"`. Outside them the box stays connected and takes no calls. An open agent follows the new hours within 30 seconds (restart one that started before version 0.1.39), and `--online 24/7` clears them. The hours run on this PC's clock. After a change of its time zone, stop the agent and run it again.
 
+To take a break at any time, run `~\.communitytokens\bin\ct-agent.exe pause`. The box stays connected, shows as paused and takes no new calls, and the calls in flight finish. `ct-agent.exe resume` ends the pause.
+
 To take the box off the network for good, run `~\.communitytokens\bin\ct-agent.exe leave`: it says what stays public, then asks for the owner key and the box's name ([ADR 0069](adr/0069-a-producer-takes-their-own-box-off-the-network.md)). Windows keeps a program's file while it runs, so `leave` and `uninstall` may leave the `~\.communitytokens` folder behind. Delete it in Explorer once the command has ended.
