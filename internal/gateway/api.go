@@ -48,7 +48,7 @@ const (
 	maxEventLimit      = 200
 	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
 	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
-	ledgerTTL          = 2 * time.Second // the whole ledger is added up at most once in this time
+	ledgerTTL          = 2 * time.Second // the ledger's totals are read at most once in this time
 
 	settingKeysPaused     = "keys_paused"           // "1" while admin pause-keys is on
 	settingToolsPaused    = "tools_paused"          // "1" while admin pause-tools is on
@@ -155,7 +155,7 @@ type Gateway struct {
 	held              heldBytes          // the bytes of bodies and showcase pages in memory (hardening.go)
 	pages             sharedPages        // the showcase pages that somebody reads (shared_pages.go)
 	pieceWait         time.Duration      // how long a caller may take for a piece of a file or a page; tests shorten it
-	wholeLedger       ledgerSums         // sums over the whole ledger, for whoever asks without a key
+	wholeLedger       ledgerSums         // the ledger's totals, for whoever asks without a key
 	bodyGrace         time.Duration      // how long a body may take before its size counts; tests shorten it
 	ipRateMu          sync.Mutex         // held while the ip-rate setting is read
 	ipRateAt          time.Time          // when it was last read
@@ -1302,7 +1302,7 @@ type ledgerRowView struct {
 	EquivalentTokens *int      `json:"equivalent_tokens,omitempty"`
 }
 
-// ledgerSums holds what adding up the whole ledger gave, for the answers that need no key: each sum is read at most
+// ledgerSums holds the ledger's totals, for the answers that need no key: each is read at most
 // once in ledgerTTL, however many ask. Whoever comes during a read waits for it.
 type ledgerSums struct {
 	totals, withTest, day lately[[]store.Totals]

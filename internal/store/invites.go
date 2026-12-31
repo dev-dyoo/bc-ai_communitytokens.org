@@ -62,9 +62,9 @@ const refLen = 12
 
 // sqlFirstCall is when the box b first answered a call for another key, as the badge rules count calls,
 // in Unix milliseconds; NULL while it has not. It reads that box's own calls in order up to the first
-// that counts.
-const sqlFirstCall = `(SELECT e.ts FROM events e INDEXED BY events_box_kind_ts CROSS JOIN usage u ON u.id=e.ref
-WHERE e.box=b.name AND e.kind='call' AND ` + sqlCountedRow + ` ORDER BY e.ts, e.id LIMIT 1)`
+// that counts, and none of them when the running totals hold no counted call.
+const sqlFirstCall = `CASE WHEN ` + sqlHasCounted + ` THEN (SELECT e.ts FROM events e INDEXED BY events_box_kind_ts CROSS JOIN usage u ON u.id=e.ref
+WHERE e.box=b.name AND e.kind='call' AND ` + sqlCountedRow + ` ORDER BY e.ts, e.id LIMIT 1) END`
 
 // An invite belongs to the box that made it and to no later holder of that box's name: it keeps the
 // time that box was made (inviter_since). That tells the holders apart whoever took the box off, a

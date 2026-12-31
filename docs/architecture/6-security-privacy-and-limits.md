@@ -385,7 +385,8 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Requests that a network address has open | an eighth of the places that are free, 1,024 at most, agents, shared tabs, room streams and answers included; the next gets 429 with `Retry-After: 10`. The places are `--max-conns` less a sixteenth | `openRequests`, `internal/gateway/hardening.go` |
 | Bodies and showcase pages in memory | 384 MiB together, and for a network address as much as is free; the next gets 429 with `Retry-After: 10`. All readers of a page share one copy, and reading it from the database costs a call for each MiB | `heldBytes`, `internal/gateway/hardening.go`; `internal/gateway/shared_pages.go` |
 | A piece of a file or a showcase page | 2 minutes for 64 KiB at most; then the connection ends | `pieceWait`, `internal/gateway/shared_pages.go` |
-| Sums over the whole ledger for `/api/ledger`, `/api/constellation` and MCP | read at most once every 2 s | `ledgerSums`, `internal/gateway/api.go` |
+| Totals of the ledger and of the last 24 hours for `/api/ledger`, `/api/constellation` and MCP | read at most once every 2 s | `ledgerSums`, `internal/gateway/api.go` |
+| Reading a lifetime total | one row for each box, whatever the length of the ledger (ADR 0112) | `usage_totals`, `internal/store/totals.go` |
 | What counts as one address | an IPv4 address, or an IPv6 network of 64 bits, for every limit per client address | `clientNetwork`, `internal/gateway/hardening.go` |
 | Addresses remembered | 16,384; the one that has been away longest makes room | `internal/gateway/hardening.go` |
 

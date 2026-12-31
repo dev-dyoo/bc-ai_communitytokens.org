@@ -62,6 +62,12 @@ func TestPickDayHeroQueue(t *testing.T) {
 		_, err := s.db.ExecContext(t.Context(), q, args...)
 		must(t, err)
 	}
+	edit := func(t *testing.T, s *Store, q string, args ...any) { // changes the ledger's rows by hand, so the totals are made again
+		t.Helper()
+		exec(t, s, q, args...)
+		exec(t, s, `DROP TRIGGER usage_totals_add`)
+		must(t, migrate(t.Context(), s.db))
+	}
 	sleptAt := func(at time.Time) func(*testing.T, *Store) {
 		return func(t *testing.T, s *Store) { exec(t, s, `UPDATE connections SET disconnected_at=?`, at.Unix()) }
 	}
@@ -75,13 +81,13 @@ func TestPickDayHeroQueue(t *testing.T) {
 			func(t *testing.T, s *Store) { must(t, s.SetBoxSwitchedOff(t.Context(), "sev", false)) }},
 		{"taken off the front page", "sev", func(t *testing.T, s *Store) { must(t, s.SetBoxFeatureOff(t.Context(), "sev", true)) },
 			func(t *testing.T, s *Store) { must(t, s.SetBoxFeatureOff(t.Context(), "sev", false)) }},
-		{"no call answered", "sev", func(t *testing.T, s *Store) { exec(t, s, `DELETE FROM usage`) },
+		{"no call answered", "sev", func(t *testing.T, s *Store) { edit(t, s, `DELETE FROM usage`) },
 			func(t *testing.T, s *Store) { answered(t, s, "sev", "consumer", joined.Add(time.Hour)) }},
-		{"calls with its own key alone", "sev", func(t *testing.T, s *Store) { exec(t, s, `UPDATE usage SET key_id='owner-sev'`) },
+		{"calls with its own key alone", "sev", func(t *testing.T, s *Store) { edit(t, s, `UPDATE usage SET key_id='owner-sev'`) },
 			func(t *testing.T, s *Store) { answered(t, s, "sev", "consumer", joined.Add(time.Hour)) }},
-		{"a failed call alone", "sev", func(t *testing.T, s *Store) { exec(t, s, `UPDATE usage SET status=502`) },
+		{"a failed call alone", "sev", func(t *testing.T, s *Store) { edit(t, s, `UPDATE usage SET status=502`) },
 			func(t *testing.T, s *Store) { answered(t, s, "sev", "consumer", joined.Add(time.Hour)) }},
-		{"calls of an earlier holder of the name", "sev", func(t *testing.T, s *Store) { exec(t, s, `UPDATE usage SET ts=?`, joined.Add(-time.Hour).Unix()) },
+		{"calls of an earlier holder of the name", "sev", func(t *testing.T, s *Store) { edit(t, s, `UPDATE usage SET ts=?`, joined.Add(-time.Hour).Unix()) },
 			func(t *testing.T, s *Store) { answered(t, s, "sev", "consumer", joined.Add(time.Hour)) }},
 		{"asleep for 24 hours", "sev", sleptAt(heroNoon.Add(-24 * time.Hour)), sleptAt(heroNoon.Add(-24*time.Hour + time.Second))},
 		{"never connected", "sev", func(t *testing.T, s *Store) { exec(t, s, `DELETE FROM connections`) },
