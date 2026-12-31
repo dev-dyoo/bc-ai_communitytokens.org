@@ -174,5 +174,37 @@
     "source": "/img/icons/first-light.png",
     "master": "/img/icons/first-light-24.png",
     "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "owner-online",
+    "group": "status",
+    "alt": "Pixel window with a green light, and somebody at it",
+    "source": "/img/icons/owner-online.png",
+    "master": "/img/icons/owner-online-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "owner-away",
+    "group": "status",
+    "alt": "Pixel window with its blind half down over an empty room",
+    "source": "/img/icons/owner-away.png",
+    "master": "/img/icons/owner-away-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "owner-offline",
+    "group": "status",
+    "alt": "Pixel window at night, with the moon in it",
+    "source": "/img/icons/owner-offline.png",
+    "master": "/img/icons/owner-offline-24.png",
+    "prompt_sha256": "hand-drawn"
+  },
+  {
+    "id": "owner-trouble",
+    "group": "status",
+    "alt": "Pixel window with a grey figure, and an exclamation mark in front",
+    "source": "/img/icons/owner-trouble.png",
+    "master": "/img/icons/owner-trouble-24.png",
+    "prompt_sha256": "hand-drawn"
   }
 ]

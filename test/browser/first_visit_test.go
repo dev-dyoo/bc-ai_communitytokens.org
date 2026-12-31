@@ -102,6 +102,7 @@ func TestFirstVisit(t *testing.T) {
 			{"home", "/", []string{"/api/stats", "/api/boxes"}, fmt.Sprintf(digits, "[data-net-figure=tokens_all]") + boxes + ` && document.querySelector("#net-status").textContent === ""`},
 			{"dashboard", "/dashboard", []string{"/api/stats", "/api/boxes"}, fmt.Sprintf(digits, "[data-stat=tokens_all]") + boxes},
 			{"heroes", "/hero", []string{"/api/boxes", "/api/heroes"}, `document.querySelectorAll("#hero-dir-list .hero-dir-card").length === 15`},
+			{"bbs", "/bbs", []string{"/api/stats", "/api/boxes"}, `/^\d+ of \d+ shared computers are awake\.$/.test(document.querySelector("#count")?.textContent)`},
 			{"messenger", "/messenger", []string{"/api/boxes", "/api/browser-nodes"}, `!!document.querySelector("#status")?.textContent.startsWith("Connected to ")`},
 		} {
 			t.Run(vp.name+"-"+pg.name, func(t *testing.T) {

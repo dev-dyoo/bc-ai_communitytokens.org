@@ -222,10 +222,10 @@
     root.classList.add("has-max");
     w.max.setAttribute("aria-label", "Restore " + w.name);
     // The page behind the window is out of reach of Tab and of a screen reader until the window
-    // is restored. The taskbar, its menu, the page's announcements and its dialogs stay: one may open over the window.
+    // is restored. The taskbar, what opens from it, the page's announcements and its dialogs stay: one may open over the window.
     for (let el = w.win; el.parentElement && el !== document.body; el = el.parentElement) {
       for (const sib of el.parentElement.children) {
-        if (sib !== el && sib !== bar && !sib.inert && !sib.matches("dialog, nav.task, #menu, script, template, [aria-live], [role=status], [role=alert]")) {
+        if (sib !== el && sib !== bar && !sib.inert && !sib.matches("dialog, nav.task, [popover], script, template, [aria-live], [role=status], [role=alert]")) {
           sib.inert = true;
           behind.push(sib);
         }

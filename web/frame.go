@@ -80,6 +80,7 @@ var places = []place{
 	{Name: "Messenger", Address: "/messenger", Picture: "/img/icons/transcript-24.png"},
 	{Name: "Showcase", Address: "/showcase", Picture: "/img/showcase/icon-game.svg"},
 	{Name: "BrowserNode.exe", Address: "/browser-node", Picture: "/img/icons/gpu-chip-24.png"},
+	{Name: "BBS.EXE", Second: "Old-style text menu", Address: "/bbs", Picture: "/img/bbs/icon.svg"},
 	{Name: "Badges", Address: "/badges", Picture: "/img/icons/shield-check-24.png", Line: true},
 	{Name: "Leaderboard", Address: "/leaderboard", Picture: "/img/icons/laurel-24.png"},
 	{Name: "Heroes", Address: "/hero", Picture: "/img/icons/people-star-24.png"},
@@ -127,6 +128,8 @@ func frames() *template.Template {
 		"computeInbox":  func() string { return ComputeInbox },
 		"showcaseInbox": func() string { return ShowcaseInbox },
 		"securityInbox": func() string { return SecurityInbox },
+		"bbsWhat":       func() string { return bbsWhat },
+		"bbsLines":      func() []bbsLine { return bbsLines },
 	}).Parse(frameSource))
 }
 

@@ -102,7 +102,7 @@ func TestFrame(t *testing.T) {
 			t.Errorf("%s has %d headings of the first rank", file, n)
 		}
 		if head := page.find(byTag("header")); len(head) == 0 || !head[0].is("window") {
-			t.Errorf("%s has no header.window, where presence.js puts an owner's status", file)
+			t.Errorf("%s has no header.window", file)
 		}
 		here := page.find(func(n *node) bool { return n.attr["aria-current"] == "page" })
 		want := 1
@@ -119,6 +119,9 @@ func TestFrame(t *testing.T) {
 		if len(tasks) != 1 {
 			t.Errorf("%s has %d taskbars", file, len(tasks))
 			continue
+		}
+		if tray := page.find(byClass("tray"))[0]; len(tray.find(byID("clock"))) != 1 {
+			t.Errorf("%s has no clock in its tray, where presence.js puts the light of an owner", file)
 		}
 		if awake := page.find(byID("awake"))[0]; awake.textContent() != "" {
 			t.Errorf("%s says %q before the gateway has", file, awake.textContent())
@@ -165,7 +168,7 @@ func TestFramePlaces(t *testing.T) {
 		}
 	}
 	all := Frame{}.MenuPlaces()
-	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, Badges, Leaderboard, Heroes, Questions, Security, Support Public AI, Message the Sysop"; got != want {
+	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, BBS.EXE, Badges, Leaderboard, Heroes, Questions, Security, Support Public AI, Message the Sysop"; got != want {
 		t.Errorf("the menu has %s, want %s", got, want)
 	}
 	for _, p := range all {

@@ -755,61 +755,19 @@
     }
   });
 
-  // ---- The owner's own status (presence.js, ADR 0070) ----
+  // ---- The owner's own status (presence.js, ADR 0104) ----
 
-  const PLAN = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "long", day: "numeric" });
-
-  // drawShare sets the switch to what this browser shares for the box on the page. The line under it
-  // answers a press, and goes once sharing starts or stops from somewhere else: the bar, another page
-  // or a pass that ended. A press here writes its answer after this has run.
-  let drawn = "";
-  function drawShare() {
-    const mine = CTPresence.boxes().get(current);
-    const now = current + (mine ? " " + mine.pass : "");
-    if (now !== drawn) {
-      drawn = now;
-      say($("own-share-result"), "");
-    }
-    setText($("own-share"), mine ? "Stop sharing" : "Show when I am online");
-    const ends = mine ? new Date(mine.ends_at) : null;
-    setText($("own-share-until"), !mine ? "" : isNaN(ends) ? "On in this browser." : "On in this browser until " + PLAN.format(ends) + ". The bar at the top of each page changes it.");
-  }
-  CTPresence.onChange(drawShare);
-
-  async function toggleSharing(box) {
-    const result = $("own-share-result");
-    const field = $("own-key");
-    if (CTPresence.boxes().has(box)) {
-      say(result, await CTPresence.stop(box));
-      return;
-    }
-    const key = field.value.trim();
-    if (!key) {
-      say(result, "Enter the owner key of " + box + " in the field Owner key first.", true);
-      field.focus();
-      return;
-    }
-    $("own-share").disabled = true;
-    say(result, "Turning it on.");
-    const r = await CTPresence.start(box, key);
-    $("own-share").disabled = false;
-    if (r.ok) {
-      say(result, "Sharing is on.");
-    } else {
-      say(result, r.status === 0 ? "Cannot reach the server. Check the connection and try again." :
-        r.status === 403 && !REFUSALS[r.message] ? "That key does not own this box. Enter the owner key of " + box + "." :
-          r.status === 429 ? "Too many tries for now. Wait a minute and try again." :
-            REFUSALS[r.message] || window.CT.inWords(r.message) || WENT_WRONG, true);
-    }
-    if (document.activeElement === document.body) { // a disabled button drops the focus
-      $("own-share").focus({ preventScroll: true });
-    }
-  }
+  // With the owner key in its field one press goes online. Without it the form opens, with this box named. An owner who
+  // shows beside several boxes can leave this one out here.
+  const drawShare = CTPresence.offer($("own-share-row"), () => ({
+    box: current, key: $("own-key").value.trim(), opens: true, leaves: true, say: (words, bad) => say($("own-share-result"), words, bad),
+  }));
 
   // ownBox shows YourBox.exe for box. The hero profile calls it each time it draws a box.
   CT.ownBox = function (box) {
     if (current !== box) {
       current = box;
+      say($("own-share-result"), "");
       forget("");
     }
     setText($("own-key-of"), box);
@@ -821,7 +779,6 @@
     ev.preventDefault();
     open(current);
   });
-  $("own-share").addEventListener("click", () => toggleSharing(current));
   $("own-forget").addEventListener("click", () => {
     forget("The key and the figures are gone from this page.");
     $("own-key").focus();

@@ -5,7 +5,7 @@ five stands. They need Python 3 with Pillow and no network. With Pillow 11.2.1 t
 From the top of the repository:
 
 ```sh
-python3 docs/art/faq/draw.py web/img/faq               # the 29 pictures
+python3 docs/art/faq/draw.py web/img/faq               # the 30 pictures
 python3 docs/art/faq/stands.py web/img/faq             # the five backs
 python3 docs/art/faq/draw.py web/img/faq sheet.png     # and one sheet with all of them, to look at
 go test ./web/ -run FAQ

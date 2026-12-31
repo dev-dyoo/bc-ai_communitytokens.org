@@ -27,6 +27,8 @@ type PerfCall struct {
 	MediaKind   string // MediaKindImage and so on; "" for a chat, and for a call that was not served
 	MediaUnit   string // what MediaQty counts
 	MediaQty    *float64
+	Arm         string // the arm of an "auto" chat under a test (Usage.Arm), else ""
+	Slot        bool   // the box had granted the call a slot, so SpentMS leaves the queue out
 }
 
 // PerfCursor is how far PerformanceBatch has read: a row id of the journal and one of
@@ -52,7 +54,7 @@ CASE WHEN u.status BETWEEN 200 AND 299 AND u.streamed=1 AND u.media_kind='' THEN
   COALESCE(u.last_byte_ms-MIN(COALESCE(u.first_reasoning_ms,u.first_content_ms),COALESCE(u.first_content_ms,u.first_reasoning_ms)),0) ELSE 0 END,
 CASE WHEN u.status BETWEEN 200 AND 299 AND u.last_byte_ms>=u.queue_ms THEN u.last_byte_ms-u.queue_ms
   WHEN u.status NOT BETWEEN 200 AND 299 AND u.duration_ms>=u.queue_ms THEN u.duration_ms-u.queue_ms ELSE u.duration_ms END,
-u.completion_tokens, u.media_kind, u.media_unit, u.media_qty
+u.completion_tokens, u.media_kind, u.media_unit, u.media_qty, COALESCE(u.arm,''), u.queue_ms IS NOT NULL, u.answer_begun
 FROM events e NOT INDEXED CROSS JOIN usage u ON u.id=e.ref CROSS JOIN boxes b ON b.name=u.box
 WHERE e.id>? AND e.id<=? AND e.kind='call' AND u.test=0 AND u.model<>'' AND u.ts>=b.created_at AND ` + sqlOthersKey + ` ORDER BY e.id`
 
@@ -67,7 +69,9 @@ FROM relay_failures f LEFT JOIN boxes b ON b.name=f.box WHERE f.rowid>? AND f.ro
 // between its queries. A covered failure comes after the call that was newest when it was noted, so
 // the ledger read in one pass or in many gives one order. Of the rows from before box_fault it
 // gives, with Judged false, the calls answered, those that ended in a 5xx, and as OutcomeCancel
-// those whose caller left after longWaitMS.
+// those whose caller left after longWaitMS. As OutcomeCancel with Judged true it gives the "auto"
+// chats under a test whose caller left the box's slot before an answer began, for the test's arm B
+// alone.
 func (s *Store) PerformanceBatch(ctx context.Context, at PerfCursor) (calls []PerfCall, next PerfCursor, more bool, err error) {
 	var last PerfCursor
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT MAX(id) FROM events), 0), COALESCE((SELECT MAX(rowid) FROM relay_failures), 0)`).
@@ -115,8 +119,9 @@ func (s *Store) PerformanceBatch(ctx context.Context, at PerfCursor) (calls []Pe
 		var id int64
 		var word, tokens sql.NullInt64
 		var qty sql.NullFloat64
+		var begun bool // Usage.AnswerBegun
 		if err := rows.Scan(&id, &c.TS, &c.EndMS, &c.Box, &c.BoxCreated, &c.HealthSince, &c.Model, &c.Work, &c.Key, &c.Judged, &c.Outcome, &word,
-			&c.WriteMS, &c.SpentMS, &tokens, &c.MediaKind, &c.MediaUnit, &qty); err != nil {
+			&c.WriteMS, &c.SpentMS, &tokens, &c.MediaKind, &c.MediaUnit, &qty, &c.Arm, &c.Slot, &begun); err != nil {
 			return err
 		}
 		place(id)
@@ -125,7 +130,7 @@ func (s *Store) PerformanceBatch(ctx context.Context, at PerfCursor) (calls []Pe
 			c.MediaQty = &qty.Float64
 		}
 		if c.Outcome == OutcomeServed || c.Outcome == OutcomeFault || c.Outcome == OutcomeAbandoned ||
-			c.Outcome == OutcomeCancel && !c.Judged && c.SpentMS >= longWaitMS {
+			c.Outcome == OutcomeCancel && (!c.Judged && c.SpentMS >= longWaitMS || c.Judged && c.Arm != "" && c.Slot && !begun) {
 			calls = append(calls, c)
 		}
 		return nil

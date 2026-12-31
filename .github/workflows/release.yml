@@ -4,11 +4,12 @@
 #
 # gate runs deploy/release-gate.sh, which sources deploy.sh's release gate: the tag's commit must be
 # on main with a green ci-status, and no other workflow run on it still going. build runs
-# scripts/build.sh, the recipe deploy.sh ships, with the tag's version stamped in, then
-# ./check.sh vulns-binary. publish checks SHA256SUMS, records build provenance for the binaries
-# (actions/attest-build-provenance; free on a public repository) and creates the GitHub release:
-# a pre-release, published, for a tag with a pre-release suffix; a draft for a vX.Y.Z tag, which a
-# maintainer signs and publishes (gates design, "Laptop reproduces and SSH-signs each release").
+# scripts/build.sh, the recipe deploy.sh ships, with the tag's version stamped in and the release's
+# download URL in its install.sh, then ./check.sh vulns-binary. publish checks SHA256SUMS, records
+# build provenance for the binaries (actions/attest-build-provenance; free on a public repository)
+# and creates the GitHub release: a pre-release, published, for a tag with a pre-release suffix; a
+# draft for a vX.Y.Z tag, which a maintainer signs and publishes (gates design, "Laptop reproduces
+# and SSH-signs each release").
 # The assets are the files SHA256SUMS lists, which scripts/release-assets.sh reads, then SHA256SUMS:
 # the names the site serves under /dl/, so the list follows scripts/build.sh with no copy here.
 #
@@ -66,6 +67,8 @@ jobs:
       - name: build (scripts/build.sh)
         env:
           CT_VERSION: ${{ needs.gate.outputs.version }}
+          # The release's install.sh downloads the agent from this release (ADR 0046).
+          CT_RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
         run: env --default-signal=PIPE scripts/build.sh dist
       - name: vulns-binary
         run: env --default-signal=PIPE ./check.sh vulns-binary

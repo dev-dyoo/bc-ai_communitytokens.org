@@ -6,6 +6,8 @@ Set `$server` in the first line to the address of the gateway whose page gave yo
 
 When a `ct-agent` is open on this PC, stop it first with `~\.communitytokens\bin\ct-agent.exe stop`. Windows keeps a program's file in place while it runs, and an open agent goes on serving the gateway it started with.
 
+The steps download from the gateway in `$server`, so they trust that gateway. To trust a [GitHub release](https://github.com/economyofwisdom/communitytokens.org/releases) instead, write the release's download address in place of `$server/dl` in both `Invoke-WebRequest` lines: `https://github.com/economyofwisdom/communitytokens.org/releases/download/vX.Y.Z` with the release's tag. The agent and `SHA256SUMS` then both come from the release, and `$server` stays the gateway you enroll on ([ADR 0046](adr/0046-install-sh-carries-the-checksums-of-the-release-it-names.md)). With [gh](https://cli.github.com) 2.49.0 or later, `gh attestation verify "$dir\$file.download" -R economyofwisdom/communitytokens.org` before the `Move-Item` line also checks that the release workflow of this repository built it.
+
 ```powershell
 $server = 'https://communitytokens.org'
 $ProgressPreference = 'SilentlyContinue'

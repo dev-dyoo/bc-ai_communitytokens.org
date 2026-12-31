@@ -2044,6 +2044,8 @@ dialog.win:not([open]) {
     zoom: 1.25;
   }
 
+  .top ~ .menu { --tall: 80vh; } /* the height of the screen in its own larger pixels */
+
   /* 1840 px is the width of the other pages (frame.css) */
   .top {
     --side: calc((50vw - 920px + var(--edge)) / 1.25);

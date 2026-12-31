@@ -444,6 +444,8 @@
                   <div class="acts"><button type="submit" class="btn" id="why-save">Save my sentence</button><button type="button" class="btn" id="why-leave">Leave it out</button></div>
                 </form>
                 <p id="why-message" class="message" role="status"></p>
+                <p class="here-line" id="live-online" hidden><span id="live-online-line">You can also show everyone when you are here yourself.</span><button type="button" class="btn" aria-describedby="live-online-line">Go online</button></p>
+                <p id="live-online-result" class="message" role="status"></p>
                 <div class="acts"><a class="btn default" id="live-hero-link" href="/hero" target="_blank" rel="noopener">See your window</a><a class="btn" id="live-friend-link" href="/hero" target="_blank" rel="noopener">Invite a friend</a></div>
                 <p>To invite a friend you need the owner key. The window lights up, and your card on <a id="live-card-link" href="/dashboard" target="_blank" rel="noopener">the dashboard</a> says online, once <code>ct-agent</code> has connected.</p>
                 <dl class="facts">
@@ -460,7 +462,7 @@
         </div>
         <div class="under">
           <details id="update-agent"><summary>Already running a box? Update in one command</summary>
-            <p class="hint">It downloads the newest <code>ct-agent</code>, checks it against <code>SHA256SUMS</code>, tries it, and puts it in place of the old one. If <code>ct-agent</code> runs as a service, the service starts again.</p>
+            <p class="hint">It downloads the newest <code>ct-agent</code>, checks its SHA-256 checksum, tries it, and puts it in place of the old one. If <code>ct-agent</code> runs as a service, the service starts again.</p>
             <p class="label">macOS and Linux (works on any existing box)</p>
             <div class="copyable">
               <code id="update-command" class="code"></code>

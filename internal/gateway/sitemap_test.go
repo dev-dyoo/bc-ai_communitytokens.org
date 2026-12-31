@@ -202,7 +202,7 @@ func TestRobots(t *testing.T) {
 		}
 	}
 	reads := 0
-	for _, page := range []string{"/", "/dashboard", "/hero", "/hero/moss-rig", "/leaderboard", "/badges", "/showcase", "/messenger", "/faq", "/security", "/donate", "/browser-node"} {
+	for _, page := range []string{"/", "/dashboard", "/hero", "/hero/moss-rig", "/leaderboard", "/badges", "/showcase", "/messenger", "/faq", "/security", "/donate", "/browser-node", "/bbs"} {
 		for _, path := range e.readsOf(page) {
 			if reads++; !robotsRule(allow, closed, path) && !slices.ContainsFunc(kept, func(k string) bool { return strings.HasPrefix(path, k) }) {
 				t.Errorf("robots.txt keeps robots off %s, which %s reads", path, page)

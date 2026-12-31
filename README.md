@@ -90,6 +90,26 @@ You need a Mac, a Linux computer or a PC with Windows 10 or 11, a model running 
    On Windows, paste the page's command into PowerShell. [docs/windows.md](docs/windows.md) explains it.
 3. Pick your model in the terminal, and type the confirmation code that it shows into the page. Save the owner key: the page shows it once.
 
+The command prints the agent's version and commit, and checks the agent against the SHA-256 that the build wrote into `install.sh` ([ADR 0046](docs/adr/0046-install-sh-carries-the-checksums-of-the-release-it-names.md)). The gateway serves both, so the command trusts the gateway.
+
+<details>
+<summary><strong>Check install.sh against a GitHub release first</strong></summary>
+
+To trust a [GitHub release](https://github.com/economyofwisdom/communitytokens.org/releases) in place of the gateway, take `install.sh` from the release, check it against the release's `SHA256SUMS`, read it, then run it. It downloads the agent from the same release. Put the release's tag in place of `vX.Y.Z`, and the code from the page in place of `CODE`:
+
+```sh
+mkdir ct-install && cd ct-install
+base=https://github.com/economyofwisdom/communitytokens.org/releases/download/vX.Y.Z
+curl -fsSL -O "${base}/install.sh" -O "${base}/SHA256SUMS"
+grep '  install.sh$' SHA256SUMS | shasum -a 256 -c -   # or sha256sum -c -
+less install.sh
+sh install.sh CODE
+```
+
+A code from another gateway needs that gateway's address in front, as in `CT_SERVER=https://frankfurt.communitytokens.org sh install.sh CODE`. With [gh](https://cli.github.com) 2.49.0 or later, `gh attestation verify install.sh -R economyofwisdom/communitytokens.org --signer-workflow economyofwisdom/communitytokens.org/.github/workflows/release.yml` also checks that the release workflow of this repository built it.
+
+</details>
+
 Press Ctrl-C to stop sharing. To start again, run `~/.communitytokens/bin/ct-agent run`. A computer that shares earns badges and has a page of its own, and its owner's calls go first on it.
 
 <p>

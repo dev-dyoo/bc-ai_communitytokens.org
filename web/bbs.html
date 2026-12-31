@@ -1,0 +1,37 @@
+{{/* BBS.EXE at /bbs (bbs.go, ADR 0105): one window with a green screen in it, and a menu of links to pages that stand on
+their own. bbs.js writes the count and the row Lately, and serves the line for typing. */ -}}
+<main id="main">
+<section class="floor call-floor">
+  <div class="desk">
+    <section class="window" id="bbs" aria-labelledby="bbs-title">
+      <div class="titlebar"><img src="/img/bbs/icon.svg" width="20" height="20" alt=""><h2 id="bbs-title">BBS.EXE</h2>{{template "buttons" "BBS.EXE"}}</div>
+      <div class="window-body">
+        <div class="glass arrives" id="glass">
+          <header class="view">
+            <h1>Community Tokens <b>BBS</b></h1>
+            <p class="gateway" id="gateway" hidden></p>
+          </header>
+          <div class="screen">
+            <h2 class="welcome">Welcome, caller! <span>{{bbsWhat}}</span></h2>
+            <p class="count needs-js" id="count" role="status">Looking for shared computers.</p>
+            <ul class="menu-lines" role="list" aria-label="Menu">
+              {{range bbsLines}}<li><a href="{{.Address}}" data-key="{{.Key}}" data-words="{{.Words}}"><b aria-hidden="true">[{{.Key}}] </b><span class="name">{{.Name}}</span><span class="visually-hidden">, {{.Spoken}}. </span><span class="about">{{.About}}</span></a></li>
+              {{end}}
+            </ul>
+            <p class="lately" id="lately" hidden></p>
+          </div>
+          <form class="line needs-js" id="line" autocomplete="off">
+            <label for="typed"><span class="by-mouse">Click a line, or type its letter and press Enter:</span><span class="by-thumb">Tap a line. Or type its letter here:</span></label>
+            <p class="prompt"><span aria-hidden="true">C:\BBS&gt;</span><input id="typed" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="200" aria-describedby="answer"><span class="so-far" aria-hidden="true"><span id="so-far"></span><i class="cursor"></i></span></p>
+            <p class="answer" id="answer" role="status"></p>
+          </form>
+        </div>
+        <div class="foot">
+          <p class="grow">BBS is short for bulletin board system.</p>
+          <a class="btn sm" id="foot-exit" href="/"><span>Exit<span class="by-width"> to the main page</span></span></a>
+        </div>
+      </div>
+    </section>
+  </div>
+</section>
+</main>

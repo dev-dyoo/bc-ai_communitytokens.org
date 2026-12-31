@@ -369,7 +369,7 @@ The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the ag
 
 ## Commands and flags
 
-`cmd/ct-agent/main.go` reads the command from the first argument (`cmd/ct-agent/main.go:58`, `:66`). Flags may come before or after the positional argument: `enroll CODE --model NAME` and `enroll --model NAME CODE` both work (`cmd/ct-agent/main.go:199-213`). The installer runs `ct-agent enroll "<code>" --server "<server>"`, then `exec ct-agent run`, both with standard input from `/dev/null` (`deploy/install.sh:118`, `:120`); [4-deployment.md](4-deployment.md) covers the installer.
+`cmd/ct-agent/main.go` reads the command from the first argument (`cmd/ct-agent/main.go:58`, `:66`). Flags may come before or after the positional argument: `enroll CODE --model NAME` and `enroll --model NAME CODE` both work (`cmd/ct-agent/main.go:199-213`). The installer runs `ct-agent enroll "<code>" --server "<server>"`, then `exec ct-agent run`, both with standard input from `/dev/null` (`deploy/install.sh:210`, `:212`); [4-deployment.md](4-deployment.md) covers the installer.
 
 | Command | Positional arguments | Flags | What it does | Network calls | Code |
 |---|---|---|---|---|---|

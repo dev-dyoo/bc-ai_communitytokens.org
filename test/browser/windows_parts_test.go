@@ -51,7 +51,7 @@ const partFaults = `((narrow) => {
 		const go = [...w.querySelectorAll(".btn.go:not(.soft)")].filter((b) => b.checkVisibility());
 		if (go.length > 1) out.push(name(w) + ": " + go.length + " green buttons at once");
 	}
-	for (const f of all(':is(.win, .window) :is([type="text"], [type="url"], [type="search"], [type="password"], [type="email"], [type="checkbox"], .tick [type="radio"], select, textarea):not([aria-invalid="true"])')) {
+	for (const f of all(':is(.win, .window) :is([type="text"], [type="url"], [type="search"], [type="password"], [type="email"], [type="checkbox"], .tick [type="radio"], select, textarea):not([aria-invalid="true"], #bbs #typed)')) { // the prompt of the BBS stands on its dark screen, without an edge (ADR 0105)
 		const s = of(f);
 		want(f, "the edge of a field is", [s.borderTopWidth, s.borderTopColor, s.borderBottomColor].join(" "), "2px rgb(128, 128, 128) rgb(255, 255, 255)");
 		want(f, "the inner edge of a field is", s.boxShadow, "rgb(10, 10, 10) 2px 2px 0px 0px inset, rgb(223, 223, 223) -2px -2px 0px 0px inset");

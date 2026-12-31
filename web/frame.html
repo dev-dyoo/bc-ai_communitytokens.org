@@ -127,7 +127,7 @@ and the image stays away. */}}
   <div>
     <ul>
       {{range $i, $p := .MenuPlaces}}<li{{if .Line}} class="first-of"{{end}}><a href="{{.Address}}"{{if not $i}} autofocus{{end}}{{if eq .Address $.Path}} aria-current="page"{{end}}><img src="{{.Picture}}" width="24" height="24" alt="" loading="lazy">{{if .Second}}<span>{{.Name}}<small>{{.Second}}</small></span>{{else}}{{.Name}}{{end}}</a></li>
-      {{end}}
+      {{end}}<li class="first-of needs-js"><button type="button" id="way-in"><img src="/img/icons/owner-online-24.png" width="24" height="24" alt="" loading="lazy"><span><b>Go online yourself</b><small>For owners of a box</small></span></button></li>
     </ul>
     {{template "calm"}}
   </div>

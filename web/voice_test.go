@@ -34,6 +34,7 @@ var coldAllowed = map[string][]string{
 	// The owner's own figures and the ledger count the calls that failed, and say so.
 	"own-box.js":   {"failed", "Failed calls"},
 	"dashboard.js": {" failed"},
+	"bbs.js":       {"PRIVATE MAIL"}, // what a caller of an old board may type
 	// Read by the AI model, or by the program that fetches one.
 	"chat/messenger.js":      {"selected voice or compute provider", "Invalid expression."},
 	"browser-node.js":        {"Failed to fetch "},
@@ -96,6 +97,10 @@ func TestVoice(t *testing.T) {
 	if len(all) < 40 {
 		t.Fatalf("the test read %d pages and scripts", len(all))
 	}
+	words := make([]*regexp.Regexp, len(cold))
+	for i, c := range cold {
+		words[i] = regexp.MustCompile(`(?i)\b(?:` + c.words + `)\b`)
+	}
 	for name, text := range all {
 		for _, allowed := range coldAllowed[name] {
 			if !strings.Contains(text, allowed) {
@@ -103,9 +108,9 @@ func TestVoice(t *testing.T) {
 			}
 			text = strings.ReplaceAll(text, allowed, "")
 		}
-		for _, c := range cold {
-			for _, m := range regexp.MustCompile(`(?i).{0,60}\b(?:`+c.words+`)\b.{0,40}`).FindAllString(text, -1) {
-				t.Errorf("%s says %q; say %s (docs/voice.md)", name, m, c.say)
+		for i, c := range cold {
+			for _, at := range words[i].FindAllStringIndex(text, -1) { // the word alone: with the text around it in the pattern, the test takes 30 s
+				t.Errorf("%s says %q; say %s (docs/voice.md)", name, text[max(0, at[0]-60):min(len(text), at[1]+40)], c.say)
 			}
 		}
 	}

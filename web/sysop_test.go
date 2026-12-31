@@ -46,7 +46,7 @@ func TestSysopPage(t *testing.T) {
 	}
 	words := visible(read(t, "sysop.html"))
 	for _, want := range []string{
-		"This page sends none of your words and keeps none.", "They go to your own email, and leave when you press Send there.", "You need no key.",
+		"This page sends none of your words and keeps none.", "They go to your own email, and leave when you press Send there.", "You need no key.", "We never ask for your key.",
 		"Sysop is short for system operator. In the early days of bulletin board systems, sysops kept the boards running and answered messages from the community. Today, our sysops are the human team behind Public AI.",
 		"Connect with AI assistants powered by computers our community shares.", "Help grow our shared AI network with funding or computing power.",
 		"Learn about privacy and our Community Rules, share feedback privately, or",

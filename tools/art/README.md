@@ -136,6 +136,12 @@ between two open shutters. This one has the largest panes: at 24 pixels its whit
 pixel and its wide sill say window, and the sun, the rose and the night still show behind them. Its badge has a face of its own, `midnight`, and the glow is `rose`; both joined
 `web/style.css` with it.
 
+`owner-online`, `owner-away`, `owner-offline` and `owner-trouble` followed on 30 December 2026, after a wish of Sev's for a
+tiny light in the taskbar (ADR 0104): one window in four states, each with a shape of its own. Somebody sits at the lime
+one, the blind is half down before an empty room, the moon stands in the third, and the grey figure of the fourth has an
+exclamation mark in front. Three pictures were drawn and laid beside each other in the tray: this window, a person, and a
+lamp.
+
 The four modality stickers are drawn in `tools/cmd/badges/stickers.go`, each on the lines of one of
 April's designs: Chat Buddy, Pixel Creator, Sound Crafter and Film Maker. They take the sheets'
 eight-sided frame, dithered ground and bold label. The slant stays out: at seven pixels tall it
@@ -199,6 +205,17 @@ screen's. `page_previews.py` uses the same files for the page's preview, so run 
 ```sh
 python3 tools/art/desk.py
 python3 tools/art/page_previews.py sysop
+```
+
+## The view of BBS.EXE
+
+`bbs.py` draws the green view at the head of `/bbs` (ADR 0105) from `web/img/showcase/city-night.webp`, in two sizes, as
+lossless WebP in `web/img/bbs/`, and the same bytes on each run. The preview of the page uses it, so run both after a
+change:
+
+```sh
+python3 tools/art/bbs.py
+python3 tools/art/page_previews.py bbs
 ```
 
 ## The cinema of the premieres

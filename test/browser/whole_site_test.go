@@ -128,6 +128,7 @@ func TestWholeSite(t *testing.T) {
 				{"donate", "/donate", `true`},
 				{"browser-node", "/browser-node", `true`},
 				{"sysop", "/sysop", `true`},
+				{"bbs", "/bbs", `document.querySelector("#lately").checkVisibility()`},
 				{"wrong-address", "/no-such-page", `true`},
 				{"messenger", "/messenger", `document.images.length > 0`},
 			} {

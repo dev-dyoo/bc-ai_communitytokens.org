@@ -48,6 +48,7 @@ var messenger = standingPage{Frame{
 var (
 	ownFile  = regexp.MustCompile(`(["(]|, )/((?:img|fonts)/|[a-z-]+\.(?:css|js)")`)
 	earlyAsk = regexp.MustCompile(`<link rel="preload" href="/api/[^>]*>\n`)
+	goOnline = regexp.MustCompile(`<li[^>]*><button type="button" id="way-in">.*?</button></li>`) // an owner is signed in on the site (ADR 0104), whose store this address lacks
 	pageLink = regexp.MustCompile(`href="(/(?:"|[^_"]))`)
 	named    = regexp.MustCompile(`/_/((?:img|fonts)/[A-Za-z0-9@./-]+|[a-z-]+\.(?:css|js))`)
 )
@@ -81,6 +82,7 @@ func Chat() http.Handler {
 	byPath["/messenger"] = newFile(page, types[".html"])
 	atBox := pageLink.ReplaceAll(underOwn(earlyAsk.ReplaceAll(page, nil)), []byte(`href="`+siteMark+"$1"))
 	atBox = bytes.Replace(atBox, []byte("<body "), []byte("<body data-box "), 1)
+	atBox = goOnline.ReplaceAll(atBox, nil)
 	byPath["/"] = newFile(atBox, types[".html"])
 
 	// The frame's files that the page and the two sheets name, and visits.js, which the gateway may add.

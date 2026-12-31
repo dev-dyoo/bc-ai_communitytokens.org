@@ -6930,6 +6930,17 @@
       }
     }
 
+    // sayInRoom posts the words that stand in the field. When the room refuses them they go back there, so nobody writes
+    // them twice.
+    async function sayInRoom(text) {
+      ui.message.value = "";
+      const ok = await postToRoom({ author: roomAuthor(), kind: "human", text: text });
+      if (!ok && !ui.message.value && state.preset.isGroup) {
+        ui.message.value = text;
+      }
+      return ok;
+    }
+
     async function sendRoomInput() {
       if (!state.room.code) {
         updateRoomUI("Create or join a room first.");
@@ -6943,11 +6954,8 @@
       if (roomNeedsKey()) {
         return;
       }
-      ui.message.value = "";
       const askMatch = /^@ai\b\s*(.*)$/i.exec(text);
-      const author = roomAuthor();
-      const ok = await postToRoom({ author: author, kind: "human", text: text });
-      if (ok && askMatch) {
+      if (await sayInRoom(text) && askMatch) {
         await askRoomAI("");
       }
       ui.message.focus();
@@ -6960,8 +6968,7 @@
         if (roomNeedsKey()) {
           return;
         }
-        ui.message.value = "";
-        postToRoom({ author: roomAuthor(), kind: "human", text: pending }).then((ok) => {
+        sayInRoom(pending).then((ok) => {
           if (ok) {
             askRoomAI("");
           }

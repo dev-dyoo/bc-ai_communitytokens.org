@@ -29,7 +29,7 @@ var htmlSinks = regexp.MustCompile(`\binnerHTML\b|\bouterHTML\b|\binsertAdjacent
 	`\beval\s*\(|\bnew\s+Function\b|\bimportScripts\b|\bimport\s*\(`)
 
 // ourScripts are web/'s first-party scripts.
-var ourScripts = []string{"app.js", "badges.js", "browser-node-engine.js", "browser-node-worker.js", "browser-node.js", "cases.js", "chat/messenger.js", "common.js", "dashboard.js", "desk.js", "donate.js", "entry.js", "faq.js", "frame.js", "hero.js", "home-heroes.js", "home.js", "invite-link.js", "invite-request.js", "leaderboard.js", "letter.js", "network-map.js", "own-box.js", "premiere.js", "presence.js", "rooms.js", "security.js", "showcase-add.js", "showcase-city.js", "showcase-help.js", "showcase-lights.js", "showcase.js", "sysop.js", "visits-frame.js", "visits.js", "window-buttons.js"}
+var ourScripts = []string{"app.js", "badges.js", "bbs.js", "browser-node-engine.js", "browser-node-worker.js", "browser-node.js", "cases.js", "chat/messenger.js", "common.js", "dashboard.js", "desk.js", "donate.js", "entry.js", "faq.js", "frame.js", "hero.js", "home-heroes.js", "home.js", "invite-link.js", "invite-request.js", "leaderboard.js", "letter.js", "network-map.js", "own-box.js", "premiere.js", "presence.js", "rooms.js", "security.js", "showcase-add.js", "showcase-city.js", "showcase-help.js", "showcase-lights.js", "showcase.js", "sysop.js", "visits-frame.js", "visits.js", "window-buttons.js"}
 
 // pinnedVendorScripts are self-hosted third-party browser runtimes allowed only on /browser-node,
 // pinned by exact SHA-256 so nothing unauthorized can be added or altered. web-llm.js names no npm

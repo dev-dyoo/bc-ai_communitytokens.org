@@ -577,36 +577,6 @@ i {
   height: 2.5rem;
 }
 
-/* what presence.js adds for whoever shares that they are here */
-.presence-bar {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.9rem;
-  margin: 0.2rem 0;
-  padding: 0.4rem 0.8rem;
-  background: #fff;
-  color: #000;
-  font-size: 1rem;
-}
-
-.presence-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.presence-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.btn-sm {
-  min-height: 2.4rem;
-  font-size: 1.125rem;
-}
-
 .wire {
   position: absolute;
   inset: 0;
@@ -1108,15 +1078,26 @@ body:has(.menu.from-top:popover-open) .menu-door {
   width: 0.875rem;
 }
 
+/* The menu keeps to a low screen: its lines share what the browser's bars and the taskbar leave of the height, down to
+   1.75rem each, which a thumb still hits. 19.95 is its seventeen lines and Pause motion, with what the three that have a
+   second line take more. */
 .menu {
+  --tall: 100vh;
+  --less: 0rem;
+  --row: clamp(1.75rem, (var(--tall) - var(--less) - var(--task) + 0.66rem - 11px) / 19.95, 2.6rem);
   position: fixed;
   inset: auto auto calc(var(--task) + 2px) 0.45rem;
   z-index: 45;
   grid-template-columns: 2.6rem 15.5rem;
-  max-height: calc(100vh - var(--task) - 1rem);
+  max-height: calc(var(--tall) - var(--task) - 1rem);
   margin: 0;
   padding: 0;
   overflow-y: auto;
+}
+
+/* On a phone 100vh is the height without the browser's bars, and the first line would stand above the screen. */
+@supports (height: 100dvh) {
+  .menu { --tall: 100dvh; }
 }
 
 .menu:not(:popover-open) {
@@ -1127,8 +1108,12 @@ body:has(.menu.from-top:popover-open) .menu-door {
   display: grid;
 }
 
+/* From the button in the head it opens below the head, and ends above the taskbar there too. Over the Start menu a gap
+   of 1.8rem stays free, so its lines have 1.6rem less to share here. */
 .menu.from-top {
+  --less: 1.6rem;
   inset: 3.4rem var(--edge) auto auto;
+  max-height: calc(var(--tall) - 3.4rem - var(--task) - 2px);
 }
 
 .menu-side {
@@ -1146,12 +1131,12 @@ body:has(.menu.from-top:popover-open) .menu-door {
   transform: rotate(180deg);
 }
 
-.menu a,
+.menu li :is(a, button),
 .menu .calm {
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 2.6rem;
+  min-height: var(--row);
   padding: 0 1rem;
   border: 0;
   font: 700 1rem/1 var(--title);
@@ -1160,22 +1145,22 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
 .menu small {
   display: block;
-  margin-top: 0.3rem;
+  margin-top: calc((var(--row) - 1.75rem) * 0.35);
   font: 1rem/1 var(--title);
 }
 
-.menu li:has(small) a {
-  min-height: 3.4rem;
+.menu li:has(small) :is(a, button) {
+  min-height: calc(var(--row) * 1.65 - 0.8875rem);
 }
 
-.menu a:hover,
-.menu a:focus-visible,
+.menu li :is(a, button):hover,
+.menu li :is(a, button):focus-visible,
 .menu .calm:hover {
   background: var(--navy);
   color: #fff;
 }
 
-.menu a:focus-visible {
+.menu li :is(a, button):focus-visible {
   outline-offset: -3px;
   outline-color: var(--lime);
   box-shadow: none !important;
@@ -1193,6 +1178,234 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
 .menu .calm:hover img {
   filter: invert(1);
+}
+
+/* The last line goes online, for the owner of a box (presence.js). It is a button and looks like the links. */
+.menu li button {
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+#way-in b {
+  display: block;
+}
+
+/* the longest name of a box keeps to its line, and the light tells it whole */
+#way-in > span {
+  min-width: 0;
+}
+
+#way-in small {
+  margin-bottom: -0.1rem;
+  padding-bottom: 0.1rem; /* room for the tails of g and y, and the line keeps its height */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- The light of an owner who is signed in, beside the clock (presence.js, ADR 0104) ---- */
+
+.own-light {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  background: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.own-light[hidden] {
+  display: none;
+}
+
+.own-light:hover {
+  border-color: #fff #808080 #808080 #fff;
+}
+
+.own-light:active,
+body:has(#own-status:popover-open) .own-light {
+  background: #d4d4d4;
+  border-color: #808080 #fff #fff #808080;
+}
+
+.own-light:focus-visible {
+  outline-offset: -1px;
+}
+
+/* the tip: pale yellow in a thin black line, as such tips were in 1998 */
+.own-tip {
+  position: fixed;
+  right: 0.45rem;
+  bottom: calc(var(--task) + 4px);
+  z-index: 46;
+  max-width: min(24rem, calc(100vw - 0.9rem));
+  padding: 0.2rem 0.5rem 0.25rem;
+  background: #ffffe1;
+  color: #000;
+  border: 1px solid #000;
+  font: 1rem/1.3 var(--title);
+  pointer-events: none;
+}
+
+/* Its window rises from the tray, and the form opens over the page. Both stand on every page, whose own sheet may draw
+   its rows, fields and lines in a way of its own, so their rules go by id. */
+#own-status {
+  position: fixed;
+  inset: auto 0.45rem calc(var(--task) + 4px) auto;
+  z-index: 45;
+  width: min(21rem, calc(100vw - 0.9rem));
+  max-height: calc(100dvh - var(--task) - 1rem);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+#own-status:not(:popover-open) {
+  display: none;
+}
+
+#go-online {
+  width: min(27rem, calc(100vw - 1.5rem));
+  overflow-y: auto;
+}
+
+:is(#own-status, #go-online) .bar > img {
+  width: 24px;
+}
+
+:is(#own-status, #go-online) .own-in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.8rem;
+  padding: 0.85rem;
+}
+
+:is(#own-status, #go-online) .own-in p {
+  max-width: none;
+  margin: 0;
+  color: #000;
+  font: 1rem/1.4 var(--body);
+  overflow-wrap: anywhere;
+}
+
+:is(#own-status, #go-online) .own-in p:empty {
+  display: none;
+}
+
+#own-status .own-in .own-off {
+  padding: 0.45rem 0.6rem;
+  background: #ffffe1;
+  border: 1px solid #000;
+}
+
+#own-status .row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 0.7rem;
+  min-height: 2.75rem;
+  padding: 0.2rem 0.75rem;
+  font: 700 1rem/1.2 var(--title);
+}
+
+#own-status .rows > li:last-child {
+  border-bottom: 0;
+}
+
+.own-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+
+:is(.own-light, #own-status, #go-online, .here-line) img {
+  image-rendering: pixelated;
+}
+
+:is(#own-status, #go-online) .own-in a {
+  color: var(--navy);
+}
+
+#go-online .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.3rem;
+  margin: 0;
+}
+
+#go-online .field > * {
+  grid-column: 1;
+  margin: 0;
+}
+
+#go-online label {
+  font: 700 1rem/1.5 var(--title);
+}
+
+#go-online input {
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+}
+
+#go-online .own-in .message.error {
+  color: #8b0000;
+  font-weight: 700;
+}
+
+#go-online .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0;
+}
+
+@media (max-height: 600px) {
+  #go-online .own-in {
+    gap: 0.5rem;
+  }
+}
+
+#go-online summary {
+  padding: 0.15rem 0;
+  font: 700 1rem/1.4 var(--title);
+  cursor: pointer;
+}
+
+#go-online details p {
+  margin-top: 0.4rem;
+}
+
+/* one line on a page that offers to go online, and says afterwards where the status changes */
+.here-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+}
+
+.here-line > span {
+  min-width: 0;
+}
+
+.here-line > :is(.btn, img) {
+  flex: none;
+}
+
+/* the button that leaves one box out goes under the words where the line is short */
+.here-line:has(> img) {
+  flex-wrap: wrap;
+}
+
+.here-line > img + span {
+  flex: 1 1 12rem;
+}
+
+.by-foot {
+  display: none;
 }
 
 /* ---- The ticker ---- */
@@ -1867,7 +2080,7 @@ table.grid {
 
 /* ---- The Start menu with a picture for each place ---- */
 
-.menu a img {
+.menu li img {
   flex: none;
   width: 24px;
   height: 24px;
@@ -1889,17 +2102,6 @@ table.grid {
 
   .hush {
     width: 54px;
-  }
-}
-
-/* The menu keeps to a low screen. */
-@media (max-height: 760px) {
-  .menu:has(li img) :is(a, .calm) {
-    min-height: 2.25rem;
-  }
-
-  .menu:has(li img) li:has(small) a {
-    min-height: 2.75rem;
   }
 }
 
@@ -1976,8 +2178,21 @@ table.grid {
   }
 
   .task .parts .btn img,
-  #clock {
+  #clock,
+  .by-clock {
     display: none;
+  }
+
+  .by-foot {
+    display: inline;
+  }
+}
+
+/* the tray beside the longest parts, with the light in it */
+@media (min-width: 701px) and (max-width: 767px) {
+  .task.with-light .tray {
+    gap: 0.25rem;
+    padding-right: 0.35rem;
   }
 }
 
@@ -2023,7 +2238,6 @@ table.grid {
   /* as high as a thumb */
   .btn,
   .btn.sm,
-  .btn-sm,
   .top .menu-door {
     min-height: 2.75rem;
   }
@@ -2242,6 +2456,45 @@ table.grid {
     right: 0.5rem;
   }
 
+  /* the light of an owner comes into the taskbar, and it alone */
+  .task.with-light .tray {
+    display: flex;
+    flex: none;
+    min-width: 0;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .task.with-light .tray > :not(.own-light) {
+    display: none;
+  }
+
+  .task.with-light .own-light {
+    width: 2.5rem;
+    height: 100%;
+    border-color: #808080 #fff #fff #808080;
+  }
+
+  .task.with-light .own-light:active,
+  body:has(#own-status:popover-open) .task.with-light .own-light {
+    background: #fff;
+  }
+
+  #own-status {
+    inset: auto 0.25rem calc(var(--task) + 4px);
+    width: auto;
+  }
+
+  #own-status .row {
+    min-height: 3rem;
+  }
+
+  #go-online .acts .btn {
+    flex: 1 1 100%;
+  }
+
   .zipper {
     min-height: 43px;
   }
@@ -2263,6 +2516,24 @@ table.grid {
 
   .hush {
     margin: 0;
+  }
+}
+
+/* Five words beside Start and the light: each a little closer, then the row slides, as it does for a closed window. */
+@media (max-width: 429px) {
+  .task.with-light .parts {
+    gap: 0.1rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .task.with-light .parts .btn {
+    min-width: min-content;
+    padding: 0;
+  }
+
+  .task.with-light .parts span {
+    letter-spacing: -0.05em;
   }
 }
 
@@ -2305,6 +2576,10 @@ table.grid {
 
   .task .start {
     flex-basis: 3.25rem;
+  }
+
+  .task.with-light .own-light {
+    width: 2rem;
   }
 
   .ticker {

@@ -14,7 +14,7 @@ and illustrated, chose this drawing on 29 December 2026 and said: "publish it as
 
 ## Decision
 
-**`/faq` answers 28 questions in five books**, one for each kind of visitor: I am new here, Is it safe?, Share my
+**`/faq` answers 29 questions in five books**, one for each kind of visitor: I am new here, Is it safe?, Share my
 computer, Show what I made, Build with the API. They lie at a booth in the street. A stand opens its book, and one
 book is open at a time.
 
@@ -33,8 +33,8 @@ book is open at a time.
   the one on electricity. In a whole sentence the word that few questions share counts most. It runs in the page, and what
   somebody types there goes nowhere.
 - **Each question has a picture that explains it:** a strip of 4 or 8 frames of 160 by 90 dots in lossless WebP,
-  through which the style sheet steps. The first frame tells the idea, and whoever takes no motion sees that one. The 29
-  pictures weigh 78 KB. The scripts in `docs/art/faq/` draw them. A page may cut 14 of the 160 dots on each side, and the
+  through which the style sheet steps. The first frame tells the idea, and whoever takes no motion sees that one. The 30
+  pictures weigh 81 KB. The scripts in `docs/art/faq/` draw them. A page may cut 14 of the 160 dots on each side, and the
   drawings keep nothing there that matters.
 - **The page's file holds no figure that a gateway sets,** since the same page stands on every gateway (ADR 0062). Each
   gateway writes the limits of its keys into the answer as it sends the page, so whoever has no script and a search

@@ -248,11 +248,6 @@ html {
   display: none;
 }
 
-.headbar .presence-bar {
-  margin: 0.3rem var(--side) 0.4rem;
-  border: 2px solid #808080;
-}
-
 /* ---- The first screen: the city, quiet behind the words, bright at both sides and in the strip under the windows ---- */
 
 .night {
@@ -3211,10 +3206,6 @@ a.gateway-option .gateway-name {
 
   .btn.shut {
     min-height: 2.75rem;
-  }
-
-  .headbar .presence-bar {
-    margin-inline: 0.6rem;
   }
 
   .night .sky {

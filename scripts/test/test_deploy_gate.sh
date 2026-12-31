@@ -197,6 +197,57 @@ else
 	fail "local_checks goes on to dist/ once the gate passes"
 fi
 
+# Past the gate, dist/install.sh must be deploy/install.sh stamped with this commit, the agent
+# version and dist/'s agents (ADR 0046). A stamped copy passes on to the agent's version line,
+# which the stand-in agents here do not print.
+fake_dist() { # fake_dist DIR: every file deploy.sh needs, with SHA256SUMS and BUILDINFO to match
+	local f version
+	mkdir -p "$1"
+	for f in ${GATEWAYS} ${AGENTS} ${EXECS}; do printf '#!/bin/sh\necho %s\n' "${f}" >"$1/${f}"; done
+	chmod 0755 "$1"/ct-*
+	version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' "${root}/internal/agent/agent.go")
+	"${root}/scripts/stamp-install.sh" "$1" "${version}" "${sha:0:7}" >"$1/install.sh"
+	for f in ${LICENCES}; do printf 'licence texts\n' >"$1/${f}"; done
+	(cd "$1" && shasum -a 256 ct-* install.sh LICENSE THIRD_PARTY_NOTICES >SHA256SUMS)
+	printf 'revision %s\n' "${sha:0:7}" >"$1/BUILDINFO"
+}
+dist_check_run() { # dist_check_run DIR: local_checks with a green gate, on dist DIR
+	(
+		git() {
+			case "$1" in
+			status) return 0 ;;
+			rev-parse) if [[ "$*" = *--short* ]]; then echo "${sha:0:7}"; else echo "${sha}"; fi ;;
+			*) command git "$@" ;;
+			esac
+		}
+		origin_gate() { gate_branch=build/demo; }
+		dist=$1
+		STUB_RUNS="completed success ${url}/11" PATH=${path_with_gh} local_checks
+	) >"${work}/out" 2>&1
+}
+fake_dist "${work}/dist-stamped"
+if ! dist_check_run "${work}/dist-stamped" && says "where HEAD needs" && ! says "dist/install.sh"; then
+	pass "a dist/install.sh stamped with this commit and dist/'s agents passes"
+else
+	fail "a dist/install.sh stamped with this commit and dist/'s agents passes"
+fi
+fake_dist "${work}/dist-raw"
+cp "${root}/deploy/install.sh" "${work}/dist-raw/install.sh"
+(cd "${work}/dist-raw" && shasum -a 256 ct-* install.sh >SHA256SUMS)
+if ! dist_check_run "${work}/dist-raw" && says "dist/install.sh is not deploy/install.sh stamped"; then
+	pass "an unstamped dist/install.sh is refused"
+else
+	fail "an unstamped dist/install.sh is refused"
+fi
+fake_dist "${work}/dist-swapped"
+printf '#!/bin/sh\necho swapped\n' >"${work}/dist-swapped/ct-agent-linux-amd64"
+(cd "${work}/dist-swapped" && shasum -a 256 ct-* install.sh >SHA256SUMS)
+if ! dist_check_run "${work}/dist-swapped" && says "dist/install.sh is not deploy/install.sh stamped"; then
+	pass "a dist/ whose agent differs from the checksum its install.sh carries is refused"
+else
+	fail "a dist/ whose agent differs from the checksum its install.sh carries is refused"
+fi
+
 # The origin half of the gate, in a scratch origin and clone. Once origin/main's deploy.sh holds
 # the gate line, a deploy needs its commit on origin/main; until then, on origin/main or
 # origin/build/demo, and never on another branch. origin's branches come from `git ls-remote`
