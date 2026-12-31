@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 0104: a light beside the clock in place of the bar, Offline apart from Sign out, and a pass that
+lasts 90 days from the last visit.
 
 ## Context
 
