@@ -84,8 +84,8 @@ with enough calls, right labels and no difference in the three measures. `start`
   costs a little of that: on past calls laid out over 14 days with a gain of 3.8 points, 86 runs in 100 passed in place
   of 92.
 - An A/A shows a difference in one of its three measures by chance in about 1 run in 13, and then has to run again.
-- One key can end a test, by leaving its calls in the blocks of one arm. Alone it cannot make B pass, and two keys together
-  can.
+- A test trusts its callers. Mark 4 keeps a single key from making B pass, and the safety stop's reason shows when a single
+  key ended a test.
 - On a gateway where one key makes nearly all the calls, mark 4 cannot hold. The A/A's report says so before the A/B.
 - In a simulation with made-up boxes and callers, B answered 90% of the calls and A 74%, with a third fewer seconds of
   computer time per call. The size of that gain rests on guesses. Two of its rules leaked little into each other's blocks:
@@ -102,9 +102,9 @@ with enough calls, right labels and no difference in the three measures. `start`
 - A failed try that another box covered has no slot time on its row, so its seconds are missing from both arms. A call that
   hung until the gateway gave up has none either, and all its time counts as its box's.
 - A call that finds no box online leaves no row, so neither arm counts it. The order made no difference to it.
-- A key can push a box down in B by leaving `auto` chats after 8 s, also during an A/A, when B's clock listens already. The
-  box comes back as ordinary answers come in, half of them from A's blocks. A limit for each key would also mute the leaves
-  of a busy app, which are what B learns from. A lasting rule has to look at this again.
+- B listens to callers who leave sooner than A does, so one caller weighs more in a box's rank. The box comes back as
+  ordinary answers come in, half of them from A's blocks. A limit for each key would also mute the leaves of a busy app,
+  which are what B learns from. A lasting rule has to look at this again.
 - An older release leaves the column empty, ignores the setting and orders as today.
 
 ## Options turned down
