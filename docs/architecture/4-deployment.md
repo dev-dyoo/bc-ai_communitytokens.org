@@ -139,7 +139,7 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 
 | Step | What happens | Source |
 |---|---|---|
-| 1 | The installer puts ct-agent in `~/.communitytokens/bin` after checking it against `SHA256SUMS` from the site; it needs no administrator rights | `deploy/install.sh:2-10`, `:76-115` |
+| 1 | The installer puts ct-agent in `~/.communitytokens/bin` after checking it against the SHA-256 the build stamped into the script (ADR 0046); it needs no administrator rights | `deploy/install.sh:2-27`, `:133-206` |
 | 2 | ct-agent finds the engine: Ollama at `127.0.0.1:11434`, then LM Studio at `:1234`, vLLM at `:8000` and llama-server at `:8080` | `internal/engine/engine.go:22-25` |
 | 3 | ct-agent accepts an engine address only as `http://` to a loopback IP address, any of `127.0.0.0/8` or `::1`; host names are refused, `localhost` included | `internal/agent/agent.go:301-313` |
 | 4 | ct-agent dials `wss://communitytokens.org/agent/connect` on TCP 443, with a 15 second dial timeout, sending the box token as `Authorization: Bearer` | `internal/agent/agent.go:66`, `:1425-1436` |
@@ -308,15 +308,15 @@ The TLS approval route, `GET /internal/tls-ask`, is served on the internal liste
 
 | What | Where | Source |
 |---|---|---|
-| Install command | `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, given by the enrollment page. Another gateway's command names that gateway, as in `curl -fsSL https://frankfurt.communitytokens.org/install.sh \| CT_SERVER=https://frankfurt.communitytokens.org sh -s -- CODE`. When a `ct-agent run` already serves this computer's box, the run the installer starts says so and exits 0, and the open run takes the new enrollment | `deploy/install.sh:3-5`, `:10-11`; `internal/gateway/enroll.go:369-371` |
-| Downloads | the URL paths `/install.sh`, `/dl/SHA256SUMS` and `/dl/ct-agent-OS-ARCH` on the gateway, over HTTPS with TLS 1.2 or later | `deploy/install.sh:85-90`; `internal/gateway/api.go:162-163` |
+| Install command | `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, given by the enrollment page. Another gateway's command names that gateway, as in `curl -fsSL https://frankfurt.communitytokens.org/install.sh \| CT_SERVER=https://frankfurt.communitytokens.org sh -s -- CODE`. When a `ct-agent run` already serves this computer's box, the run the installer starts says so and exits 0, and the open run takes the new enrollment | `deploy/install.sh:3-5`, `:18-22`; `internal/gateway/enroll.go:369-371` |
+| Downloads | the URL paths `/install.sh` and `/dl/ct-agent-OS-ARCH` on the gateway, or the agent from the GitHub release a release's `install.sh` names, over HTTPS with TLS 1.2 or later | `deploy/install.sh:105-113`, `:151-154`; `internal/gateway/api.go:162-163` |
 | Versioned releases | a pushed tag `vX.Y.Z-PRE` publishes a GitHub pre-release, and `vX.Y.Z` a draft, with the same file names as `/dl/` and build provenance; the tag's commit must be on main with a green `ci-status` (ADR 0037) | `.github/workflows/release.yml`; `deploy/release-gate.sh` |
-| Platforms | `install.sh` takes macOS or Linux, arm64 or amd64, and under Rosetta picks arm64; a Windows computer takes `ct-agent-windows-amd64.exe` or `-arm64.exe` from `/dl/` by the steps in [docs/windows.md](../windows.md) (ADR 0031) | `deploy/install.sh:56-74`, `scripts/build.sh:73-74` |
-| Agent binary | `~/.communitytokens/bin/ct-agent`, mode 0755, with `SHA256SUMS` beside it | `deploy/install.sh:78`, `:110-112` |
+| Platforms | `install.sh` takes macOS or Linux, arm64 or amd64, and under Rosetta picks arm64; a Windows computer takes `ct-agent-windows-amd64.exe` or `-arm64.exe` from `/dl/` by the steps in [docs/windows.md](../windows.md) (ADR 0031) | `deploy/install.sh:115-132`, `scripts/build.sh:95-97` |
+| Agent binary | `~/.communitytokens/bin/ct-agent`, mode 0755, with the checksums `install.sh` carries in `SHA256SUMS` beside it | `deploy/install.sh:143`, `:168-203` |
 | Configuration | `~/.communitytokens/config.json`, mode 0600, holds the box token | `internal/agent/agent.go:84-94`, `:104-110`, `:130` |
 | Engine | Ollama on `127.0.0.1:11434`, else LM Studio on `:1234`, vLLM on `:8000` or llama-server on `:8080` (the first that answers) | `internal/engine/engine.go:22-25` |
 | Outbound connection | one WebSocket to `wss://communitytokens.org/agent/connect` | `internal/agent/agent.go:1425-1436` |
-| Serve again later | `~/.communitytokens/bin/ct-agent run` | `deploy/install.sh:120-121`; `cmd/ct-agent/main.go:37` |
+| Serve again later | `~/.communitytokens/bin/ct-agent run` | `deploy/install.sh:211-212`; `cmd/ct-agent/main.go:37` |
 
 ## Shipping a new version
 
@@ -393,7 +393,7 @@ sequenceDiagram
 | Demo-day refusal | operator | the Vancouver date is 2026-12-16 and `--demo-day-override` is absent | `deploy/deploy.sh:63`, `:120-127`, `:498` |
 | Clean and on the gate's branch | operator | the working tree has changes; HEAD is on no branch the gate accepts after a pruning fetch. Once the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, only `origin/main` counts; until then `origin/main` or `origin/build/demo` does, and no other branch ever does | `deploy/deploy.sh:18-30`, `:63-67`, `:195-229`, `:285-302` |
 | Release gate | operator | `gh` is missing; zero `ci-status` check runs; any attempt not completed with success; any workflow run for the commit still queued or in progress. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; docs/operations.md, "When CI cannot run", gives the way back | `deploy/deploy.sh:232-282`, `:303-305`, `:29-31` |
-| Build matches | operator | a `dist/` file is missing; `SHA256SUMS` fails; `dist/install.sh` differs from `deploy/install.sh`; `BUILDINFO` names another revision; this computer's agent binary prints another version line | `deploy/deploy.sh:307-325` |
+| Build matches | operator | a `dist/` file is missing; `SHA256SUMS` fails; `dist/install.sh` differs from `deploy/install.sh` stamped with this commit, the agent version and `dist/`'s agents (ADR 0046); `BUILDINFO` names another revision; this computer's agent binary prints another version line | `deploy/deploy.sh:307-325` |
 | SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:140-146`, `:179-187` |
 | Upload and start | host | the revision is not 7 hex characters; the staging folder holds no `remote.sh`; the lock is held | `deploy/deploy.sh:359-370`; `deploy/remote.sh:148-155` |
 | Lock | host job | another job holds `/run/ct-deploy.lock`; the job keeps the lock until it ends | `deploy/remote.sh:110-119`, `:219` |

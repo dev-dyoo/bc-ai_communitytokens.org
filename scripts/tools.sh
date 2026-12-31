@@ -3,6 +3,7 @@
 #
 # Usage:
 #   scripts/tools.sh install <tool>   download, verify, unpack into .tools/<tool>-<version>/
+#                                     (a URL without .tar.gz is the binary itself, as jq ships)
 #   scripts/tools.sh path <tool>      print the verified binary path
 #
 # Rows in scripts/tools.lock name the version, per-platform URL and SHA-256.
@@ -99,7 +100,10 @@ install_archive() {
     die "checksum mismatch for ${tool} ${version}: expected ${sha}, actual ${actual} (${url})"
   fi
   mkdir -p "${tmp}/unpack"
-  tar -xzf "${archive}" -C "${tmp}/unpack" || { rm -rf "${tmp}"; die "unpack failed for ${tool} ${version}"; }
+  case "${url}" in
+    *.tar.gz) tar -xzf "${archive}" -C "${tmp}/unpack" || { rm -rf "${tmp}"; die "unpack failed for ${tool} ${version}"; } ;;
+    *) { mv "${archive}" "${tmp}/unpack/${tool}" && chmod +x "${tmp}/unpack/${tool}"; } || { rm -rf "${tmp}"; die "install failed for ${tool} ${version}"; } ;;
+  esac
   bin=$(find_binary "${tmp}/unpack" "${tool}")
   [[ -n "${bin}" ]] || { rm -rf "${tmp}"; die "no ${tool} binary in archive for ${version}"; }
   rm -rf "${tdir}"

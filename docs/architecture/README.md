@@ -54,7 +54,7 @@ flowchart LR
 
 | Part | What it does | Code |
 |---|---|---|
-| `ct-agent` | Runs on the producer's computer (macOS, Linux or Windows, arm64 or amd64; `install.sh` serves macOS and Linux, and Windows takes the binary by hand). Enrolls the computer, then dials out to the gateway and relays each call to the engine. | `cmd/ct-agent/main.go:43-49`, `internal/agent/agent.go:1318-1362`, `deploy/install.sh:56-73` |
+| `ct-agent` | Runs on the producer's computer (macOS, Linux or Windows, arm64 or amd64; `install.sh` serves macOS and Linux, and Windows takes the binary by hand). Enrolls the computer, then dials out to the gateway and relays each call to the engine. | `cmd/ct-agent/main.go:43-49`, `internal/agent/agent.go:1318-1362`, `deploy/install.sh:115-132` |
 | Ollama, LM Studio, vLLM or llama.cpp's llama-server | The producer's engine, software outside this repository, reached at `http://127.0.0.1:11434`, `http://127.0.0.1:1234`, `http://127.0.0.1:8000` or `http://127.0.0.1:8080`. The agent probes the four ports together; when more than one answers, the producer chooses, and with no terminal the engine that has a model loaded wins (`--engine URL` names one). | `internal/engine/engine.go:22-25` |
 | Caddy | Holds the TLS certificates and binds ports 80 and 443, which the security group opens to the internet. It answers `www.communitytokens.org` itself with a permanent redirect to `https://communitytokens.org` and passes the apex and every box host to the gateway on `127.0.0.1:8080`. Before it gets a certificate for a box host, it asks the gateway's internal listener at `127.0.0.1:8081/internal/tls-ask`, which answers 200 only for the apex, www and enrolled box names. | `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/aws/create-infra.sh:218-219`, `internal/gateway/api.go:332-358` |
 | `ct-gateway serve` | One Go process with two listeners. `127.0.0.1:8080` serves the landing page, dashboard and messenger, the enrollment and key APIs, every box address, the agent connections and the ledger; `127.0.0.1:8081` answers only Caddy's certificate check. | `cmd/ct-gateway/main.go:87-88`, `:112-131`, `:155-172`, `internal/gateway/api.go:115-165`, `deploy/ct-gateway.service:15` |
@@ -227,4 +227,4 @@ The set rests on these files. A path ending in `/` means every file in that fold
 - `internal/gateway/admin.go:21-154`
 - `internal/store/store.go:19-119`, `:170`, `:511-532`, `:780`, `:1361-1376`
 - `web/app.js` (`renderExamples`), `web/dashboard.js` (`tryIt`), `web/chat/messenger.js:1537-1540`
-- `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/ct-gateway.service:15`, `deploy/install.sh:56-73`, `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:218-219`
+- `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/ct-gateway.service:15`, `deploy/install.sh:115-132`, `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:218-219`

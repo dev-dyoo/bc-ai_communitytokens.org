@@ -224,7 +224,7 @@ sequenceDiagram
 | 6 | Workflow runs | the paginated GET of workflow runs for the commit fails, or any run is still queued or in progress | `deploy/deploy.sh:240-253` |
 | 7 | Files | any of the sixteen files in `dist/` is missing | `deploy/deploy.sh:281-283` |
 | 8 | Checksums | `shasum -a 256 --check SHA256SUMS` fails in `dist/` | `deploy/deploy.sh:284` |
-| 9 | Installer | `dist/install.sh` differs from `deploy/install.sh` | `deploy/deploy.sh:285` |
+| 9 | Installer | `dist/install.sh` differs from `deploy/install.sh` stamped with this commit, the agent version and `dist/`'s agents (ADR 0046) | `deploy/deploy.sh:341-347` |
 | 10 | Revision | `BUILDINFO` names a revision other than HEAD, so a build from a changed tree (stamped `-dirty`) fails here | `deploy/deploy.sh:286-287`, `scripts/build.sh:39-41` |
 | 11 | Agent version | this laptop's `dist/ct-agent-<os>-<arch> version` prints another version or revision | `deploy/deploy.sh:288-299` |
 

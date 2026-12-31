@@ -310,7 +310,7 @@ ci_green() { # ci_green COMMIT [REPO [RUN]]
 
 rev=
 local_checks() { # sets rev
-	local changes found=0 commit version os arch said built f
+	local changes found=0 commit version os arch said built f url stamped have
 	step "Checks on this computer"
 	cd "${root}"
 	changes=$(git status --porcelain)
@@ -335,10 +335,16 @@ local_checks() { # sets rev
 		[[ -f "${dist}/${f}" ]] || die "dist/${f} is missing: run scripts/build.sh"
 	done
 	(cd "${dist}" && shasum -a 256 --check --quiet SHA256SUMS) || die "dist/ does not match dist/SHA256SUMS: run scripts/build.sh"
-	cmp -s "${dist}/install.sh" "${here}/install.sh" || die "dist/install.sh is not deploy/install.sh: run scripts/build.sh"
 	built=$(sed -n 's/^revision //p' "${dist}/BUILDINFO")
 	[[ "${built}" = "${rev}" ]] || die "dist/BUILDINFO names revision ${built:-none} where HEAD is ${rev}: run scripts/build.sh"
 	version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' internal/agent/agent.go)
+	# dist/install.sh is deploy/install.sh stamped with this release and dist/'s agents (ADR 0046).
+	url=$(sed -n "s/^release_url='\(.*\)'\$/\1/p" "${dist}/install.sh")
+	stamped=$("${root}/scripts/stamp-install.sh" "${dist}" "${version}" "${rev}" "${url}") ||
+		die "dist/install.sh could not be stamped again from deploy/install.sh: run scripts/build.sh"
+	have=$(<"${dist}/install.sh")
+	[[ "${have}" = "${stamped}" ]] ||
+		die "dist/install.sh is not deploy/install.sh stamped with ${version} (${rev}) and dist/'s agents: run scripts/build.sh"
 	os=$(uname -s | tr '[:upper:]' '[:lower:]')
 	arch=$(uname -m)
 	case ${arch} in

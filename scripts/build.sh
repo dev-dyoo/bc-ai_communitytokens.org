@@ -2,7 +2,9 @@
 # Builds a release into OUT (default dist/): the gateway for the server (linux/arm64 and
 # linux/amd64), the agent and the Execution Node (ct-exec) for every platform install.sh supports,
 # the agent alone for windows/amd64 and windows/arm64 (ct-agent-windows-ARCH.exe, ADR 0031),
-# install.sh, and SHA256SUMS listing them all.
+# install.sh, and SHA256SUMS listing them all. install.sh is deploy/install.sh with the release filled
+# in by scripts/stamp-install.sh: the version, the commit, CT_RELEASE_URL and the agents' checksums
+# (ADR 0046).
 #
 # Builds are reproducible: the same commit gives the same bytes on any machine. GOTOOLCHAIN is pinned
 # to go.mod's toolchain line, CGO is off, paths are trimmed, VCS stamping is off, and the agent
@@ -19,7 +21,7 @@
 # Other files in OUT (dist/screenshots/, say) are left alone.
 #
 # Usage: scripts/build.sh [OUT]     (OUT is relative to the repository root)
-#        CT_VERSION=X.Y.Z[-PRE] scripts/build.sh [OUT]
+#        CT_VERSION=X.Y.Z[-PRE] [CT_RELEASE_URL=URL] scripts/build.sh [OUT]
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 
@@ -39,6 +41,13 @@ if [[ -z "${version}" ]]; then
 fi
 if [[ -z "${version}" ]]; then
 	echo "build.sh: could not read Version from internal/agent/agent.go" >&2
+	exit 1
+fi
+# CT_RELEASE_URL (the release workflow sets it to the tag's download URL) is where the install.sh
+# of this build downloads the agent; unset, it downloads from the server's /dl/.
+release_url=${CT_RELEASE_URL:-}
+if [[ -n "${release_url}" && ! "${release_url}" =~ ^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/releases/download/v${version//./\\.}$ ]]; then
+	echo "build.sh: CT_RELEASE_URL ${release_url} is not the GitHub download URL of release v${version}" >&2
 	exit 1
 fi
 revision=$(git rev-parse --short=7 HEAD)
@@ -88,7 +97,7 @@ done
 for arch in amd64 arm64; do
 	build windows "${arch}" ./cmd/ct-agent "ct-agent-windows-${arch}.exe" "${agent_flags}"
 done
-cp deploy/install.sh "${stage}/install.sh"
+scripts/stamp-install.sh "${stage}" "${version}" "${revision}" "${release_url}" >"${stage}/install.sh"
 chmod 0755 "${stage}"/ct-*
 chmod 0644 "${stage}/install.sh"
 

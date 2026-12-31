@@ -8,6 +8,9 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 script="${here}/../repo-settings.sh"
+# The fake gh runs jq from scripts/tools.lock, as every gate tool does; tools.sh checks its SHA-256.
+JQ=$("${here}/../tools.sh" path jq)
+export JQ
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 passed=0
@@ -18,7 +21,7 @@ failed=0
 # given). The fixture for a url is the file fix/<url with / as _>; a file named
 # <that>.err holds an error message and makes gh exit 1, as the real one does.
 # A write to a url with a <that>.refuse file fails the same way. A fixture that
-# is not valid JSON makes jq, and so gh, fail.
+# is not valid JSON makes jq (${JQ}), and so gh, fail.
 mkdir -p "${work}/bin"
 cat >"${work}/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
@@ -55,7 +58,7 @@ if [[ -f "${FIX}/${name}.err" ]]; then
   exit 1
 fi
 [[ -f "${FIX}/${name}" ]] || { echo "gh: no fixture ${name}" >&2; exit 1; }
-if [[ -n "${filter}" ]]; then jq -r "${filter}" "${FIX}/${name}"; else cat "${FIX}/${name}"; fi
+if [[ -n "${filter}" ]]; then "${JQ}" -r "${filter}" "${FIX}/${name}"; else cat "${FIX}/${name}"; fi
 FAKE
 chmod +x "${work}/bin/gh"
 

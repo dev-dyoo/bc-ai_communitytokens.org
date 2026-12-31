@@ -20,6 +20,9 @@ export LC_ALL=C
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 script=${root}/scripts/refresh-catalog-pr.sh
+# The fake gh runs jq from scripts/tools.lock, as every gate tool does; tools.sh checks its SHA-256.
+JQ=$("${root}/scripts/tools.sh" path jq)
+export JQ
 work=$(mktemp -d "${TMPDIR:-/tmp}/ct-refresh-pr-test.XXXXXX")
 trap 'rm -rf "${work}"' EXIT
 
@@ -59,9 +62,9 @@ for a in "$@"; do
 done
 case "$1 $2" in
 "pr list")
-	listed=$(jq -c --arg f "${fields}" \
+	listed=$("${JQ}" -c --arg f "${fields}" \
 		'map(with_entries(select(.key as $k | $f | split(",") | index($k))))' <<<"${FAKE_PRS:-[]}") || exit 8
-	if [[ -n "${expr}" ]]; then jq -r "${expr}" <<<"${listed}" || exit 8; else printf '%s\n' "${listed}"; fi
+	if [[ -n "${expr}" ]]; then "${JQ}" -r "${expr}" <<<"${listed}" || exit 8; else printf '%s\n' "${listed}"; fi
 	;;
 "pr create") echo "https://github.com/example/catalog/pull/1" ;;
 "pr edit") echo "https://github.com/example/catalog/pull/$3" ;;
@@ -69,10 +72,6 @@ case "$1 $2" in
 esac
 EOF
 chmod 755 "${work}/bin/gh"
-command -v jq >/dev/null || {
-	echo "test_refresh_catalog_pr.sh: jq is missing; the fake gh runs --jq expressions with it" >&2
-	exit 1
-}
 
 branch=chore/refresh-model-catalog
 target=internal/recommend/catalog.json

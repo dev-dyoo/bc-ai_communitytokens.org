@@ -862,10 +862,10 @@ smoke_get() {
 # stage_smoke: read-only probes of the live site; it sends GETs and a TLS
 # handshake, nothing else.
 stage_smoke() {
-  local base=${CT_BASE:-https://communitytokens.org} hostport host port=443 out deadline
+  local base=${CT_BASE:-https://communitytokens.org} hostport host port=443 out deadline jq
   [[ "${base}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ||
     die "CT_BASE must be https://<host>[:<port>] with no path (got '${base}')"
-  command -v jq >/dev/null 2>&1 || die "jq is missing; the smoke stage reads JSON with it"
+  jq=$(tool jq) # the smoke stage reads JSON with the pinned jq
   command -v openssl >/dev/null 2>&1 || die "openssl is missing; the smoke stage reads the certificate with it"
   hostport=${base#https://}
   host=${hostport%:*}
@@ -893,7 +893,7 @@ stage_smoke() {
   fi
 
   smoke_get "${base}/api/boxes" application/json
-  if [[ "${smoke_ok}" = yes ]] && ! out=$(jq -e 'type == "array"' "${tmp}/body" 2>&1); then
+  if [[ "${smoke_ok}" = yes ]] && ! out=$("${jq}" -e 'type == "array"' "${tmp}/body" 2>&1); then
     problem "GET ${base}/api/boxes answered a body that is not a JSON array:"
     indent "${out}"
   fi

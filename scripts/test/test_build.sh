@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests scripts/build.sh: every artefact for its platform, a SHA256SUMS that verifies, the version
-# and commit stamped into every binary, other files in the output folder left alone, and the same
-# bytes from two builds in different folders.
+# and commit stamped into every binary, an install.sh carrying the release and the agents'
+# checksums, other files in the output folder left alone, and the same bytes from two builds in
+# different folders.
 #
 # Usage: scripts/test/test_build.sh
 #   CT_TEST_CLEAN_CACHE=1 makes the second build use an empty Go build cache, so every package is
@@ -98,7 +99,14 @@ expect "linux/arm64 ct-exec is a static ELF" filetype "${a}/ct-exec-linux-arm64"
 expect "linux/amd64 ct-exec is a static ELF" filetype "${a}/ct-exec-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "darwin/arm64 ct-exec is Mach-O arm64" filetype "${a}/ct-exec-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
 expect "darwin/amd64 ct-exec is Mach-O x86_64" filetype "${a}/ct-exec-darwin-amd64" '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
-expect "install.sh is deploy/install.sh" cmp -s "${a}/install.sh" "${root}/deploy/install.sh"
+carries() { # carries DIR VERSION URL: DIR/install.sh is deploy/install.sh stamped with DIR's agents
+	local want have
+	want=$("${root}/scripts/stamp-install.sh" "$1" "$2" "${revision}" "$3") || return 1
+	have=$(<"$1/install.sh")
+	[[ "${have}" = "${want}" ]] || return 1
+	grep -Fqx "release_version='$2'" "$1/install.sh" && grep -Fqx "release_url='$3'" "$1/install.sh"
+}
+expect "install.sh is deploy/install.sh stamped with ${version}, ${revision} and the agents' checksums" carries "${a}" "${version}" ""
 
 # BUILDINFO records the build: the commit, the agent version and `go version` of the pinned toolchain.
 goversion=$(cd "${root}" && GOTOOLCHAIN=${toolchain} go version)
@@ -234,9 +242,22 @@ expect "a second build gives the same SHA256SUMS" cmp -s "${a}/SHA256SUMS" "${b}
 # CT_VERSION, which the release workflow sets from its tag, replaces the version from
 # internal/agent; a malformed one is refused before anything is built.
 c=${work}/c
-build "${c}" "${work}/c.log" CT_VERSION=9.8.7-pre.1
+# CT_RELEASE_URL, which it sets to the tag's download URL, is where that build's install.sh
+# downloads the agent.
+release=https://github.com/economyofwisdom/communitytokens.org/releases/download/v9.8.7-pre.1
+build "${c}" "${work}/c.log" CT_VERSION=9.8.7-pre.1 "CT_RELEASE_URL=${release}"
 expect "CT_VERSION is stamped into the agents" stamped "${c}/ct-agent-linux-amd64" "9.8.7-pre.1" "${revision}"
 expect "BUILDINFO names CT_VERSION" grep -q -x -F 'agent version 9.8.7-pre.1' "${c}/BUILDINFO"
+expect "install.sh carries CT_VERSION, CT_RELEASE_URL and the agents' checksums" carries "${c}" 9.8.7-pre.1 "${release}"
+for bad in https://github.com/economyofwisdom/communitytokens.org/releases/download/v9.8.8 \
+	"https://example.com/releases/download/v9.8.7-pre.1" "http://127.0.0.1:8080/dl"; do
+	rm -rf "${work}/e"
+	if env CT_VERSION=9.8.7-pre.1 "CT_RELEASE_URL=${bad}" "${root}/scripts/build.sh" "${work}/e" >"${work}/e.log" 2>&1; then
+		fail "CT_RELEASE_URL ${bad} is refused"
+	else
+		expect "CT_RELEASE_URL ${bad} is refused, before any build" test ! -e "${work}/e/ct-agent-linux-amd64"
+	fi
+done
 if env CT_VERSION='1.2; rm -rf /' "${root}/scripts/build.sh" "${work}/d" >"${work}/d.log" 2>&1; then
 	fail "a malformed CT_VERSION is refused"
 else

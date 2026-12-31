@@ -8,19 +8,30 @@
 #
 #   curl -fsSL https://communitytokens.org/install.sh | sh -s -- --update
 #
-# It downloads ct-agent for this system and SHA256SUMS into ~/.communitytokens/bin, checks the
-# agent against SHA256SUMS, then runs `ct-agent enroll CODE` and `ct-agent run`. It needs no
-# administrator rights and writes only inside ~/.communitytokens. To serve again later, run
-# ~/.communitytokens/bin/ct-agent run. When a ct-agent run is already serving this computer's box
-# on this gateway, it takes the new enrollment from the configuration, and the run here says so and
-# exits 0. When it serves another box or gateway, or is too old to say which gateway, it stays there:
-# the run here prints the commands that restart the agent and exits 1.
+# It names one release: scripts/build.sh fills in the version, the commit, the release's download
+# URL and the SHA-256 of each agent below (scripts/stamp-install.sh, ADR 0046). It downloads
+# ct-agent for this system from that release, or from the server's /dl/ when the build names no
+# release URL, into ~/.communitytokens/bin and checks it against the checksum it carries, so an
+# agent and SHA256SUMS changed together on the server are refused, with --update as well. Then it
+# runs `ct-agent enroll CODE` and `ct-agent run`. It needs no administrator rights and writes only
+# inside ~/.communitytokens. To serve again later, run ~/.communitytokens/bin/ct-agent run. When a
+# ct-agent run is already serving this computer's box on this gateway, it takes the new enrollment
+# from the configuration, and the run here says so and exits 0. When it serves another box or
+# gateway, or is too old to say which gateway, it stays there: the run here prints the commands that
+# restart the agent and exits 1.
+#
+# The copy in the repository, deploy/install.sh, leaves the release blank and refuses to run.
 #
 # CT_SERVER names another gateway: https://HOST[:PORT], or http://127.0.0.1:PORT in local tests.
 #
 # Everything happens in main, called on the last line, so a download cut short runs nothing.
 
 set -eu
+
+release_version=''
+release_commit=''
+release_url=''
+release_sums=''
 
 fail() {
 	printf 'install.sh: %s\n' "$1" >&2
@@ -88,6 +99,19 @@ main() {
 		esac
 	fi
 
+	if [ -z "${release_version}" ] || [ -z "${release_commit}" ] || [ -z "${release_sums}" ]; then
+		fail "this copy of install.sh names no release, so nothing was installed. scripts/build.sh fills one in; use the command from ${server}."
+	fi
+	source=${server}/dl
+	if [ -n "${release_url}" ]; then
+		# scripts/stamp-install.sh takes a GitHub release over https, or 127.0.0.1 for local tests.
+		source=${release_url}
+		case ${source} in
+		http://127.0.0.1:*) proto='=http' ;;
+		*) proto='=https' ;;
+		esac
+	fi
+
 	system=$(uname -s)
 	machine=$(uname -m)
 	case ${system} in
@@ -107,6 +131,12 @@ main() {
 		if [ "${translated}" = 1 ]; then arch=arm64; fi
 	fi
 	file=ct-agent-${os}-${arch}
+	want=$(printf '%s\n' "${release_sums}" | awk -v f="${file}" '$2 == f { print $1 }')
+	case ${want} in
+	*[!0-9a-f]* | '') fail "this install.sh carries no checksum for ${file}, so nothing was installed." ;;
+	*) ;;
+	esac
+	if [ "${#want}" -ne 64 ]; then fail "this install.sh carries no checksum for ${file}, so nothing was installed."; fi
 
 	if [ -z "${HOME:-}" ]; then fail "HOME is not set, so there is no folder to install into."; fi
 	umask 077
@@ -118,18 +148,11 @@ main() {
 	trap 'exit 143' TERM
 
 	if [ -t 2 ]; then progress=--progress-bar; else progress=--silent; fi
-	printf 'Downloading %s from %s\n' "${file}" "${server}"
-	curl --fail --silent --show-error --proto "${proto}" --tlsv1.2 --retry 2 \
-		--output "${tmp}/SHA256SUMS" "${server}/dl/SHA256SUMS"
-	curl --fail "${progress}" --show-error --proto "${proto}" --tlsv1.2 --retry 2 \
-		--output "${tmp}/${file}" "${server}/dl/${file}"
+	printf 'Downloading ct-agent %s (%s) for %s from %s\n' "${release_version}" "${release_commit}" "${os}/${arch}" "${source}"
+	# A GitHub release download answers with a redirect to its asset host, over HTTPS only.
+	curl --fail "${progress}" --show-error --proto "${proto}" --proto-redir =https --location --tlsv1.2 \
+		--retry 2 --output "${tmp}/${file}" "${source}/${file}"
 
-	want=$(awk -v f="${file}" '$2 == f || $2 == "*" f { print $1 }' "${tmp}/SHA256SUMS")
-	case ${want} in
-	*[!0-9a-f]* | '') fail "SHA256SUMS lists no checksum for ${file}, so nothing was installed." ;;
-	*) ;;
-	esac
-	if [ "${#want}" -ne 64 ]; then fail "SHA256SUMS lists no checksum for ${file}, so nothing was installed."; fi
 	if command -v sha256sum >/dev/null 2>&1; then
 		got=$(sha256sum <"${tmp}/${file}")
 	elif command -v shasum >/dev/null 2>&1; then
@@ -139,7 +162,7 @@ main() {
 	fi
 	got=${got%% *}
 	if [ "${got}" != "${want}" ]; then
-		fail "the downloaded ${file} does not match its checksum in SHA256SUMS, so nothing was installed or run."
+		fail "the downloaded ${file} does not match the checksum this install.sh carries for ct-agent ${release_version}, so nothing was installed or run."
 	fi
 
 	chmod 0755 "${tmp}/${file}"
@@ -148,10 +171,10 @@ main() {
 			fail "the downloaded ${file} failed its version check, so nothing was installed."
 		fi
 		mv -f "${tmp}/${file}" "${dir}/ct-agent"
-		mv -f "${tmp}/SHA256SUMS" "${dir}/SHA256SUMS"
+		printf '%s\n' "${release_sums}" >"${dir}/SHA256SUMS"
 		rm -rf "${tmp}"
 		trap - EXIT INT TERM
-		printf 'Updated %s in ~/.communitytokens/bin, checked against SHA256SUMS.\n' "${ver:-ct-agent}"
+		printf 'Updated %s in ~/.communitytokens/bin, checked against the checksum this install.sh carries.\n' "${ver:-ct-agent}"
 		restarted=0
 		if [ "${os}" = darwin ] && [ -f "${HOME}/Library/LaunchAgents/org.communitytokens.agent.plist" ] && command -v launchctl >/dev/null 2>&1; then
 			uid=$(id -u)
@@ -177,10 +200,10 @@ main() {
 		return 0
 	fi
 	mv -f "${tmp}/${file}" "${dir}/ct-agent"
-	mv -f "${tmp}/SHA256SUMS" "${dir}/SHA256SUMS"
+	printf '%s\n' "${release_sums}" >"${dir}/SHA256SUMS"
 	rm -rf "${tmp}"
 	trap - EXIT INT TERM
-	printf 'Installed ct-agent in ~/.communitytokens/bin, checked against SHA256SUMS.\n\n'
+	printf 'Installed ct-agent %s (%s) in ~/.communitytokens/bin, checked against the checksum this install.sh carries.\n\n' "${release_version}" "${release_commit}"
 
 	# The agent reads answers from the terminal itself; its standard input stays off the pipe
 	# this script arrived on.

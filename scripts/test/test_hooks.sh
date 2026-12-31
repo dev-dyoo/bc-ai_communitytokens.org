@@ -5,6 +5,9 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# jq comes from scripts/tools.lock, as every gate tool does; tools.sh checks its SHA-256.
+jq_bin=$("${root}/scripts/tools.sh" path jq)
+PATH="$(dirname "${jq_bin}"):${PATH}"
 work=$(mktemp -d "${TMPDIR:-/tmp}/test_hooks.XXXXXX")
 work=$(cd "${work}" && pwd -P)
 guard="${root}/.claude/hooks/guard-bash.sh"
@@ -237,14 +240,14 @@ g "${stoprepo}" commit -q -m stub
 # run_stop <json>: sets stop_out, stop_rc, and calls (the stub's call count).
 # The input's cwd is a subdirectory of the stub repository; CLAUDE_PROJECT_DIR
 # names another repository, so the hook must follow the cwd. ${JQ_BIN} picks
-# jq or the python3 fallback.
+# the pinned jq or the python3 fallback.
 mkdir -p "${stoprepo}/sub"
 run_stop() {
   local json
   stop_rc=0
   rm -f "${stoprepo}/check.calls"
   json=$(jq -c --arg d "${stoprepo}/sub" '. + {cwd:$d}' <<<"${1}")
-  stop_out=$(printf '%s' "${json}" | JQ="${JQ_BIN:-/usr/bin/jq}" CLAUDE_PROJECT_DIR="${work}/feat" "${stopper}" 2>/dev/null) || stop_rc=$?
+  stop_out=$(printf '%s' "${json}" | JQ="${JQ_BIN:-${jq_bin}}" CLAUDE_PROJECT_DIR="${work}/feat" "${stopper}" 2>/dev/null) || stop_rc=$?
   calls=0
   if [[ -f "${stoprepo}/check.calls" ]]; then calls=$(grep -c '' "${stoprepo}/check.calls"); fi
 }
@@ -290,7 +293,7 @@ expect_stop "python3 fallback runs the check on a dirty tree" 1 no
 touch "${stoprepo}/make-fail"
 run_stop '{"hook_event_name":"Stop","stop_hook_active":false}'
 expect_stop "python3 fallback blocks a failing check" 1 yes
-JQ_BIN=/usr/bin/jq
+JQ_BIN=${jq_bin}
 rm -f "${stoprepo}/dirty" "${stoprepo}/make-fail"
 
 # --- git hooks in a scratch repository ---------------------------------------
