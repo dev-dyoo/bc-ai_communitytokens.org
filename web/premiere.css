@@ -1334,7 +1334,7 @@
     border: 0;
   }
 
-  .premiere .tray > :not(.calm) {
+  .premiere .tray > :not(.calm, .own-light) {
     display: none;
   }
 
@@ -1349,6 +1349,33 @@
     width: auto;
     height: auto;
     clip-path: none;
+  }
+}
+
+/* For an owner who is signed in the light stands at its end, as on every page, and Pause motion stays beside it. */
+@media (max-width: 700px) and (prefers-reduced-motion: no-preference) {
+  .premiere .task.with-light .tray {
+    gap: 0.25rem;
+    margin-left: auto;
+  }
+
+  .premiere .task.with-light .tray > .calm {
+    display: flex;
+  }
+}
+
+/* a small phone has room for the sign of Pause motion, and its words stay its name */
+@media (max-width: 359px) {
+  .premiere .task.with-light .tray .calm {
+    justify-content: center;
+    min-width: 2.75rem;
+  }
+
+  .premiere .task.with-light .tray .calm span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
   }
 }
 

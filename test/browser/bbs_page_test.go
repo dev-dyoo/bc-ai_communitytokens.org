@@ -443,43 +443,40 @@ func TestBBSOnItsSide(t *testing.T) {
 	p.snap("side", "")
 }
 
-// TestBBSDoorInTheMenu: the Start menu with its sixteen lines is whole on a laptop, on a big screen with the browser's
+// TestBBSDoorInTheMenu: the Start menu with its seventeen lines is whole on a laptop, on a big screen with the browser's
 // own bars, on a tablet and on the usual phones, down to Pause motion. At 1366 by 768 it is no higher than it was with
-// fifteen lines (687 px). Where a screen is lower still it scrolls, with Message the Sysop in sight. BBS.EXE opens the
-// menu of the BBS.
+// fifteen lines (687 px). BBS.EXE opens the menu of the BBS. TestOwnerLightMenuFits looks at the smallest phone, at the
+// height of the lines and at an owner who is signed in.
 func TestBBSDoorInTheMenu(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startBBS(t)
-	for _, c := range []struct {
-		vp   viewport
-		over float64 // how far it may scroll
-	}{
-		{viewport{name: "bbs-door-1920", width: 1920, height: 1080, scale: 1}, 0},
-		{viewport{name: "bbs-door-1920-bars", width: 1920, height: 945, scale: 1}, 0},
-		{viewport{name: "bbs-door-1920-low", width: 1920, height: 880, scale: 1}, 0},
-		{viewport{name: "bbs-door-1440", width: 1440, height: 900, scale: 1}, 0},
-		{viewport{name: "bbs-door-1366", width: 1366, height: 768, scale: 1}, 0},
-		{viewport{name: "bbs-door-1366-low", width: 1366, height: 650, scale: 1}, 0},
-		{viewport{name: "bbs-door-1280", width: 1280, height: 720, scale: 1}, 0},
-		{viewport{name: "bbs-door-1280-low", width: 1280, height: 600, scale: 1}, 24},
-		{viewport{name: "bbs-door-1024", width: 1024, height: 768, scale: 1, mobile: true}, 0},
-		{viewport{name: "bbs-door-412", width: 412, height: 780, scale: 1, mobile: true}, 0},
-		{viewport{name: "bbs-door-360", width: 360, height: 640, scale: 1, mobile: true}, 0},
-		{viewport{name: "bbs-door-390", width: 390, height: 844, scale: 1, mobile: true}, 0},
-		{viewport{name: "bbs-door-390-low", width: 390, height: 664, scale: 1, mobile: true}, 0},
+	for _, vp := range []viewport{
+		{name: "bbs-door-1920", width: 1920, height: 1080, scale: 1},
+		{name: "bbs-door-1920-bars", width: 1920, height: 945, scale: 1},
+		{name: "bbs-door-1920-low", width: 1920, height: 880, scale: 1},
+		{name: "bbs-door-1440", width: 1440, height: 900, scale: 1},
+		{name: "bbs-door-1366", width: 1366, height: 768, scale: 1},
+		{name: "bbs-door-1366-low", width: 1366, height: 650, scale: 1},
+		{name: "bbs-door-1280", width: 1280, height: 720, scale: 1},
+		{name: "bbs-door-1280-low", width: 1280, height: 600, scale: 1},
+		{name: "bbs-door-1024", width: 1024, height: 768, scale: 1, mobile: true},
+		{name: "bbs-door-412", width: 412, height: 780, scale: 1, mobile: true},
+		{name: "bbs-door-360", width: 360, height: 640, scale: 1, mobile: true},
+		{name: "bbs-door-390", width: 390, height: 844, scale: 1, mobile: true},
+		{name: "bbs-door-390-low", width: 390, height: 664, scale: 1, mobile: true},
 	} {
-		p := newTab(t, c.vp)
+		p := newTab(t, vp)
 		openBBS(p, f.origin())
 		p.click(".task .start")
 		p.wait("the menu", `document.querySelector("#menu").matches(":popover-open")`, 3*time.Second)
 		got := eval[[]float64](p, "the menu", `(() => { const m = document.getElementById("menu"), r = m.getBoundingClientRect(), s = m.querySelector('a[href="/sysop"]').getBoundingClientRect();
 			return [m.scrollHeight - m.clientHeight, r.top, r.height, document.querySelector("nav.task").getBoundingClientRect().top - s.bottom]; })()`)
-		t.Logf("%d by %d: the menu is %.0f px high and scrolls by %.0f", c.vp.width, c.vp.height, got[2], got[0])
-		if got[0] > c.over || got[1] < 0 || got[3] < 0 {
-			t.Errorf("%s: the menu scrolls by %.0f px, begins at %.0f, and Message the Sysop ends %.0f px above the taskbar", c.vp.name, got[0], got[1], got[3])
+		t.Logf("%d by %d: the menu is %.0f px high and scrolls by %.0f", vp.width, vp.height, got[2], got[0])
+		if got[0] > 0 || got[1] < 0 || got[3] < 0 {
+			t.Errorf("%s: the menu scrolls by %.0f px, begins at %.0f, and Message the Sysop ends %.0f px above the taskbar", vp.name, got[0], got[1], got[3])
 		}
-		if c.vp.height == 768 && got[2] > 687 {
-			t.Errorf("%s: the menu is %.0f px high, more than with fifteen lines", c.vp.name, got[2])
+		if vp.height == 768 && got[2] > 687 {
+			t.Errorf("%s: the menu is %.0f px high, more than with fifteen lines", vp.name, got[2])
 		}
 		p.snap("menu", "")
 		p.do("another page", chromedp.Navigate(f.origin()+"/security"))

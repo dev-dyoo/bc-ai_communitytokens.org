@@ -527,37 +527,6 @@ func TestShowcaseMotion(t *testing.T) {
 	p.finish(s)
 }
 
-// TestShowcaseWhileSharing: a box owner who shares that they are online has the presence bar in the head
-// of these pages too (ADR 0070). It pushes nothing past the edge, and its switch works.
-func TestShowcaseWhileSharing(t *testing.T) {
-	skipWithoutBrowser(t)
-	for _, vp := range []viewport{
-		{name: "sharing-1440", width: 1440, height: 900, scale: 1},
-		{name: "sharing-390", width: 390, height: 844, scale: 1, mobile: true},
-	} {
-		t.Run(vp.name, func(t *testing.T) {
-			s := startShelves(t)
-			key := enrollOverHTTPAt(t, s, "alice", "Vancouver")
-			p := newTab(t, vp)
-			p.do("open the hero profile", chromedp.Navigate(s.origin+"/hero/alice"))
-			p.wait("the window of the box", `!document.querySelector("#own-window").hidden`, 10*time.Second)
-			p.typeInto("#own-key", key)
-			p.click("#own-share")
-			p.wait("sharing", `document.querySelector(".presence-bar") !== null`, 10*time.Second)
-			for _, path := range append([]string{"/showcase", "/showcase/box-fighters"}, framedPages(t, s)...) {
-				openShowcase(p, s.origin+path)
-				p.wait("the bar", `document.querySelector("header.window > .presence-bar .presence-text").textContent === "Everyone can see that you are online, as the owner of alice."`, 10*time.Second)
-				for _, f := range eval[[]string](p, "faults", pageFaults) {
-					t.Errorf("%s: %s", path, f)
-				}
-				p.snap("bar"+strings.ReplaceAll(path, "/", "-"), "")
-			}
-			p.click(".presence-actions button:last-child")
-			p.wait("sharing ends", `document.querySelector(".presence-text").textContent === "Sharing is off. Your status shows as blank."`, 10*time.Second)
-		})
-	}
-}
-
 // TestEntryOddWords: what a maker types stays inside its place at every width: sixty wide letters
 // without a space, a title in two alphabets, right-to-left words, markup, and an entry that gives the
 // least it can.

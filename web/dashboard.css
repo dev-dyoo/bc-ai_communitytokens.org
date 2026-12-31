@@ -1524,11 +1524,6 @@ main {
   }
 }
 
-/* An owner's status stands under the head, and the first screen begins below it. */
-body:has(.presence-bar:not([hidden])) .control {
-  --above: 7.7rem;
-}
-
 /* the tabs stay on their leaf where the row has no room for what stands beside them */
 @media (max-width: 1400px) {
   .books .tools {

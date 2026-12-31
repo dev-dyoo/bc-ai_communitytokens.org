@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -358,19 +359,102 @@ func TestPresenceGoesWithTheBox(t *testing.T) {
 	})
 }
 
-// TestPresencePassEnds: a browser's pass renews for 30 days. After that its owner turns sharing on
-// again with the key, and Stop still works for a page that stayed open.
+// TestPresencePassEnds: a browser's pass renews for 90 days. After that its owner goes online again with the
+// key, and Offline still works for a page that stayed open.
 func TestPresencePassEnds(t *testing.T) {
 	t.Parallel()
+	if presencePassTTL != 90*24*time.Hour {
+		t.Errorf("a pass lasts %v, and the pages say 90 days", presencePassTTL)
+	}
 	e := newPresenceEnv(t)
 	pass := e.share("alice", e.alice, pageOne, "online")
 	e.fc.Advance(presencePassTTL - time.Second)
 	e.renew(pass, pageOne, "online").want(t, http.StatusOK)
 	e.fc.Advance(time.Second)
 	e.renew(pass, pageOne, "online").wantError(t, http.StatusUnauthorized, "sharing has ended")
+	e.freshPass(pass, "alice").wantError(t, http.StatusUnauthorized, "sharing has ended")
 	e.wantOwner("still held from the last renewal", "alice", "online")
 	e.stop(pass, "").want(t, http.StatusOK)
 	e.wantOwner("stopped with an old pass", "alice", "")
+}
+
+// freshPass asks for a new pass with the one that a browser holds.
+func (e *presenceEnv) freshPass(pass, box string) apiResp {
+	e.t.Helper()
+	return e.do("POST", "/api/presence", map[string]string{"box": box}, "Authorization", "Bearer "+pass)
+}
+
+// TestPresenceFreshPass (ADR 0104): a pass that still holds gives a fresh one, good for 90 days from now, so an
+// owner who visits stays signed in without the key. It speaks for the same browser, and starts no status by itself.
+func TestPresenceFreshPass(t *testing.T) {
+	t.Parallel()
+	const ended = "sharing has ended"
+	e := newPresenceEnv(t)
+	fresh := func(pass string) string {
+		t.Helper()
+		var v struct {
+			Pass   string    `json:"pass"`
+			EndsAt time.Time `json:"ends_at"`
+		}
+		e.freshPass(pass, "alice").want(t, http.StatusOK).decode(t, &v)
+		if !strings.HasPrefix(v.Pass, prefixSecret) || v.Pass == pass || !v.EndsAt.Equal(e.fc.Now().Add(presencePassTTL)) {
+			t.Fatalf("a fresh pass ends at %v, want %v", v.EndsAt, e.fc.Now().Add(presencePassTTL))
+		}
+		return v.Pass
+	}
+	first := e.passFor("alice", e.alice)
+	e.fc.Advance(60 * 24 * time.Hour)
+	second := fresh(first)
+	e.wantOwner("a fresh pass alone", "alice", "")
+	e.fc.Advance(60 * 24 * time.Hour)
+	e.renew(first, pageOne, "online").wantError(t, http.StatusUnauthorized, ended)
+	e.renew(second, pageOne, "online").want(t, http.StatusOK)
+	third := fresh(second)
+	e.renew(third, pageTwo, "away").want(t, http.StatusOK)
+	e.wantOwner("two pages of one browser, one of them with the older pass", "alice", "away")
+	if r := e.stop(third, "").want(t, http.StatusOK); strings.Contains(string(r.body), "owner_status") {
+		t.Errorf("the stop left the older pass of the same browser: %s", r.body)
+	}
+
+	for what, r := range map[string]apiResp{
+		"another box":     e.freshPass(third, "bob"),
+		"an unknown box":  e.freshPass(third, "nosuchbox"),
+		"no box":          e.freshPass(third, ""),
+		"a changed pass":  e.freshPass(third[:len(third)-8], "alice"),
+		"a secret's look": e.freshPass(prefixSecret+"aaaa", "alice"),
+	} {
+		if r.status != http.StatusUnauthorized && r.status != http.StatusForbidden {
+			t.Errorf("%s: %d", what, r.status)
+		}
+	}
+	e.mustAdmin("rotate-owner-key", "alice")
+	e.freshPass(third, "alice").wantError(t, http.StatusUnauthorized, ended)
+}
+
+// TestPresenceOnlineAgain (ADR 0104): an owner who went offline comes back at once with the pass their browser kept.
+// What the browser sent before that, and what arrives late, changes nothing.
+func TestPresenceOnlineAgain(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	pass := e.share("alice", e.alice, pageOne, "online")
+	e.stop(pass, "").want(t, http.StatusOK)
+	var v struct {
+		Pass string `json:"pass"`
+	}
+	e.freshPass(pass, "alice").want(t, http.StatusOK).decode(t, &v)
+	e.wantOwner("signed in, and still offline", "alice", "")
+	e.renew(v.Pass, pageOne, "online").want(t, http.StatusOK)
+	e.wantOwner("online again within the three minutes", "alice", "online")
+	e.renew(pass, pageOne, "away").wantError(t, http.StatusUnauthorized, "sharing has ended")
+	e.stop(pass, "").want(t, http.StatusOK)
+	e.wantOwner("a late word and a late goodbye from before", "alice", "online")
+	e.stop(v.Pass, "").want(t, http.StatusOK)
+	e.wantOwner("offline once more", "alice", "")
+
+	for range presencePerMinute + 5 {
+		e.freshPass(v.Pass, "alice")
+	}
+	e.freshPass(v.Pass, "alice").want(t, http.StatusTooManyRequests)
 }
 
 // TestPresenceBounds: many tabs and many browsers of one owner hold a bounded number of entries,
@@ -416,6 +500,43 @@ func TestPresenceBounds(t *testing.T) {
 	e.wantOwner("stopped past the limit", "bob", "")
 	e.fc.Advance(time.Minute)
 	e.share("bob", e.bob, pageOne, "online")
+}
+
+// TestPresenceFlood: every word of a page is one call of its network address (ADR 0102). An owner of three boxes with five
+// open pages says 15 a minute, so 15 a minute are enough for them, and each page that opens or closes says three more.
+// Past the limit a word and an Offline alike get 429, and the page says that the server has not taken it.
+func TestPresenceFlood(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	carol := e.enroll("carol", testCard("h-carol"), "").ownerKey
+	passes := []string{e.passFor("alice", e.alice), e.passFor("bob", e.bob), e.passFor("carol", carol)}
+	const pages = 5
+	e.mustAdmin("ip-rate", strconv.Itoa(len(passes)*pages))
+	say := func(method, path, pass string, body any) apiResp {
+		return e.do(method, path, body, "Authorization", "Bearer "+pass, "X-Forwarded-For", "203.0.113.9")
+	}
+	word := func(page int) map[string]string {
+		return map[string]string{"page": fmt.Sprintf("page%012d", page), "status": personOnline}
+	}
+	for minute := range 10 {
+		for page := range pages {
+			for i, pass := range passes {
+				if got := say("PUT", "/api/presence", pass, word(page)); got.status != http.StatusOK {
+					t.Fatalf("minute %d, page %d, box %d: status %d", minute+1, page+1, i+1, got.status)
+				}
+			}
+		}
+		if minute < 9 {
+			e.fc.Advance(time.Minute)
+		}
+	}
+	say("PUT", "/api/presence", passes[0], word(0)).wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
+	say("DELETE", "/api/presence", passes[0], nil).wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
+	e.wantOwner("an Offline that met the limit", "alice", personOnline)
+	e.fc.Advance(12 * time.Second) // three calls come back
+	for _, pass := range passes {
+		say("DELETE", "/api/presence?page=page000000000000", pass, nil).want(t, http.StatusOK)
+	}
 }
 
 // TestPresenceLeavesNoTrace: a status reaches neither the database, the activity, the other public

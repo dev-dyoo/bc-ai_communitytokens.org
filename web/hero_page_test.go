@@ -44,7 +44,6 @@ func TestHeroFloors(t *testing.T) {
 		`<p id="edit-status" class="message" role="status"></p>`,
 		`<p id="own-result" class="message" role="status"></p>`,
 		`<p id="own-share-result" class="message" role="status"></p>`,
-		`<p id="own-share-until" class="hint"></p>`,
 		"Wrap the badge strip in one link",
 		"Say why you share it, and change its display name and city here.", "it stays on this page, for this request only",
 	} {
@@ -78,11 +77,11 @@ func TestOneQuestionForOwners(t *testing.T) {
 }
 
 // TestOwnerKeyLetGo (ADR 0100): the page holds the key of a computer that comes back up to the last step. An
-// enrollment that ends another way takes the key along, and the question with it. The page shows none of this, so the test reads the code.
+// enrollment that ends another way takes the key along, and the question and the offer to go online with it. The page shows none of this, so the test reads the code.
 func TestOwnerKeyLetGo(t *testing.T) {
 	js := read(t, "app.js")
 	for name, wants := range map[string][]string{
-		"clearEnrollment": {`en.ownerKey = "";`, `askWhy("", "");`},
+		"clearEnrollment": {`en.ownerKey = "";`, `askWhy("", "");`, `offerOnline("", "");`},
 		"expire":          {`en.ownerKey = "";`},
 		"live":            {`en.ownerKey = "";`},
 	} {

@@ -33,8 +33,9 @@ const (
 	// presenceCloseGrace is how long a closed page's word holds, so an owner who follows a link from
 	// one page of the site to the next stays on the list. Turning sharing off waits for nothing.
 	presenceCloseGrace = 10 * time.Second
-	// presencePassTTL is how long a browser may renew before its owner turns sharing on again.
-	presencePassTTL = 30 * 24 * time.Hour
+	// presencePassTTL is how long a browser may renew before its owner needs the owner key again. A pass that
+	// still holds gives a fresh one, so this counts from the last visit (ADR 0104).
+	presencePassTTL = 90 * 24 * time.Hour
 
 	maxPresenceBrowsers = 8   // browsers held for one box; the one heard from longest ago makes room
 	maxPresencePages    = 32  // pages held for one browser, the same way
@@ -61,7 +62,7 @@ type ownerPresence struct {
 type browserPresence struct {
 	status  string
 	pages   map[string]presencePage
-	stopped time.Time // set when its owner turned sharing off: until then a late renewal is refused
+	stopped time.Time // set when its owner went offline: until then a late renewal is refused
 }
 
 type presencePage struct {
@@ -195,6 +196,22 @@ func (p *presenceState) stop(box, ownerKeyID, browser string, now time.Time) {
 	b.pages, b.stopped = map[string]presencePage{}, now.Add(presenceTTL)
 }
 
+// successor is the name of the browser that a fresh pass speaks for: the same one, or a new one once its owner
+// went offline in it. A word or a goodbye that the old pass sent before then changes nothing for the new one.
+func (p *presenceState) successor(box, ownerKeyID, browser string, now time.Time) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.prune(box, now)
+	if o := p.boxes[box]; o != nil && o.ownerKeyID == ownerKeyID {
+		if b := o.browsers[browser]; b != nil && !b.stopped.IsZero() {
+			return newPresenceBrowser()
+		}
+	}
+	return browser
+}
+
+func newPresenceBrowser() string { return randomB32(presenceBrowserLen)[:presenceBrowserLen] }
+
 // status is what the owner of box shares now, "" for nothing. Of several browsers, one that says
 // online stands over those that say away. A status turned on with another owner key than
 // ownerKeyID, the box's now, belongs to the name's earlier holder or a replaced key, and goes.
@@ -243,7 +260,7 @@ func presenceMAC(ownerKeyHash string, body []byte) []byte {
 }
 
 func newPresencePass(box, browser, ownerKeyHash string, ends time.Time) string {
-	body := binary.BigEndian.AppendUint64(nil, uint64(ends.Unix())) //nolint:gosec // G115: 30 days from now is a positive number of seconds
+	body := binary.BigEndian.AppendUint64(nil, uint64(ends.Unix())) //nolint:gosec // G115: 90 days from now is a positive number of seconds
 	body = append(append(body, browser...), box...)
 	return prefixSecret + strings.ToLower(b32.EncodeToString(append(presenceMAC(ownerKeyHash, body), body...)))
 }
@@ -251,6 +268,7 @@ func newPresencePass(box, browser, ownerKeyHash string, ends time.Time) string {
 // presenceHolder is whom a pass speaks for.
 type presenceHolder struct {
 	box     store.Box
+	keyHash string // of the box's owner key
 	browser string
 }
 
@@ -267,7 +285,7 @@ func readPresencePass(pass string) (mac, body []byte, ok bool) {
 }
 
 // presencePass checks a pass against the box it names as that box stands now: enabled, with the
-// owner key the pass was made for, itself enabled. With ended, a pass past its 30 days passes too.
+// owner key the pass was made for, itself enabled. With ended, a pass past its 90 days passes too.
 // It costs two reads by primary key and no write. The error is a read that failed.
 func (g *Gateway) presencePass(ctx context.Context, pass string, ended bool) (presenceHolder, bool, error) {
 	mac, body, ok := readPresencePass(pass)
@@ -295,7 +313,7 @@ func (g *Gateway) presencePass(ctx context.Context, pass string, ended bool) (pr
 	if !hmac.Equal(mac, presenceMAC(k.Hash, body)) {
 		return presenceHolder{}, false, nil
 	}
-	return presenceHolder{box: b, browser: string(body[8 : 8+presenceBrowserLen])}, true, nil
+	return presenceHolder{box: b, keyHash: k.Hash, browser: string(body[8 : 8+presenceBrowserLen])}, true, nil
 }
 
 // authPresence passes the pass in Authorization: Bearer, and answers 401 to anything else.
@@ -357,8 +375,9 @@ func (g *Gateway) roomForPresence(w http.ResponseWriter, box string) bool {
 }
 
 // startPresence serves POST /api/presence: a box's owner key gets one browser a pass to share its
-// owner's status with. The status itself starts with that browser's first renewal. If this answer is
-// lost, everyone still sees a blank, since nobody would hold the pass that ends it.
+// owner's status with, and a pass that still holds gets a fresh one. The status itself starts with that
+// browser's next renewal. If this answer is lost, everyone still sees what they saw, since nobody would hold
+// the pass that ends it.
 func (g *Gateway) startPresence(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	var req struct {
@@ -367,22 +386,37 @@ func (g *Gateway) startPresence(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, maxPresenceBody, &req) {
 		return
 	}
-	const notOwner = "this takes the owner key of the box it names"
-	b, k, ok := g.authOwnerOf(sctx, w, r, req.Box, notOwner, "presence")
-	if !ok {
-		return
-	}
-	if k.ID != b.OwnerKeyID { // the pass is checked against the box's key as it stands
-		writeError(w, http.StatusForbidden, notOwner)
-		return
-	}
-	if !g.roomForPresence(w, b.Name) {
+	b, keyHash, browser, ok := g.presenceOwner(sctx, w, r, req.Box)
+	if !ok || !g.roomForPresence(w, b.Name) {
 		return
 	}
 	now := g.now()
-	browser, ends := randomB32(presenceBrowserLen)[:presenceBrowserLen], now.Add(presencePassTTL).UTC().Truncate(time.Second)
-	writeJSON(w, http.StatusOK, presenceView{Pass: newPresencePass(b.Name, browser, k.Hash, ends), EndsAt: &ends,
+	ends := now.Add(presencePassTTL).UTC().Truncate(time.Second)
+	writeJSON(w, http.StatusOK, presenceView{Pass: newPresencePass(b.Name, browser, keyHash, ends), EndsAt: &ends,
 		OwnerStatus: g.presence.status(b.Name, b.OwnerKeyID, now)})
+}
+
+// presenceOwner is the box that a POST names, when its bearer is the box's owner key or a pass for it, with the
+// hash of that key and the name of the browser that the next pass is for.
+func (g *Gateway) presenceOwner(ctx context.Context, w http.ResponseWriter, r *http.Request, box string) (b store.Box, keyHash, browser string, ok bool) {
+	const notOwner = "this takes the owner key of the box it names"
+	if raw, _ := bearer(r); strings.HasPrefix(raw, prefixSecret) {
+		h, ok := g.authPresence(ctx, w, r, false)
+		if ok && h.box.Name != box {
+			writeError(w, http.StatusForbidden, notOwner)
+			ok = false
+		}
+		if !ok {
+			return b, "", "", false
+		}
+		return h.box, h.keyHash, g.presence.successor(h.box.Name, h.box.OwnerKeyID, h.browser, g.now()), true
+	}
+	b, k, ok := g.authOwnerOf(ctx, w, r, box, notOwner, "presence")
+	if ok && k.ID != b.OwnerKeyID { // the pass is checked against the box's key as it stands
+		writeError(w, http.StatusForbidden, notOwner)
+		ok = false
+	}
+	return b, k.Hash, newPresenceBrowser(), ok
 }
 
 // renewPresence serves PUT /api/presence: an open page says its owner is still online, or away.
@@ -404,8 +438,9 @@ func (g *Gateway) renewPresence(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, presenceView{OwnerStatus: g.presence.status(h.box.Name, h.box.OwnerKeyID, now)})
 }
 
-// stopPresence serves DELETE /api/presence: sharing is off in this browser at once, or, with
-// ?page=, that page has closed. It is free of the limit, so a stop always lands.
+// stopPresence serves DELETE /api/presence: the owner is offline in this browser at once, or, with
+// ?page=, that page has closed. It is free of the box's limit. The calls of the caller's address count it as
+// any other (ADR 0102).
 func (g *Gateway) stopPresence(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context())
 	h, ok := g.authPresence(sctx, w, r, true)
