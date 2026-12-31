@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
-# against the live database. Changes apply at once, the token limits, the per-key rate limit, the donate link and the
+# against the live database. Changes apply at once, the token limits, the per-key rate limit, require-vouch, the donate link and the
 # gateway name within 2 seconds, health-order, box-health-reset and pool-trial stop within 15; the gateway needs no restart. An invite prints here once, with the gateway it works on: only its hash is stored.
 #
 # Usage: deploy/admin.sh [--target NAME] COMMAND [ARG...]     (with no COMMAND it lists the commands)
@@ -20,6 +20,7 @@
 #   deploy/admin.sh rate-limit --key ID 600 10000 --for 7d   (one key's own limits until the end time; --for 1m to 30d)
 #   deploy/admin.sh rate-limit --key ID --clear              (that key gets the gateway-wide limits again)
 #   deploy/admin.sh rate-limit --show                        (the stored and in-force limits, and each key's own with its end time)
+#   deploy/admin.sh require-vouch on|off   (for an incident: while on, every box and browser tab takes vouched keys and box owners only; off until set)
 #   deploy/admin.sh disable-key ID         (by id or ledger label: box calls and /mcp answer 401 to the key)
 #   deploy/admin.sh enable-key ID          (by id or ledger label; a box's retired owner key stays disabled)
 #   deploy/admin.sh key-info ID            (one key's record, vouches and ledger rows by box and status; no hash, address or secret)

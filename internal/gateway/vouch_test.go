@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -739,4 +741,275 @@ func TestVouchDayCap(t *testing.T) {
 		t.Fatalf("alice stands behind %d key vouches (%v), want 20", n, err)
 	}
 	post("/api/vouches", "key_cap_21").wantError(t, 409, vouchCapMsg) // the cap of 20 that stand still holds
+}
+
+const (
+	gatewayTakesVouched = "This gateway takes vouched keys and box owners only for now."
+	vouchTabModel       = "stories15M-wasm" // the model of the shared tab in the tests of require-vouch
+)
+
+// vouchSwitch is a gateway for the tests of admin require-vouch: alice's open box, which serves
+// every kind of work, a browser tab that alice shares, and four keys by the name of their holder.
+// bob's box is enrolled and stays offline.
+type vouchSwitch struct {
+	*gwEnv
+	alice    *fakeAgent
+	tab      string
+	keys     map[string]string
+	clipType string // the content type of clip
+	clip     []byte // a transcription request
+}
+
+func newVouchSwitch(t *testing.T) *vouchSwitch {
+	t.Helper()
+	e := newGatewayEnv(t, newFakeClock(), func(g *Gateway) { g.Chat = echoChat })
+	card := unifiedCard("alice-host", []string{"qwen3:8b", "ltx-video", "flux-schnell", "kokoro", "whisper-1"},
+		[]string{"chat", "videos", "images", "speech", "transcriptions"})
+	alice, bob := e.enroll("alice", card, "Alice Rig"), e.enroll("bob", testCard("bob-host"), "Bob Rig")
+	var jobs atomic.Int64
+	agent := e.connectCard("alice", alice.token, true, &card)
+	serveFakeAgent(t, agent, func(f proto.Frame) (int, map[string]string, [][]byte) {
+		switch {
+		case f.Method == http.MethodPost && f.Path == pathVideos:
+			return 200, map[string]string{"Content-Type": "application/json"},
+				[][]byte{fmt.Appendf(nil, `{"id":"vid_%d","status":"queued"}`, jobs.Add(1))}
+		case strings.HasSuffix(f.Path, "/content"):
+			return 200, map[string]string{"Content-Type": "video/mp4"}, [][]byte{[]byte("ftypmp42fake")}
+		case f.Path == pathAudioSpeech:
+			return 200, map[string]string{"Content-Type": "audio/mpeg"}, [][]byte{[]byte("ID3fake")}
+		}
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"id":"vid_1","status":"completed","choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`)}
+	})
+	tab, stop := connectTestBrowserNode(t, e, alice.ownerKey, vouchTabModel)
+	t.Cleanup(stop)
+	for id, label := range map[string]string{"key_stranger": "st2345", "key_friend": "fr2345"} {
+		if err := e.st.InsertKey(t.Context(), store.Key{ID: id, Label: label, Hash: hashSecret("ctk_" + id), CreatedAt: e.clock.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.mustAdmin("vouch", "key", "key_friend")
+	clipType, clip := multipartUpload(t, "whisper-1")
+	return &vouchSwitch{gwEnv: e, alice: agent, tab: tab, clipType: clipType, clip: clip,
+		keys: map[string]string{"stranger": "ctk_key_stranger", "friend": "ctk_key_friend",
+			"the box's owner": alice.ownerKey, "another box's owner": bob.ownerKey}}
+}
+
+// set turns admin require-vouch on or off and waits until the gateway has read it.
+func (v *vouchSwitch) set(on string) {
+	v.t.Helper()
+	v.mustAdmin("require-vouch", on)
+	v.clock.Advance(capTTL)
+}
+
+func (v *vouchSwitch) call(holder, method, host, path, nodeKind string, body []byte) apiResp {
+	r := httptest.NewRequestWithContext(v.t.Context(), method, path, bytes.NewReader(body))
+	r.Host = host
+	r.Header.Set("Content-Type", "application/json")
+	if path == pathAudioTranscriptions {
+		r.Header.Set("Content-Type", v.clipType)
+	}
+	r.Header.Set("Authorization", "Bearer "+v.keys[holder])
+	if nodeKind != "" {
+		r.Header.Set(headerNodeKind, nodeKind)
+	}
+	return v.serve(r)
+}
+
+// TestRequireVouchOnEveryRoute (#241): while admin require-vouch is on, each route that reaches a
+// shared computer refuses a key without a vouch with a 403 that speaks of the gateway, and serves a
+// vouched key and the owner key of any enabled box. With it off, every key gets its answer.
+func TestRequireVouchOnEveryRoute(t *testing.T) {
+	t.Parallel()
+	v := newVouchSwitch(t)
+	const apex, pool, box = "communitytokens.org", "gateway.communitytokens.org", "alice.communitytokens.org"
+	job := map[string]string{} // each holder's own video job, asked for while the switch is off
+	for holder := range v.keys {
+		var made struct {
+			ID string `json:"id"`
+		}
+		v.call(holder, "POST", pool, pathVideos, "", []byte(`{"model":"auto","prompt":"waves"}`)).want(t, 200).decode(t, &made)
+		job[holder] = made.ID
+	}
+	chat, video := unifiedChatBody("qwen3:8b"), []byte(`{"model":"ltx-video","prompt":"waves"}`)
+	image, speech := []byte(`{"model":"flux-schnell","prompt":"waves"}`), []byte(`{"model":"kokoro","input":"hi","voice":"af_sky"}`)
+	routes := []struct {
+		name, method, host, path, nodeKind string
+		body                               []byte
+	}{
+		{"box chat", "POST", box, pathChatCompletions, "", chat},
+		{"box chat, long name", "POST", "alice.gateway.communitytokens.org", pathChatCompletions, "", chat},
+		{"box video", "POST", box, pathVideos, "", video},
+		{"box video job", "GET", box, pathVideos + "/JOB", "", nil},
+		{"box video file", "GET", box, pathVideos + "/JOB/content", "", nil},
+		{"box image", "POST", box, pathImagesGenerations, "", image},
+		{"box speech", "POST", box, pathAudioSpeech, "", speech},
+		{"box transcription", "POST", box, pathAudioTranscriptions, "", v.clip},
+		{"pool chat, auto", "POST", pool, pathChatCompletions, "", unifiedChatBody("auto")},
+		{"pool chat, named model", "POST", apex, pathChatCompletions, "", chat},
+		{"pool video", "POST", pool, pathVideos, "", video},
+		{"pool image", "POST", pool, pathImagesGenerations, "", image},
+		{"pool speech", "POST", pool, pathAudioSpeech, "", speech},
+		{"pool transcription", "POST", pool, pathAudioTranscriptions, "", v.clip},
+		{"pool video job", "GET", pool, pathVideos + "/JOB", "", nil},
+		{"pool video file", "GET", apex, pathVideos + "/JOB/content", "", nil},
+		{"pool, any kind of node", "POST", pool, pathChatCompletions, nodeKindAny, chat},
+		{"pool, tabs alone", "POST", pool, pathChatCompletions, nodeKindWasmTab, unifiedChatBody("auto")},
+		{"pool, a tab's model", "POST", pool, pathChatCompletions, "", unifiedChatBody("browser:auto")},
+		{"a tab's own address", "POST", apex, "/api/browser-nodes/" + v.tab + pathChatCompletions, "", chat},
+	}
+	walk := func(phase string, on bool) {
+		t.Helper()
+		for _, rt := range routes {
+			for holder := range v.keys {
+				got := v.call(holder, rt.method, rt.host, strings.ReplaceAll(rt.path, "JOB", job[holder]), rt.nodeKind, rt.body)
+				if !on || holder != "stranger" {
+					if got.status != 200 {
+						t.Errorf("%s, %s, %s: got %d %s, want 200", phase, rt.name, holder, got.status, got.body)
+					}
+					continue
+				}
+				want := gatewayTakesVouched + " Share your key's label, st2345, with someone who runs a box and ask them to vouch for it."
+				if got.status != http.StatusForbidden || errMessage(t, string(got.body)) != want {
+					t.Errorf("%s, %s, %s: got %d %s, want 403 %q", phase, rt.name, holder, got.status, got.body, want)
+				}
+			}
+		}
+	}
+	walk("before", false)
+	v.set("on")
+	walk("on", true)
+	v.set("off")
+	walk("off again", false)
+}
+
+// TestRequireVouchWhilePaused (#241): when paused boxes are all that match a pool call, a key without
+// a vouch gets the 403 of the switch, since a wait would not help it. A vouched key gets the 503 that
+// says when a box is back, as every key does with the switch off.
+func TestRequireVouchWhilePaused(t *testing.T) {
+	t.Parallel()
+	v := newVouchSwitch(t)
+	v.alice.avail(proto.StatePaused, proto.ReasonDrain, v.clock.Now().Add(time.Hour))
+	v.alice.settled(v.env, "alice")
+	check := func(phase, holder, model string, status int, back string) {
+		t.Helper()
+		got := v.call(holder, "POST", "gateway.communitytokens.org", pathChatCompletions, "", unifiedChatBody(model))
+		if got.status != status || got.hdr.Get("Retry-After") != back {
+			t.Errorf("%s, %s, %s: got %d %s, Retry-After %q, want %d and %q", phase, holder, model, got.status, got.body, got.hdr.Get("Retry-After"), status, back)
+		}
+		if status == http.StatusForbidden && !strings.HasPrefix(errMessage(t, string(got.body)), gatewayTakesVouched) {
+			t.Errorf("%s, %s, %s: got %s, want the words of the switch", phase, holder, model, got.body)
+		}
+	}
+	for _, model := range []string{unifiedModelAuto, "qwen3:8b"} {
+		check("off", "stranger", model, 503, "3600")
+	}
+	v.set("on") // the clock moves on by capTTL, 2 seconds
+	for _, model := range []string{unifiedModelAuto, "qwen3:8b"} {
+		check("on", "stranger", model, 403, "")
+		check("on", "friend", model, 503, "3598")
+		check("on", "the box's owner", model, 503, "3598")
+	}
+	check("on", "stranger", "absent:1b", 503, "")
+}
+
+// TestRequireVouchHidesThePool (#241): while the switch is on, the model lists and the pool's order
+// name no computer to a key that none would answer, and name all of them to a vouched key.
+func TestRequireVouchHidesThePool(t *testing.T) {
+	t.Parallel()
+	v := newVouchSwitch(t)
+	const pool = "gateway.communitytokens.org"
+	check := func(phase, holder string, shown bool) {
+		t.Helper()
+		for _, kind := range []string{"", nodeKindWasmTab, nodeKindAny} {
+			got := v.call(holder, "GET", pool, pathModels, kind, nil).want(t, 200)
+			if kind != nodeKindWasmTab && strings.Contains(string(got.body), "qwen3:8b") != shown {
+				t.Errorf("%s, %s, node kind %q: box shown %v, want %v: %s", phase, holder, kind, !shown, shown, got.body)
+			}
+			if kind != "" && strings.Contains(string(got.body), vouchTabModel) != shown {
+				t.Errorf("%s, %s, node kind %q: tab shown %v, want %v: %s", phase, holder, kind, !shown, shown, got.body)
+			}
+		}
+		got := v.call(holder, "GET", "communitytokens.org", "/api/pool/order?kind=chat", "", nil).want(t, 200)
+		if strings.Contains(string(got.body), "alice") != shown {
+			t.Errorf("%s, %s: pool order names alice %v, want %v: %s", phase, holder, !shown, shown, got.body)
+		}
+	}
+	check("off", "stranger", true)
+	v.set("on")
+	check("on", "stranger", false)
+	check("on", "friend", true)
+	check("on", "another box's owner", true)
+	v.set("off")
+	check("off again", "stranger", true)
+}
+
+// TestRequireVouchLeavesTheCard (#241): vouched_only on a card and on a box's status is what the
+// producer declared, so the switch changes neither.
+func TestRequireVouchLeavesTheCard(t *testing.T) {
+	t.Parallel()
+	v := newVouchSwitch(t)
+	v.set("on")
+	for _, at := range [][2]string{{"communitytokens.org", "/api/boxes/alice"}, {"alice.communitytokens.org", "/_/status"}} {
+		var card struct {
+			VouchedOnly *bool `json:"vouched_only"`
+		}
+		v.call("stranger", "GET", at[0], at[1], "", nil).want(t, 200).decode(t, &card)
+		if card.VouchedOnly == nil || *card.VouchedOnly {
+			t.Errorf("%s%s with the switch on: vouched_only %v, want false as declared", at[0], at[1], card.VouchedOnly)
+		}
+	}
+}
+
+// TestRequireVouchSetting (#241): admin require-vouch takes on or off alone, is stored, and reaches a
+// running gateway through the read that the call limits make every capTTL, so a call adds none.
+func TestRequireVouchSetting(t *testing.T) {
+	t.Parallel()
+	v := newVouchSwitch(t)
+	chat := func() int {
+		return v.call("stranger", "POST", "alice.communitytokens.org", pathChatCompletions, "", unifiedChatBody("qwen3:8b")).status
+	}
+	if !strings.Contains(AdminUsage, "\n  require-vouch on|off ") {
+		t.Error("the usage lacks require-vouch on|off")
+	}
+	for _, args := range [][]string{{"require-vouch"}, {"require-vouch", "maybe"}} {
+		if _, err := v.admin(args...); err == nil {
+			t.Errorf("admin %q: no error", args)
+		}
+	}
+	if got := chat(); got != 200 {
+		t.Fatalf("with nothing set: %d, want 200", got)
+	}
+	if out := v.mustAdmin("require-vouch", "on"); out != "require-vouch on: boxes and browser tabs take vouched keys and box owners only, within 2 seconds\n" {
+		t.Errorf("on prints %q", out)
+	}
+	if got := chat(); got != 200 {
+		t.Errorf("before the next read: %d, want 200 from the cached setting", got)
+	}
+	v.clock.Advance(capTTL)
+	if got := chat(); got != http.StatusForbidden {
+		t.Errorf("after the next read: %d, want 403", got)
+	}
+	if on, err := NewProxy(v.hub).vouchRequired(t.Context()); err != nil || !on {
+		t.Errorf("a gateway that starts again reads %v, %v, want on", on, err)
+	}
+	if out := v.mustAdmin("require-vouch", "off"); out != "require-vouch off: each box takes the keys its producer chose, within 2 seconds\n" {
+		t.Errorf("off prints %q", out)
+	}
+	v.clock.Advance(capTTL)
+	if got := chat(); got != 200 {
+		t.Errorf("off again: %d, want 200", got)
+	}
+}
+
+// TestRequireVouchUnread (#241): when the setting cannot be read the call is refused with 500 and
+// reaches no computer, on a read of a video job too, which counts against no limit.
+func TestRequireVouchUnread(t *testing.T) {
+	t.Parallel()
+	v := newVouchSwitch(t)
+	v.exec(`ALTER TABLE settings RENAME TO settings_away`)
+	v.clock.Advance(capTTL)
+	v.call("stranger", "GET", "alice.communitytokens.org", pathVideos+"/vid_1", "", nil).wantError(t, 500, "internal error")
+	v.call("stranger", "POST", "alice.communitytokens.org", pathChatCompletions, "", unifiedChatBody("qwen3:8b")).wantError(t, 500, "internal error")
+	v.call("stranger", "GET", "gateway.communitytokens.org", pathModels, "", nil).wantError(t, 500, "internal error")
 }

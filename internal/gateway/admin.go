@@ -37,6 +37,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   invite-tree [BOX]        who invited whom: each box under the one that brought it, with the day it joined, how, and its first call
                            for another key, the boxes that left included; with BOX, from that box on
   pause-keys on|off        pause or resume consumer key issuance
+  require-vouch on|off     for an incident: while on, every box and browser tab takes vouched keys and box owners only (default off)
   key-rate N               allow N consumer keys an hour from one address (default 5)
   max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
   thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default: by each box's speed and context); off raises no limit
@@ -340,6 +341,20 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("%s\n", map[string]string{"1": "key issuance paused", "0": "key issuance open"}[v])
+	case "require-vouch":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		v := map[string]string{"on": "1", "off": "0"}[a]
+		if v == "" {
+			return fmt.Errorf("require-vouch takes on or off\n%s", AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingRequireVouch, v); err != nil {
+			return err
+		}
+		return done("%s, within %.0f seconds\n", map[string]string{"1": "require-vouch on: boxes and browser tabs take vouched keys and box owners only",
+			"0": "require-vouch off: each box takes the keys its producer chose"}[v], capTTL.Seconds())
 	case "health-order":
 		a, err := arg()
 		if err != nil {
