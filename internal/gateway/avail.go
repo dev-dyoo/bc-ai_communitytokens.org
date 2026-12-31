@@ -104,18 +104,15 @@ func (h *Hub) state(box string) (status string, next *time.Time) {
 	return status, next
 }
 
-// turnAway ends the wait of every call queued for b, which has paused, but for the reads of a video
-// job. The caller holds h.mu.
+// turnAway ends the wait of every call queued for b, which has paused. The reads of its video jobs
+// wait on. The caller holds h.mu.
 func (b *boxState) turnAway() {
 	err := &pausedError{b.conn.avail.until}
-	b.waiting = slices.DeleteFunc(b.waiting, func(w *waiter) bool {
-		if w.jobRead {
-			return false
-		}
+	for _, w := range b.waiting {
 		w.err = err
 		close(w.ready)
-		return true
-	})
+	}
+	b.waiting = nil
 }
 
 // setAvail applies an avail frame from ac to its box: its state, and its sharing hours, which go on the

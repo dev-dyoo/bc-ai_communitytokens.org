@@ -2470,12 +2470,17 @@
       let stepNow = -1;
       let stepTotal = 0;
       let stage = "";
+      let asking = false;
       const draw = () => {
         if (staticMode) {
           return;
         }
         const elapsed = Math.floor((performance.now() - started) / 1000);
         const suffix = elapsed > 0 ? " · " + elapsed + " s" : "";
+        if (asking) {
+          setText(elNode, baseLabel + " · asking again" + suffix);
+          return;
+        }
         if (stage === "decoding") {
           setText(elNode, "Decoding image on " + boxLabelName(box) + suffix);
           return;
@@ -2512,6 +2517,14 @@
             bar.value = Math.min(total, stepNow);
           }
           draw();
+        },
+        // setAsking says on the line that the page asks again after a read that failed, or that it no
+        // longer has to.
+        setAsking: (on) => {
+          if (asking !== on) {
+            asking = on;
+            draw();
+          }
         },
         stop: () => {
           clearInterval(timer);
@@ -2823,6 +2836,39 @@
       });
     }
 
+    // readJob reads a video job's status or file with read, and resolves to the response and, for a 2xx,
+    // what read made of it. The job runs on while the gateway starts again or its box is away or busy, so
+    // the page asks again after a lost connection and after the statuses in again, for up to 2 minutes from
+    // the first of them. asking hears when that begins and when it ends.
+    async function readJob(api, path, again, read, asking, signal) {
+      let until = 0;
+      for (;;) {
+        let res = null;
+        let body = null;
+        let lost = null;
+        try {
+          res = await callBox(api, "/videos/" + path, { method: "GET" }, signal);
+          if (res.ok) {
+            body = await read(res);
+          }
+        } catch (e) {
+          lost = e;
+        }
+        const now = performance.now();
+        until = until || now + 120000;
+        if ((lost === null && !again.includes(res.status)) || signal.aborted || now >= until) {
+          asking(false);
+          if (lost !== null) {
+            throw lost;
+          }
+          return { res: res, body: body };
+        }
+        asking(true);
+        const wait = lost === null ? Number.parseInt(res.headers.get("Retry-After") || "", 10) : 0;
+        await waitAbortable(Math.min(Math.max(wait || 0, 2), 60) * 1000, signal);
+      }
+    }
+
     // runVideo calls POST /v1/videos and handles both synchronous video/* responses and
     // OpenAI/ComfyUI async job polling (GET /v1/videos/{id} -> GET /v1/videos/{id}/content). It resolves to
     // true when a clip was made.
@@ -2904,13 +2950,13 @@
                 if (ctl.signal.aborted) {
                   break;
                 }
-                const poll = await callBox(box.api, "/videos/" + encodeURIComponent(jobId), { method: "GET" }, ctl.signal);
-                if (!poll.ok) {
-                  failStatus = poll.status;
-                  failure = await readError(poll, creditBox);
+                const poll = await readJob(box.api, encodeURIComponent(jobId), [429, 502, 503, 504], (r) => r.text(), waiting.setAsking, ctl.signal);
+                if (!poll.res.ok) {
+                  failStatus = poll.res.status;
+                  failure = await readError(poll.res, creditBox);
                   break;
                 }
-                const info = await poll.json();
+                const info = JSON.parse(poll.body);
                 jobStatus = String((info && info.status) || "").toLowerCase();
                 if (info && typeof info.progress === "number" && Number.isFinite(info.progress)) {
                   const pct = info.progress <= 1 ? Math.round(info.progress * 100) : Math.round(info.progress);
@@ -2918,13 +2964,14 @@
                 }
               }
               if (!failure && !ctl.signal.aborted) {
-                const dl = await callBox(box.api, "/videos/" + encodeURIComponent(jobId) + "/content", { method: "GET" }, ctl.signal);
-                if (!dl.ok) {
-                  failStatus = dl.status;
-                  failure = await readError(dl, creditBox);
+                // A 502 or a 504 says that the box could not give the file, so it ends the wait.
+                const dl = await readJob(box.api, encodeURIComponent(jobId) + "/content", [429, 503], (r) => r.blob(), waiting.setAsking, ctl.signal);
+                if (!dl.res.ok) {
+                  failStatus = dl.res.status;
+                  failure = await readError(dl.res, creditBox);
                 } else {
-                  const dlCT = (dl.headers.get("Content-Type") || "").toLowerCase();
-                  clip = { blob: await dl.blob(), ext: videoExt(dlCT) };
+                  const dlCT = (dl.res.headers.get("Content-Type") || "").toLowerCase();
+                  clip = { blob: dl.body, ext: videoExt(dlCT) };
                 }
               }
             } else {

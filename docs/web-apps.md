@@ -30,7 +30,7 @@ const box = answer.headers.get("X-CT-Box");
 | Pictures | `POST /v1/images/generations`, with `"response_format": "b64_json"` |
 | Speech | `POST /v1/audio/speech` |
 | Transcription | `POST /v1/audio/transcriptions`, as a form with the file |
-| Video | `POST /v1/videos`. Some computers answer with a job: ask `GET /v1/videos/{id}` until it is done, then fetch `GET /v1/videos/{id}/content` with the same key and show it from a blob URL |
+| Video | `POST /v1/videos`. Some computers answer with a job: ask `GET /v1/videos/{id}` until it is done, then fetch `GET /v1/videos/{id}/content` with the same key and show it from a blob URL. Ask every 2 seconds or slower, and ask again after a 429, a 502, a 503, a 504 or a lost connection: the job runs on. Ask for the file again after a 429, a 503 or a lost connection alone: a 502 or a 504 says that the computer could not give it. A key has 60 downloads a minute and 1,000 a day |
 | What is online now | `GET /v1/models` |
 
 ## Keys

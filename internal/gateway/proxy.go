@@ -87,16 +87,12 @@ type Proxy struct {
 	// rateKeys are the keys' own limits in force at rateAt (admin rate-limit --key), by key id.
 	rateKeys map[string]store.KeyRateLimit
 
-	rr          atomic.Int64
-	videoJobsMu sync.Mutex
-	videoJobs   map[string]videoJobRoute
-}
+	rr atomic.Int64
 
-type videoJobRoute struct {
-	box       string
-	model     string
-	keyID     string
-	createdAt time.Time
+	// The reads of video jobs (video_reads.go): each key's status reads in the last minute, its
+	// downloads in the last 24 hours, the log lines about its limits, and the reads open now.
+	videoStatus, videoFiles, videoLimitLog *rateWindow
+	videoReads                             openReads
 }
 
 // maxTokens is the answer cap: admin max-tokens' setting, or DefaultMaxTokens while it is unset or
@@ -206,6 +202,7 @@ func boundedSetting(v string, lo, hi int) int {
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
 		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour),
+		videoStatus: newRateWindow(time.Minute), videoFiles: newRateWindow(24 * time.Hour), videoLimitLog: newRateWindow(time.Minute),
 		speed: func(string, string) float64 { return 0 }}
 }
 
@@ -304,10 +301,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
 	}
-	_, videoContent, videoJob := proto.ValidVideoJobPath(r.URL.Path)
+	jobID, videoContent, videoJob := proto.ValidVideoJobPath(r.URL.Path)
 	isVideoGet := r.Method == http.MethodGet && videoJob
-	relayed := (r.Method == http.MethodPost && isRelayedPath(r.URL.Path)) || isVideoGet
-	if !relayed && (r.Method != http.MethodGet || r.URL.Path != pathModels) {
+	relayed := r.Method == http.MethodPost && isRelayedPath(r.URL.Path)
+	if !relayed && !isVideoGet && (r.Method != http.MethodGet || r.URL.Path != pathModels) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -323,8 +320,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid key")
 		return
 	}
-	// Model lists and async video status/download follow-ups do not burn generation quotas.
-	if relayed && !isVideoGet {
+	if isVideoGet {
+		p.serveVideoRead(w, r, key, box, jobID, videoContent, start)
+		return
+	}
+	if relayed { // a model list is free
 		ok, err := p.allow(sctx, key.ID, start)
 		if err != nil {
 			log.Printf("rate limit: %v", err)
@@ -363,14 +363,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Record a ledger row for relayed calls, skipping intermediate async video status polls
-	// (GET /v1/videos/{id}) while recording both creation (POST /v1/videos) and delivery (/content).
-	recordLedger := relayed && (!isVideoGet || videoContent)
 	// Before shaping: an offline box's models may be unknown. A box switched off is offline here
 	// from box-off on, before the heartbeat drops its agent.
 	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
-		if recordLedger {
+		if relayed {
 			p.ledger(sctx, box, key.ID, "", r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone, "")
 		}
 		return
@@ -379,17 +376,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeModels(w, box)
 		return
 	}
-	var body []byte
-	if r.Method == http.MethodPost {
-		limit := int64(MaxBody)
-		if r.URL.Path == pathAudioTranscriptions {
-			limit = MaxAudioBody
-		}
-		body, err = io.ReadAll(io.LimitReader(r.Body, limit+1))
-		if err != nil {
-			bodyFailed(w, err)
-			return
-		}
+	limit := int64(MaxBody)
+	if r.URL.Path == pathAudioTranscriptions {
+		limit = MaxAudioBody
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		bodyFailed(w, err)
+		return
 	}
 	req, model, stream, rm, err := p.prepareRelay(sctx, r, box, body)
 	if errors.Is(err, ErrTooLarge) {
@@ -406,9 +400,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status, m, abort, why := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
-	if recordLedger {
-		p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why, "")
-	}
+	p.keepVideoJob(sctx, r.URL.Path, status, m, box, model, key.ID)
+	p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why, "")
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
 	}
@@ -503,9 +496,6 @@ func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, 
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
 			Header: map[string]string{"Content-Type": "application/json"}}, model, false, requestMedia{path: r.URL.Path}, nil
 	default:
-		if _, _, ok := proto.ValidVideoJobPath(r.URL.Path); ok && r.Method == http.MethodGet {
-			return proto.Frame{Method: r.Method, Path: r.URL.Path}, "", false, requestMedia{path: r.URL.Path}, nil
-		}
 		return proto.Frame{}, "", false, requestMedia{}, errors.New("not found")
 	}
 }

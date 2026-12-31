@@ -112,8 +112,14 @@ type modeSite struct {
 	heard  string                   // the next transcript
 	answer string                   // what a chat box says, "" for the usual words
 	badWAV bool                     // the speech box sends a clip that does not decode
+	jobs   bool                     // a video box answers with a job, which is done when first asked about
+	trips  []int                    // what the gateway answers the next reads of a video job: a status, 0 for a dropped connection, tripCut for one dropped inside the answer, -1 for the answer itself
+	files  int                      // how many reads of a video job's file came
 	spoken []string                 // what the speech box was asked to say
 }
+
+// tripCut is a read of a video job whose connection drops after the first bytes of its answer.
+const tripCut = -2
 
 func (m *modeSite) set(f func()) {
 	m.mu.Lock()
@@ -127,7 +133,8 @@ func (m *modeSite) reset() {
 		m.calls, m.gone, m.spoken = nil, nil, nil
 		m.hang, m.slow, m.refuse = map[string]bool{}, map[string]time.Duration{}, map[string]string{}
 		m.fail, m.stall = map[string]bool{}, map[string]bool{}
-		m.answer, m.badWAV = "", false
+		m.answer, m.badWAV, m.jobs, m.trips = "", false, false, nil
+		m.files = 0
 	})
 }
 
@@ -210,7 +217,7 @@ func (m *modeSite) engine(box, models string) *httptest.Server {
 		id := c.box + " " + c.kind
 		m.mu.Lock()
 		m.calls = append(m.calls, c)
-		hang, slow, heard := m.hang[id], m.slow[id], m.heard
+		hang, slow, heard, jobs := m.hang[id], m.slow[id], m.heard, m.jobs
 		fail, stall, said, badWAV := m.fail[id], m.stall[id], m.answer, m.badWAV
 		m.mu.Unlock()
 		if hang {
@@ -240,6 +247,11 @@ func (m *modeSite) engine(box, models string) *httptest.Server {
 			_, _ = fmt.Fprintf(w, `{"created":1,"data":[{"b64_json":%q}]}`, base64.StdEncoding.EncodeToString(tinyPNG))
 			return
 		case "video":
+			if jobs {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"id":"job_1","status":"queued"}`)
+				return
+			}
 			w.Header().Set("Content-Type", "video/mp4")
 			_, _ = w.Write([]byte("fake-mp4-stream"))
 			return
@@ -289,6 +301,14 @@ func (m *modeSite) engine(box, models string) *httptest.Server {
 			mux.HandleFunc("POST "+path, answer)
 		}
 	}
+	mux.HandleFunc("GET /v1/videos/job_1", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"job_1","status":"completed"}`)
+	})
+	mux.HandleFunc("GET /v1/videos/job_1/content", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = io.WriteString(w, "fake-mp4-stream")
+	})
 	srv := httptest.NewServer(mux)
 	m.t.Cleanup(func() {
 		srv.CloseClientConnections()
@@ -309,7 +329,31 @@ func startModeSite(t *testing.T, vpName string, boxes ...string) *modeSite {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			m.mu.Lock()
 			words, refused := m.refuse[r.URL.Path]
+			trip := -1
+			if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/v1/videos/") {
+				if strings.HasSuffix(r.URL.Path, "/content") {
+					m.files++
+				}
+				if len(m.trips) > 0 {
+					trip, m.trips = m.trips[0], m.trips[1:]
+				}
+			}
 			m.mu.Unlock()
+			if trip == tripCut {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Length", "100")
+				_, _ = io.WriteString(w, `{"id":`)
+				_ = http.NewResponseController(w).Flush()
+			}
+			if trip == 0 || trip == tripCut {
+				panic(http.ErrAbortHandler)
+			}
+			if trip > 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(trip)
+				_, _ = io.WriteString(w, `{"error":{"message":"not now"}}`)
+				return
+			}
 			if refused && r.Method == http.MethodPost {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -457,6 +501,42 @@ func TestChatMediaIntentSkipsChatRound(t *testing.T) {
 	p.wait("the image from img-b", jsImages+` === 2`, 15*time.Second)
 	if got := m.boxesCalled("image"); !slices.Equal(got, []string{"img-b"}) {
 		t.Errorf("the image was made by %v, want the picked box img-b", got)
+	}
+}
+
+// TestChatVideoJobOutlivesAnInterruption (ADR 0111): the page asks again when a read of its video job
+// meets a dropped connection, before the answer or inside it, a box that is away or a busy one, so a
+// finished video still arrives. Its progress line says so meanwhile. A job the gateway does not know
+// ends the wait at once, and so does a file that the box could not give.
+func TestChatVideoJobOutlivesAnInterruption(t *testing.T) {
+	m := startModeSite(t, "video-job", "box-chat=qwen-peer", "box-video=wan-video")
+	// A 200 here is an answer with no status, which leaves the job at work.
+	m.set(func() {
+		m.jobs, m.trips = true, []int{0, 503, 200, 200, 200, tripCut, 502, 504, 429, -1, 503, tripCut, 0}
+	})
+	m.p.send("/video a wave", true)
+	const line = jsConvo + `.querySelector(".progress-wrap .meta")?.textContent`
+	m.p.wait("the line to say it asks again", line+`?.includes("asking again")`, 15*time.Second)
+	m.p.wait("the line to go on", line+`?.includes("asking again") === false`, 15*time.Second)
+	m.p.wait("the video", jsConvo+`.querySelectorAll(".media-video").length === 1`, 60*time.Second)
+	if got := m.boxesCalled("video"); len(got) != 1 {
+		t.Errorf("%d video calls, want the one job", len(got))
+	}
+
+	m.set(func() { m.trips = []int{404} })
+	m.p.send("/video a hill", true)
+	m.p.wait("the refusal", jsText+`.includes("not now")`, 15*time.Second)
+
+	for _, status := range []int{502, 504} {
+		m.fresh()
+		m.set(func() { m.jobs, m.trips = true, []int{-1, status} })
+		m.p.send("/video a lake", true)
+		m.p.wait("the word that the file failed", jsText+`.includes("not now")`, 15*time.Second)
+		m.mu.Lock()
+		if m.files != 1 {
+			t.Errorf("after a %d the page asked for the file %d times, want once", status, m.files)
+		}
+		m.mu.Unlock()
 	}
 }
 
