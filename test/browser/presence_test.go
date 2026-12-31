@@ -464,13 +464,13 @@ func TestOwnerStatusComesBack(t *testing.T) {
 	if got := eval[string](p, "the pass", held); got != first {
 		t.Error("the next page of the same day traded the pass")
 	}
-	for what, age := range map[string]string{"a pass of yesterday": day, "a pass that an older release wrote": "delete v.at; delete v.again"} {
+	for _, one := range []struct{ what, age string }{{"signed in yesterday", day}, {"signed in with an older release", "delete v.at; delete v.again"}} {
 		was := eval[string](p, "the pass", held)
 		pause(t.Context(), 1100*time.Millisecond) // two passes of the same second are the same
-		eval[string](p, what, strings.Replace(aged, "AGE", age, 1))
+		eval[string](p, one.what, strings.Replace(aged, "AGE", one.age, 1))
 		openShowcase(p, s.origin+"/badges")
-		p.wait(what+": a fresh one", held+` !== `+jsString(was), 10*time.Second)
-		p.lit(what, onlineNow)
+		p.wait(one.what+": a fresh one", held+` !== `+jsString(was), 10*time.Second)
+		p.lit(one.what, onlineNow)
 	}
 
 	// Offline for a day: the visit counts all the same, and shows nobody.
