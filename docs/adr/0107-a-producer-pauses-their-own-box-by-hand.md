@@ -49,8 +49,12 @@ agent, which listens on no port (ADR 0002).
   `pause` says to restart one.
 - A `ct-agent configure` from before 0.1.40 drops `paused` when it saves, so
   going back a version can end a pause.
-- `ct-agent configure` reads the file, may ask which model to share, and then
-  saves it. A pause made in between is lost, as an edit of the hours is.
+- `ct-agent enroll` and `ct-agent configure` can wait minutes for a person.
+  Each reads the pause and the hours again right before it saves, so a change
+  made meanwhile holds.
+- The gateway ends a connection that sends more than 10 `avail` frames in a
+  minute. The agent sends 8 changes a minute at most. One over that waits up
+  to a minute, and then the latest state goes out.
 - A pause closes the box's connection row, so paused time adds nothing to
   online hours (ADR 0026).
 - The agent reads one small file 30 times a minute.

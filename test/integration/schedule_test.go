@@ -78,7 +78,7 @@ func shareBox(t *testing.T) *sharedBox {
 		PollEvery:  50 * time.Millisecond,
 		PingEvery:  time.Hour,
 		Silence:    time.Hour,
-		HoursAfter: func(d time.Duration) <-chan time.Time { return time.After(min(d, 50*time.Millisecond)) }, // 30 s in use
+		HoursAfter: func(d time.Duration) <-chan time.Time { return time.After(min(d, 50*time.Millisecond)) }, // 2 s in use
 	}
 	enroll(t, s, s.url, box, model, env, out)
 	env.EngineURL = "" // the flag; run and configure read the saved engine

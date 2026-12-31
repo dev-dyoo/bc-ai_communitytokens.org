@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -14,9 +15,9 @@ import (
 
 // The box's state (#229, ADR 0026): an agent tells the gateway with an avail frame when it stops
 // taking new calls while its connection stays open, for its sharing hours, for the producer's own pause
-// (#260, ADR 0107) or for a drain, and when it takes them again. One goroutine per connection, follow, decides and sends the state. Calls are
-// refused only after a pause is out, so the gateway hears why before the first refusal, and they are
-// taken again before a resume is.
+// (#260, ADR 0107) or for a drain, and when it takes them again. One goroutine per connection, follow,
+// decides and sends the state. Calls are refused only after a pause is out, so the gateway hears why
+// before the first refusal, and they are taken again before a resume is.
 
 const (
 	// drainRetryAfter is the Retry-After on a call refused during a drain. A drain has no known end;
@@ -26,6 +27,9 @@ const (
 	// zone again: a read of one small file. A producer who pauses wants the computer back now, and one
 	// that slept through a change applies it within this of waking.
 	hoursEvery = 2 * time.Second
+	// tellPerMinute is how many changes follow sends in a minute. The gateway ends a connection that
+	// sends more than 10 avail frames in one, and a drain may add its own.
+	tellPerMinute = 8
 )
 
 // errHoursOver ends the calls still in flight once the grace after the sharing hours is over.
@@ -178,7 +182,8 @@ func (g *gate) count() int {
 
 // following is what follow works on for one connection.
 type following struct {
-	hours hoursState // what the gateway knows
+	hours hoursState  // what the gateway knows
+	told  []time.Time // when look sent a change, in the last minute
 	door  *gate
 	codec *proto.Codec
 	stop  <-chan struct{} // closes when the connection has ended
@@ -190,12 +195,12 @@ type following struct {
 	done  chan struct{}      // closes once that work has returned
 }
 
-// follow keeps one connection to the box's sharing hours and the producer's pause until ctx ends, for a stop or a drain, or the
-// connection does. Every hoursEvery, and when the hours change, it reads them again and tells the
-// gateway what is new. While the box serves warm runs. At the end of the hours the calls in flight get
-// PauseGrace, and in a pause by hand they have no limit; once the last has ended Ollama unloads what the
-// agent had it keep. calls is the context of the engine
-// calls, which a stop ends at once.
+// follow keeps one connection to the box's sharing hours and the producer's pause until ctx ends, for a
+// stop or a drain, or the connection does. Every hoursEvery, and when the hours change, it reads them
+// again and tells the gateway what is new. While the box serves warm runs. At the end of the hours the
+// calls in flight get PauseGrace, and in a pause by hand they have no limit; once the last has ended
+// Ollama unloads what the agent had it keep. calls is the context of the engine calls, which a stop
+// ends at once.
 func (r *runner) follow(ctx, calls context.Context, f *following) {
 	f.done = make(chan struct{})
 	close(f.done)
@@ -241,6 +246,7 @@ func (f *following) beside(calls context.Context, do func(context.Context)) {
 // unloadOnce is the work beside the calls while the box is paused: it unloads what the agent had
 // Ollama keep once quiet closes.
 func (r *runner) unloadOnce(quiet <-chan struct{}) func(context.Context) {
+	r.relay.dropExpired()
 	return func(ctx context.Context) {
 		select {
 		case <-quiet:
@@ -261,13 +267,31 @@ func (f *following) nextLook(now time.Time) time.Duration {
 	return wait
 }
 
-// look reads the hours, and tells the gateway and the gate what has changed.
+// mayTell counts a change to send at now, and reports false when tellPerMinute have gone out in the
+// last minute.
+func (f *following) mayTell(now time.Time) bool {
+	f.told = slices.DeleteFunc(f.told, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
+	if len(f.told) >= tellPerMinute {
+		return false
+	}
+	f.told = append(f.told, now)
+	return true
+}
+
+// look reads the hours, and tells the gateway and the gate what has changed. A change over the limit
+// of mayTell waits: the box stays as the gateway knows it, and a later look sends what holds then.
 func (r *runner) look(calls context.Context, f *following) {
 	r.readHours()
 	was, h := f.hours, r.hoursNow()
+	changed := !h.same(was)
+	if changed && !f.mayTell(h.now) {
+		held := was
+		held.now, held.next = h.now, time.Time{} // a next that is past would have nextLook wait for nothing
+		h, changed = held, false
+	}
 	f.hours = h
 	switch {
-	case h.same(was):
+	case !changed:
 	case !h.serving() && was.serving():
 		r.relay.resting.Store(true)
 		r.sendAvail(calls, f.codec, h.avail())

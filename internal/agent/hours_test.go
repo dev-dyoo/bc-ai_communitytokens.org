@@ -59,7 +59,7 @@ func TestConfigureOnlineAlone(t *testing.T) {
 	if raw := readRaw(t, env.ConfigPath); bytes.Contains(raw, []byte(`"online"`)) {
 		t.Errorf("24/7 left the field in the file:\n%s", raw)
 	}
-	for _, line := range []string{"Sharing hours: " + nights + "\n", "Sharing hours: 24/7\n", "within 30 seconds. Restart one that started before version 0.1.39."} {
+	for _, line := range []string{"Sharing hours: " + nights + "\n", "Sharing hours: 24/7\n", "within 2 seconds. Restart one that started before version 0.1.40."} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("output lacks %q:\n%s", line, out)
 		}

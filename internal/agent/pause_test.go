@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"reflect"
@@ -147,8 +148,12 @@ func TestHoursEndDuringPause(t *testing.T) {
 			h := startHours(t, nights, morning)
 			id := h.holdChat()
 			h.pass(tc.before)
+			if tc.before > 0 {
+				h.wantAvail("the hours ended", h.nextAvail(), proto.StatePaused, h.at(5, 18), nights, "America/Denver")
+			}
 			h.pause()
 			h.pass(lookEvery)
+			h.wantByProducer("after pause", h.nextAvail(), nights)
 			h.pass(tc.after)
 			h.pass(3 * time.Minute)
 			if a := h.c.collect(id); a.last.T != "error" || a.last.Reason != proto.ReasonSchedule {
@@ -224,7 +229,7 @@ func TestPauseCommands(t *testing.T) {
 // TestStatusShowsPause: status names a pause by hand, with hours and without.
 func TestStatusShowsPause(t *testing.T) {
 	const line = "Hours: paused with ct-agent pause, until ct-agent resume\n"
-	for online, want := range map[string]string{"": line, nights: "Schedule: " + nights + " (America/Denver)\n" + line} {
+	for online, want := range map[string]string{"": line, nights: "Schedule: " + nights + " (America/Denver)\n" + line, "evenings": line} {
 		env, out := newTestEnv(t, "")
 		atDenver(t, &env, noon)
 		if err := SaveConfig(env.ConfigPath, Config{Server: deadEngine, Box: "sevslaptop", Token: "ctt_test",
@@ -259,5 +264,166 @@ func TestEnrollKeepsPause(t *testing.T) {
 		if kept := strings.Contains(out.String(), "paused already"); kept != (again == 1) {
 			t.Errorf("enrollment %d: paused before the command: %v\n%s", again+1, kept, out)
 		}
+	}
+}
+
+// TestPauseWithBadHours: hours that do not read keep no pause, and no resume, from a running agent.
+func TestPauseWithBadHours(t *testing.T) {
+	h := startHours(t, "", noon)
+	h.setHours("evenings")
+	h.pause()
+	h.pass(lookEvery)
+	h.wantByProducer("after pause", h.nextAvail(), "")
+	h.wantPausedAnswer("a call while paused", h.chat())
+	h.resume()
+	h.pass(lookEvery)
+	h.wantAvail("after resume", h.nextAvail(), proto.StateServing, time.Time{}, "", "")
+}
+
+// TestPauseInBursts: the gateway ends a connection that sends more than 10 avail frames in a minute, so
+// the agent holds a change back once it has sent 8, and then sends the latest state alone.
+func TestPauseInBursts(t *testing.T) {
+	h := startHours(t, "", noon)
+	sent := 0
+	for i := range 11 {
+		if i%2 == 0 {
+			h.pause()
+		} else {
+			h.resume()
+		}
+		h.pass(lookEvery)
+		for len(h.c.avails) > 0 {
+			<-h.c.avails
+			sent++
+		}
+	}
+	if sent != 8 {
+		t.Errorf("%d avail frames for 11 changes in 22 seconds, want 8", sent)
+	}
+	h.pass(time.Minute)
+	h.wantByProducer("a minute later", h.nextAvail(), "")
+	h.wantPausedAnswer("a call then", h.chat())
+	h.pass(time.Minute)
+	h.noAvail("another minute later")
+}
+
+// TestPauseUnloadsAfterLongCall: a keep-alive that runs out while the last call is in flight still ends
+// in an unload, since that call has Ollama keep the model.
+func TestPauseUnloadsAfterLongCall(t *testing.T) {
+	h := startHours(t, "", noon, func(e *Env) { e.KeepAlive = 5 * time.Minute })
+	h.wantServed("a call", h.chat())
+	h.eng.waitGens(t, 1)
+	id := h.holdChat()
+	h.pause()
+	h.pass(lookEvery)
+	h.pass(9 * time.Minute)
+	h.front.unhold()
+	h.wantServed("the long call", h.c.collect(id))
+	want := []map[string]any{{"model": small, "keep_alive": "5m0s"}, {"model": small, "keep_alive": "0s"}}
+	if got := h.eng.waitGens(t, 2); !reflect.DeepEqual(got, want) {
+		t.Errorf("after the long call: %v, want %v", got, want)
+	}
+}
+
+// TestResumeWithCallInFlight: a resume before the last call has ended leaves the models loaded.
+func TestResumeWithCallInFlight(t *testing.T) {
+	h := startHours(t, "", noon, func(e *Env) { e.KeepAlive = DefaultKeepAlive })
+	h.wantServed("a call", h.chat())
+	h.eng.waitGens(t, 1)
+	id := h.holdChat()
+	h.pause()
+	h.pass(lookEvery)
+	h.wantByProducer("after pause", h.nextAvail(), "")
+	h.resume()
+	h.pass(lookEvery)
+	h.wantAvail("after resume", h.nextAvail(), proto.StateServing, time.Time{}, "", "")
+	h.front.unhold()
+	h.wantServed("the call in flight", h.c.collect(id))
+	h.wantServed("a new call", h.chat())
+	if got := h.eng.genList(t); len(got) != 1 {
+		t.Errorf("keep-alive calls %v, want the first alone", got)
+	}
+}
+
+// TestPauseWhileAway: a pause and a resume made while the agent is not connected count from its next hello.
+func TestPauseWhileAway(t *testing.T) {
+	h := startHours(t, "", noon)
+	h.pause()
+	_ = h.c.ws.CloseNow()
+	h.c = h.gw.next(t)
+	h.wantByProducer("connected again after a pause", h.c.hello.Avail, "")
+	h.wantPausedAnswer("a call then", h.chat())
+	h.resume()
+	_ = h.c.ws.CloseNow()
+	h.c = h.gw.next(t)
+	if a := h.c.hello.Avail; a != nil {
+		t.Errorf("connected again after a resume: avail %+v, want none", a)
+	}
+	h.wantServed("a call then", h.chat())
+}
+
+// TestPauseDuringSetup: a pause made while enroll or configure is at work outlasts what they save.
+func TestPauseDuringSetup(t *testing.T) {
+	eng, gw := newStubEngine(t), newTestGateway(t)
+	env, _ := newTestEnv(t, eng.srv.URL)
+	hardware := env.Hardware
+	enroll := func() {
+		t.Helper()
+		out := &syncBuf{}
+		e := env
+		e.Out = out
+		s := gw.start(t, "sevslaptop")
+		errc := enrollAsync(e, s.Code, gw.srv.URL, big)
+		gw.confirmFromOutput(t, out, s)
+		if err := wait(t, errc); err != nil {
+			t.Fatalf("enroll: %v\n%s", err, out)
+		}
+	}
+	enroll()
+	for _, tc := range []struct {
+		name  string
+		setup func()
+	}{
+		{"enroll", enroll},
+		{"configure", func() {
+			if err := Configure(t.Context(), env, big); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		for _, step := range []struct {
+			do   func(Env) error
+			want bool
+		}{{Pause, true}, {Resume, false}} {
+			env.Hardware = func(ctx context.Context) (proto.Hardware, error) {
+				if err := step.do(env); err != nil {
+					t.Error(err)
+				}
+				return hardware(ctx)
+			}
+			tc.setup()
+			if got := loadTestConfig(t, env).Paused; got != step.want {
+				t.Errorf("%s: paused %v after it, want %v", tc.name, got, step.want)
+			}
+		}
+	}
+}
+
+// TestDrainDuringPause: a stop during a pause by hand says that the box drains, and the call in flight
+// finishes.
+func TestDrainDuringPause(t *testing.T) {
+	h := startHours(t, "", noon)
+	id := h.holdChat()
+	h.pause()
+	h.pass(lookEvery)
+	h.wantByProducer("after pause", h.nextAvail(), "")
+	h.drain()
+	if a := h.nextAvail(); a.State != proto.StatePaused || a.Reason != proto.ReasonDrain || a.Until != nil {
+		t.Errorf("avail %+v, want a drain", a)
+	}
+	h.front.unhold()
+	h.wantServed("the call in flight", h.c.collect(id))
+	if err := h.stop(); err != nil {
+		t.Fatal(err)
 	}
 }

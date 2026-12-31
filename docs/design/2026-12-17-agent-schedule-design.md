@@ -147,19 +147,20 @@ imports nothing from the agent:
 - **`config.json` is the one source of the schedule.** `run` lays
   `--allow-tools` and `--vouched-only` over the file in memory and saves
   neither (`agent.go:1197-1200`, `1224-1227`); only `Enroll` and `Configure`
-  call `SaveConfig`. A schedule held that way would lose to the 30-second
+  call `SaveConfig`. A schedule held that way would lose to the 2-second
   poll below, which reads the file: `run --online "22:00-07:00"` with
-  nothing saved would serve all day after 30 seconds. So `run --online`
+  nothing saved would serve all day after 2 seconds. So `run --online`
   writes the schedule to `config.json` before it takes the run lock, so it
   counts beside an agent that already runs, and the
   latest write wins: a later `configure --online` replaces it, and the
-  running agent applies that within 30 seconds. A `run` without `--online`
+  running agent applies that within 2 seconds. A `run` without `--online`
   leaves the saved schedule as it is.
 - `ct-agent status` prints the schedule, whether the box serves now, and the
   next change in local time.
 - **A running agent picks up a change.** It reads the `online` field of
-  `config.json` every 30 seconds. `ct-agent configure --online "..."` then
-  takes effect on a running box within 30 seconds. A poll works on every OS
+  `config.json` every 2 seconds (30 before
+  ADR 0107). `ct-agent configure --online "..."` then
+  takes effect on a running box within 2 seconds. A poll works on every OS
   ct-agent builds for; SIGHUP has no Windows equivalent. The read takes the
   schedule only: a changed token, engine or model list keeps today's rules
   (`runner.reload`). A file that does not read leaves the hours as they are,

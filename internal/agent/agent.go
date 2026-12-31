@@ -1181,6 +1181,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: picks, ShareAll: shareAll, EngineBaseURL: info.BaseURL,
 		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly, Online: old.Online, Paused: old.Paused}
+	env.keepSwitches(&cfg)
 	env.setOnline(&cfg)
 	if env.NoSaveToken {
 		cfg.Token, cfg.TokenFromSupervisor = "", true
@@ -1293,6 +1294,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if env.VouchedOnlySet || env.VouchedOnly {
 		cfg.VouchedOnly = env.VouchedOnly
 	}
+	env.keepSwitches(&cfg)
 	env.setOnline(&cfg)
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)

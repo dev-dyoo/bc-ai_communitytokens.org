@@ -26,6 +26,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -84,20 +85,22 @@ func (rl *relay) refresh(ctx context.Context, model string) {
 	rl.ask(ctx, model, rl.keepAlive, refreshWait, "keep it loaded", "asked Ollama to keep it loaded for "+spoken(rl.keepAlive))
 }
 
-// unloadKept asks Ollama to unload each model that is loaded for the agent's own keep-alive, once the
-// box is paused. A call within half a keep-alive of the last one the agent sent goes
-// without (refreshDue) and restarts it at Ollama, so one can last a keep-alive and a half. A model
-// loaded after that is another program's, and stays.
+// dropExpired forgets each model whose keep-alive from the agent has run out, as a pause begins. A call
+// within half a keep-alive of the last one the agent sent goes without (refreshDue) and restarts it at
+// Ollama, so one can last a keep-alive and a half. A model loaded after that is another program's, and
+// stays.
+func (rl *relay) dropExpired() {
+	rl.keptMu.Lock()
+	defer rl.keptMu.Unlock()
+	maps.DeleteFunc(rl.keptAt, func(_ string, at time.Time) bool { return rl.now().Sub(at) >= rl.keepAlive*3/2 })
+}
+
+// unloadKept asks Ollama to unload each model that was loaded for the agent's own keep-alive when the
+// pause began (dropExpired), or that a call since has had it keep. The calls in flight then may have
+// run for longer than the keep-alive, and Ollama starts it again as each one ends.
 func (rl *relay) unloadKept(ctx context.Context) {
 	rl.keptMu.Lock()
-	var models []string
-	for m, at := range rl.keptAt {
-		if rl.now().Sub(at) < rl.keepAlive*3/2 {
-			models = append(models, m)
-		} else {
-			delete(rl.keptAt, m)
-		}
-	}
+	models := slices.Collect(maps.Keys(rl.keptAt))
 	rl.keptMu.Unlock()
 	slices.Sort(models)
 	for _, m := range models {

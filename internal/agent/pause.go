@@ -68,6 +68,14 @@ func setPaused(env Env, paused bool) (_ Env, cfg Config, changed bool, err error
 	return env, cfg, true, nil
 }
 
+// keepSwitches takes the hours and the pause that the file holds now into c, which enroll or configure is
+// about to save. Both can wait minutes for a person, who may pause the box or change its hours meanwhile.
+func (e Env) keepSwitches(c *Config) {
+	if saved, err := LoadConfig(e.ConfigPath); err == nil {
+		c.Online, c.Paused = saved.Online, saved.Paused
+	}
+}
+
 // printTakesUp says when the change counts: running for an agent that runs, stopped for none.
 func (e Env) printTakesUp(running, stopped string) error {
 	held, open, err := lockHolder(e.ConfigPath + ".lock")

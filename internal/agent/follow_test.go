@@ -553,6 +553,7 @@ func TestUnloadsOnlyItsOwn(t *testing.T) {
 	rl := &relay{base: eng.srv.URL, client: eng.srv.Client(), ollama: true, keepAlive: DefaultKeepAlive, now: func() time.Time { return now },
 		say: func(string, ...any) {}, keptAt: map[string]time.Time{"fresh": now.Add(-44 * time.Minute), "old": now.Add(-46 * time.Minute)}}
 	rl.setShared([]proto.Model{{Name: "fresh"}, {Name: "old"}})
+	rl.dropExpired()
 	rl.unloadKept(t.Context())
 	if got := eng.genList(t); len(got) != 1 || got[0]["model"] != "fresh" {
 		t.Errorf("unloads %v, want fresh alone", got)

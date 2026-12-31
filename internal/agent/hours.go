@@ -109,15 +109,14 @@ func changeTime(now, at time.Time) string {
 
 // printHours prints status's lines on the saved hours, and nothing when there are none.
 func (e Env) printHours(c Config) {
-	if c.Online == "" {
-		if c.Paused {
-			e.printf("Hours: %s\n", pausedByHand)
-		}
-		return
-	}
 	s, err := savedHours(c)
 	if err != nil {
 		e.printf("Schedule: %v; set it again with ct-agent configure --online\n", err)
+	}
+	if c.Online == "" || err != nil {
+		if c.Paused {
+			e.printf("Hours: %s\n", pausedByHand)
+		}
 		return
 	}
 	now, zone := e.localNow()
@@ -137,13 +136,14 @@ func hoursLine(now time.Time, open bool, next time.Time) string {
 	return line
 }
 
-// readHours reads the box's hours and its pause from the configuration again. When the file or the hours
-// in it do not read, as while an editor saves it, the box keeps those it has, and one line says so for
-// each new fault.
+// readHours reads the box's hours and its pause from the configuration again. When the file does not
+// read, as while an editor saves it, the box keeps both, and when the hours alone do not, it keeps
+// those. One line says so for each new fault.
 func (r *runner) readHours() {
 	cfg, err := LoadConfig(r.env.ConfigPath)
 	s := r.sharing
 	if err == nil {
+		r.paused = cfg.Paused
 		s, err = savedHours(cfg)
 	}
 	if err != nil {
@@ -153,7 +153,7 @@ func (r *runner) readHours() {
 		}
 		return
 	}
-	r.sharing, r.paused, r.badHours = s, cfg.Paused, ""
+	r.sharing, r.badHours = s, ""
 }
 
 // hoursState is the box's sharing hours, and the producer's own pause, at one moment.
