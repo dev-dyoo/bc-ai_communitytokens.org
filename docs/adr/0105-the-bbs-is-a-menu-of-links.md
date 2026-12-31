@@ -50,7 +50,8 @@ clicks, taps, or types a letter and presses Enter.
 ## Consequences
 
 - The Start menu has sixteen lines. They share the height that the browser's bars and the taskbar leave, down to 31 px a
-  line, so the menu is whole on a phone of 640 px and takes no more height at 1366 by 768 than fifteen lines did.
+  line, so the menu is whole on a phone of 640 px and takes no more height at 1366 by 768 than fifteen lines did. ADR 0104
+  adds a seventeenth, and a line then has 28 px at the least.
 - Whoever adds a line to the menu changes one table, and the page, the text and their tests follow.
 - An older release after a rollback has neither page nor text: `/bbs` then shows the page for a wrong address.
 - A gateway whose name begins with another word than Vancouver shows the dark screen without a view.

@@ -314,7 +314,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 
 | Limit | Value | Where in the code |
 |---|---|---|
-| Owner status, starts and renewals | 120 a minute for each box, then 429 `rate limit exceeded` with `Retry-After: 60`; a stop always passes. At most 8 browsers of 32 pages are held for a box | `internal/gateway/presence.go` |
+| Owner status, starts and renewals | 120 a minute for each box, then 429 `rate limit exceeded` with `Retry-After: 60`; a stop is free of it. For the address each word is one call, so an owner of three boxes with five open pages takes 15 of its calls a minute. At most 8 browsers of 32 pages are held for a box | `internal/gateway/presence.go` |
 | New consumer keys per client address | 5 an hour by default; admin `key-rate N` changes it, and admin `pause-keys on` stops issuance with 503 | `internal/gateway/api.go:37`, `:457-512`; `internal/store/store.go:900-922`; `internal/gateway/admin.go:104-129` |
 | Owner-key re-enrollment starts without an invite | 5 per minute and 20 per 24 hours per owner key id (gateway memory); 20 failed uninvited starts and failed leaves together per minute per client address; 429 with `Retry-After: 60` past either cap | `internal/gateway/enroll.go`, `internal/gateway/leave.go`, `internal/gateway/api.go` |
 | Owners' invites | 3 places for a box, once it has answered a call for another key: an open invite takes one, and so does the new box until it answers its first call for another key. Each works for 30 days. All of them together bring at most 50 boxes in 24 hours on a gateway. Admin `owner-invites PLACES DAYS BOXES` changes all three | `internal/store/invites.go` |

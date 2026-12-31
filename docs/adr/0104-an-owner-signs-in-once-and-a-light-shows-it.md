@@ -3,7 +3,8 @@
 ## Status
 
 Proposed. It amends ADR 0070: the bar goes, a pass lasts 90 days from the last visit, and Offline is apart from Sign out.
-It builds on ADR 0082 (the frame), ADR 0094 (the parts after Windows 98) and ADR 0100 (the last step of joining).
+It builds on ADR 0082 (the frame), ADR 0094 (the parts after Windows 98), ADR 0100 (the last step of joining) and ADR 0105,
+whose rule for the height of the Start menu it takes over.
 
 ## Context
 
@@ -64,6 +65,14 @@ pages and browsers, and the owner key outside our storage, addresses and logs.
 
 ## Consequences
 
+- The Start menu has seventeen lines, and Pause motion under them. They share the height of the screen under the one rule
+  of ADR 0105, down to 28 px a line where that was 31, so a thumb still hits each. The menu is whole on a laptop's 1280 by
+  600 px and a phone's 360 by 640 (`TestOwnerLightMenuFits`). On a phone of 320 by 568 it scrolls.
+- On a phone a premiere (ADR 0101) shows the light beside its Pause motion. Every other page of a phone shows the light
+  alone in the tray.
+- Every word of a page is one call of its network address (ADR 0102). An owner of three boxes with five open pages says 15
+  a minute, of the 6,000 that an address has. An address that has spent them gets 429 for an Offline too, and the window
+  then says that the server has not confirmed it.
 - An owner whose computer joined a moment ago goes online with one press. One who comes back on the same computer within 90 days needs
   none. On a phone the form takes four presses where a password manager brings the key along, and typing where it does not.
 - Whoever copies a browser's pass can show its owner as online for as long as they use it, where 30 days ended it before.
