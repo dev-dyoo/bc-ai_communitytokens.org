@@ -458,9 +458,10 @@ func TestDrainWhilePaused(t *testing.T) {
 // unload each model the agent had it keep, and no other, and the agent keeps none loaded until the
 // hours begin again and it preloads.
 func TestPauseUnloads(t *testing.T) {
+	read := make(chan time.Time) // each send has the agent read the loaded models again
 	h := startHours(t, nights, "2027-01-05 07:40", func(e *Env) {
 		e.KeepAlive, e.Preload = DefaultKeepAlive, true
-		e.WarmAfter = func(time.Duration) <-chan time.Time { return nil } // reads come after calls alone
+		e.WarmAfter = func(time.Duration) <-chan time.Time { return read }
 	})
 	keep := func(model, d string) map[string]any { return map[string]any{"model": model, "keep_alive": d} }
 	want := []map[string]any{keep(big, "30m0s")}
@@ -473,6 +474,16 @@ func TestPauseUnloads(t *testing.T) {
 		t.Fatalf("after a call: %v", got)
 	}
 	h.pass(19 * time.Minute) // a refresh is due again
+	select {
+	case read <- time.Time{}:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent does not wait to read the loaded models")
+	}
+	// One refresh of the preloaded model, from this read or from the call's own if that comes late.
+	want = append(want, keep(big, "30m0s"))
+	if got := h.eng.waitGens(t, 3); !reflect.DeepEqual(got, want) {
+		t.Fatalf("19 minutes later: %v, want %v", got, want)
+	}
 	id := h.holdChat()
 	h.pass(time.Minute)
 	h.nextAvail()
@@ -484,7 +495,7 @@ func TestPauseUnloads(t *testing.T) {
 	h.front.hold.Store(false)
 	h.wantServed("the call in flight", h.c.collect(id))
 	want = append(want, keep(small, "0s"), keep(big, "0s"))
-	if got := h.eng.waitGens(t, 4); !reflect.DeepEqual(got, want) {
+	if got := h.eng.waitGens(t, 5); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the last call: %v, want %v", got, want)
 	}
 	waitOut(t, h.out, big+": asked Ollama to unload it until the sharing hours begin again\n")
@@ -496,7 +507,7 @@ func TestPauseUnloads(t *testing.T) {
 	}
 	h.pass(5 * time.Hour)
 	want = append(want, keep(big, "30m0s"))
-	if got := h.eng.waitGens(t, 5); !reflect.DeepEqual(got, want) {
+	if got := h.eng.waitGens(t, 6); !reflect.DeepEqual(got, want) {
 		t.Errorf("serving again: %v, want %v", got, want)
 	}
 }
