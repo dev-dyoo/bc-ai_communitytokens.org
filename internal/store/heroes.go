@@ -26,7 +26,7 @@ ORDER BY h.picked_at, h.rowid LIMIT 1`
 	sqlPickDayHero = `INSERT INTO hero_days(day,box,picked_at) SELECT ?, b.name, ? FROM boxes b WHERE ` + featured + `
 AND NOT EXISTS (` + sqlDayHero + `)
 AND EXISTS (SELECT 1 FROM connections c WHERE c.box=b.name AND (c.disconnected_at IS NULL OR c.disconnected_at>?))
-AND EXISTS (SELECT 1 FROM usage u WHERE u.box=b.name AND ` + sqlCountedRow + `)
+AND ` + sqlHasCounted + `
 ORDER BY COALESCE((SELECT MAX(h.picked_at) FROM hero_days h WHERE h.box=b.name), b.created_at), b.name LIMIT 1`
 )
 
