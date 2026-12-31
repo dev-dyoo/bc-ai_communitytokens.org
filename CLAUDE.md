@@ -32,8 +32,8 @@ December 2026.
   line. It runs the seven default stages (fmt, hygiene, lint, types, test,
   secrets, vulns) within 60 seconds on a warm run and exits non-zero on any
   failure. `./check.sh budget` times a warm run and fails above 60 seconds;
-  the nightly workflow runs it every night and enforces 120 seconds on its
-  slower 2-vCPU runner. `./check.sh <stage>` runs one
+  the nightly workflow runs it every night and enforces 600 seconds on its
+  slower runner. `./check.sh <stage>` runs one
   stage; `./test.sh` adds selftest, integration, browser, engine, fuzz and
   soak.
 - Work in a worktree of your own on a `<type>/<slug>` branch:
