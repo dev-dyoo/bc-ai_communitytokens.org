@@ -3,6 +3,7 @@
 ## Status
 
 Proposed. It amends ADR 0070: the bar goes, a pass lasts 90 days from the last visit, and Offline is apart from Sign out.
+Sev agreed to the 90 days on 30 December 2026.
 It builds on ADR 0082 (the frame), ADR 0094 (the parts after Windows 98), ADR 0100 (the last step of joining) and ADR 0105,
 whose rule for the height of the Start menu it takes over.
 
