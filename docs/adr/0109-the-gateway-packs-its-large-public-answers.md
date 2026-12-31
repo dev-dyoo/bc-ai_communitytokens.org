@@ -27,15 +27,15 @@ packed as well (ADR 0082). The program that runs a model in a browser tab, `web/
   pool's `/v1`. Who may call stays as ADR 0065 has it. The header stands on answers to `OPTIONS` alone.
 - **The gateway packs the answers on a list, with gzip, for a client that asks for it.** `packs` wraps a route where
   `NewGateway` lists the routes: the boxes, one box, the ledger, the stats, the leaderboard, the heroes, the latest
-  events, the badges, the published pages, the entries of makers and the constellation. Each reads no key and shows
-  everybody the same.
+  events, the badges, the published pages, the entries of makers and the constellation, on `gateway.<domain>`
+  too. Each reads no key and shows everybody the same.
 - **Every other route stays as it is.** An answer under gzip has a size that depends on what is in it, which can give a
   secret away to somebody who listens and can choose a part of the answer (the BREACH attack). So whatever makes a key,
   takes a key or answers an owner stays off the list, and so do `/v1`, `/mcp`, the connections of agents and nodes, and
   every stream. `/install.sh` and `/dl/` stay as they are too, since people and `deploy.sh` compare their bytes.
 - **An answer below 1,400 bytes goes out as it is**, and so does an error. Either fits one packet.
-- **The same answer is packed once.** The gateway remembers the last 32 packed answers by the SHA-256 of what is in them.
-  Whoever asks for one that is being packed waits for it, and another answer holds up nobody.
+- **The same answer is packed once while the gateway remembers it.** It keeps the last 32 packed answers by the SHA-256
+  of what is in them. Whoever asks for one that is being packed waits for it, and another answer holds up nobody.
 - **The headers say what came.** Each route on the list sends `Vary: Accept-Encoding`, packed or not. A packed answer has
   its own `Content-Length`, on `HEAD` too. `Cache-Control: no-store`, the CORS headers and the security headers stay. A
   request for a part (`Range`) gets plain bytes.
@@ -46,13 +46,20 @@ packed as well (ADR 0082). The program that runs a model in a browser tab, `web/
 
 - An open dashboard downloads about a tenth of what it did for the list of boxes.
 - A change to who may call reaches a page that stays open within ten minutes.
-- On an Apple M-series laptop, packing 60 KB took 0.15 ms and finding it again 0.02 ms (`BenchmarkPackAnswer`). A
-  flood of one question costs the second figure. A flood of questions that differ, such as `/api/ledger?limit=` with
-  another number each time, costs the first, on top of the read from the database, and the calls of an address (ADR 0102)
-  bound both. The prices of ADR 0102 stay.
+- **`/api/boxes` is often packed again.** Each card holds `last_seen`, which moves with every frame from an online box.
+  Twelve asks of the live gateway, about a second apart, brought 10 different answers on 31 December 2026. The shelf
+  spares work where the answer stands still: for asks at the same moment, and for the stats and the leaderboard, which
+  are computed at most once in 2 seconds. Each new list of boxes takes a place among the 32, so a busy gateway packs
+  those again too.
+- **One ask costs one packing at most, and the calls of an address bound the asks.** On an Apple M4 Pro, packing a list
+  of boxes the size of the live one, 63 KB to 6 KB, took 0.21 ms. The list costs half a call (ADR 0102), so an address
+  gets 12,000 a minute: about 0.04 s of one core each second. 100 open dashboards ask 50 times a second, about
+  0.01 s. The gateway's own host was not measured. Finding a packed answer took 0.02 ms (`BenchmarkPackAnswer`).
+- Questions that differ, such as `/api/ledger?limit=` with another number each time, cost a packing each as well, on top
+  of the read from the database. The prices of ADR 0102 stay.
 - The 32 answers take about 200 KB at the sizes of today, and the packed program 2.3 MB.
 - A new public route with a large answer goes out plain until somebody wraps it. `TestSecretsAndStreamsStayPlain` holds
-  routes that give or take a key, and the streams, to plain answers.
+  routes that give or take a key, and the streams, to plain answers. `TestEveryListedRoutePacks` holds the list.
 - Large request frames, the third part of #288, wait for a change of their own.
 
 ## Options turned down

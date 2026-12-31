@@ -7,8 +7,8 @@ import (
 )
 
 // TestPreflightMaxAge (#288, ADR 0109): a browser may keep the answer to its question before a call to a box or to the
-// pool for ten minutes, so a chat asks once. Who may call stays as ADR 0065 has it, and what grants another site no
-// call gives it no answer to keep.
+// pool for ten minutes, so a chat asks once in that time. Who may call stays as ADR 0065 has it. Any other
+// path of the apex answers OPTIONS without Access-Control-Max-Age.
 func TestPreflightMaxAge(t *testing.T) {
 	t.Parallel()
 	e := newGatewayEnv(t, nil)

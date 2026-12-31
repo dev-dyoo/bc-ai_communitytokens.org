@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
 	"github.com/past5/communitytokens.org/web"
 )
 
@@ -151,6 +152,56 @@ func TestAnswersPacked(t *testing.T) {
 	}
 }
 
+// TestEveryListedRoutePacks (ADR 0109): each route on the list, on each host that has it, says that its answer depends
+// on Accept-Encoding, and sends a large one packed to a client that asks for gzip.
+func TestEveryListedRoutePacks(t *testing.T) {
+	t.Parallel()
+	e := packingEnv(t)
+	e.gw.ShowcaseEntries = true
+	now, line := e.clock.Now(), strings.Repeat("Grow moss on a wet stone. ", 4)
+	card := testCard("host-moss")
+	for i := range 12 { // so that every one of these answers is large
+		id := fmt.Sprintf("moss-%02d", i)
+		card.Models = append(card.Models, proto.Model{Name: "model-" + id, ContextLength: 32768})
+		e.enrollAt(id, card, now)
+		if err := e.st.UpsertShowcase(t.Context(), store.Showcase{ID: id, OwnerID: "key:k", Title: id, Summary: line, NodesJSON: "[]", UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		entry := store.ShowcaseEntry{Revision: "rev-" + id, Name: id, KeyID: "k", Kind: "game", Title: id, Line: line, SentAt: now}
+		if err := e.st.SendShowcaseEntry(t.Context(), entry, store.EntryLimits{KeyWaiting: 20, KeyDay: 20, AddressWaiting: 20, Waiting: 20, Live: 20}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.DecideShowcaseEntry(t.Context(), entry.Revision, store.EntryLive, "", false, now); err != nil {
+			t.Fatal(err)
+		}
+		e.exec(`INSERT INTO constellation_gateways(id,name,public_url,public_key,token_hash,opt_in_dashboard,enrolled_at) VALUES(?,?,?,'','',1,?)`,
+			id, id, "https://"+id+".example.org", now.UnixNano())
+	}
+	const apex, unified = "communitytokens.org", "gateway.communitytokens.org"
+	for _, tc := range []struct{ host, path string }{
+		{apex, "/api/boxes"}, {apex, "/api/boxes/moss-11"}, {apex, "/api/ledger"}, {apex, "/api/stats"}, {apex, "/api/showcase"},
+		{apex, "/api/showcase/entries"}, {apex, "/api/activity"}, {apex, "/api/badges"}, {apex, "/api/leaderboard"}, {apex, "/api/heroes"},
+		{apex, "/api/constellation"}, {unified, "/api/constellation"},
+	} {
+		plain := e.serve(atHost(t, "GET", tc.host, tc.path, "203.0.113.7")).want(t, http.StatusOK)
+		r := atHost(t, "GET", tc.host, tc.path, "203.0.113.7")
+		r.Header.Set("Accept-Encoding", "gzip")
+		small := e.serve(r).want(t, http.StatusOK)
+		for _, got := range []apiResp{plain, small} {
+			if vary := got.hdr.Values("Vary"); len(vary) != 1 || vary[0] != "Accept-Encoding" {
+				t.Errorf("%s%s: Vary %q, want Accept-Encoding once", tc.host, tc.path, vary)
+			}
+		}
+		if got := small.hdr.Get("Content-Encoding"); got != "gzip" {
+			t.Errorf("%s%s: Content-Encoding %q for %d bytes, want gzip", tc.host, tc.path, got, len(plain.body))
+			continue
+		}
+		if got := plain.hdr.Get("Content-Encoding"); got != "" || !bytes.Equal(unpacked(t, small.body), plain.body) {
+			t.Errorf("%s%s: the packed answer is another one, or the plain one comes as %q", tc.host, tc.path, got)
+		}
+	}
+}
+
 // TestSecretsAndStreamsStayPlain (ADR 0109): an answer that holds a secret or takes a key goes out as it is, and so
 // does every stream, whatever the client takes.
 func TestSecretsAndStreamsStayPlain(t *testing.T) {
@@ -217,7 +268,8 @@ func TestSecretsAndStreamsStayPlain(t *testing.T) {
 }
 
 // TestSameAnswerPackedOnce (ADR 0102, ADR 0109): however many ask, one answer is packed once, and what the gateway
-// keeps of packed answers has a limit.
+// keeps of packed answers has a limit. The boxes here are away, so their last_seen stands still. Beside a box that is
+// online it moves, and /api/boxes is another answer each time.
 func TestSameAnswerPackedOnce(t *testing.T) {
 	t.Parallel()
 	e := packingEnv(t)

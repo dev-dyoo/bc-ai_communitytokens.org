@@ -57,9 +57,11 @@ func (a *wholeAnswer) Header() http.Header         { return a.header }
 func (a *wholeAnswer) WriteHeader(status int)      { a.status = status }
 func (a *wholeAnswer) Write(p []byte) (int, error) { return a.body.Write(p) }
 
-// packedShelf remembers the last packedKept answers under gzip, by the SHA-256 of what is in them. Open dashboards ask
-// for the same answers every 2 seconds, and packing one costs several times what finding it does. Whoever asks while
-// the same answer is being packed waits for it; another answer holds up nobody. The zero value is ready.
+// packedShelf remembers the last packedKept answers under gzip, by the SHA-256 of what is in them. It spares work for
+// answers that stand still for a while, as the stats and the leaderboard do, and for whoever asks at the same moment.
+// /api/boxes changes with every last_seen, so a repeat is often packed again: about 0.2 ms for 60 KB on a laptop, once
+// for an ask at most, and the calls of an address (ADR 0102) bound the asks. Whoever asks while the same answer is being
+// packed waits for it; another answer holds up nobody. The zero value is ready.
 type packedShelf struct {
 	mu       sync.Mutex
 	by       map[[sha256.Size]byte]func() []byte
