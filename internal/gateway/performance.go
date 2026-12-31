@@ -118,8 +118,9 @@ type perfLedger struct {
 	at     store.PerfCursor
 	last   time.Time // when the last read began
 	models map[workKey]*perfModel
-	badges map[string]*perfBadges // by box
-	recent []perfCall             // the calls of the last perfRecent
+	badges map[string]*perfBadges  // by box
+	recent []perfCall              // the calls of the last perfRecent
+	clocks map[boxModel]*waitClock // arm B's evidence in a test of the pool's order
 }
 
 type perfCall struct {
@@ -141,12 +142,19 @@ func (l *perfLedger) read(ctx context.Context, st *store.Store, now time.Time) e
 		}
 		l.at = next
 		for _, c := range calls {
+			if c.Arm != "" {
+				l.hear(c)
+			}
+			if c.Judged && c.Outcome == store.OutcomeCancel {
+				continue // a short leave, which the read gives for arm B's clock alone (ADR 0106)
+			}
 			m := l.modelOf(c)
 			m.add(c)
 			l.badgesOf(c).add(c)
 			if c.TS >= since {
 				c.Box, c.Model = m.box, m.model // one copy of each text, for the rows are kept
 				c.Key, c.Outcome, c.Work = unique.Make(c.Key).Value(), unique.Make(c.Outcome).Value(), m.kind
+				c.Arm = ""
 				l.recent = append(l.recent, perfCall{m, c})
 			}
 		}
@@ -169,6 +177,23 @@ func (l *perfLedger) modelOf(c store.PerfCall) *perfModel {
 		l.models[k] = m
 	}
 	return m
+}
+
+// hear counts c, an "auto" chat under a test, on its box and model's waitClock, begun afresh when the name
+// has a new holder or the box was reset since.
+func (l *perfLedger) hear(c store.PerfCall) {
+	k := boxModel{c.Box, c.Model}
+	w := l.clocks[k]
+	if w == nil || w.created != c.BoxCreated || w.since != c.HealthSince {
+		w = &waitClock{created: c.BoxCreated, since: c.HealthSince}
+		if l.clocks == nil {
+			l.clocks = map[boxModel]*waitClock{}
+		}
+		l.clocks[k] = w
+	}
+	if c.TS > c.HealthSince {
+		w.add(c)
+	}
 }
 
 // badgesOf is the way of c's box to its performance badges, begun afresh when the name has a new
@@ -205,7 +230,7 @@ const (
 // book is the scores and ranks at now: every box and model the ledger has met, and every model the
 // enabled boxes outside the tests share. A box reset or replaced since the read starts afresh.
 func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scoreBook {
-	b := &scoreBook{at: now, loadOnly: loadOnly, scores: map[workKey]boxScore{}, lists: map[string][]rankedModel{}, models: map[workKey]rankedModel{}, awards: map[string]perfAwards{}}
+	b := &scoreBook{at: now, loadOnly: loadOnly, scores: map[workKey]boxScore{}, lists: map[string][]rankedModel{}, models: map[workKey]rankedModel{}, awards: map[string]perfAwards{}, waits: map[boxModel]float64{}}
 	held := map[string]store.Box{}
 	for _, box := range boxes {
 		held[box.Name] = box
@@ -218,6 +243,13 @@ func (l *perfLedger) book(boxes []store.Box, loadOnly bool, now time.Time) *scor
 		}
 		m.resetAt(box.HealthSince)
 		b.scores[k] = m.record.scoreOf(k.kind, now)
+	}
+	for k, w := range l.clocks {
+		if box, ok := held[k.box]; !ok || box.CreatedAt.Unix() != w.created || box.HealthSince != w.since {
+			delete(l.clocks, k)
+			continue
+		}
+		b.waits[k] = w.seconds(now)
 	}
 	for name, p := range l.badges {
 		if box, ok := held[name]; !ok || box.CreatedAt.Unix() != p.created {
@@ -314,19 +346,29 @@ type perfState struct {
 	mu     sync.Mutex
 	ledger perfLedger
 	book   atomic.Pointer[scoreBook] // nil before the first read
+	railed atomic.Int64              // the block in which the rail of a test last looked (lookAtRail)
 }
 
-// readScores reads what is new in the ledger, with the boxes and the health-order switch, and puts a
-// fresh book in place. A read that fails leaves the book there was.
+// readScores reads what is new in the ledger, with the boxes, the health-order switch and the test of the
+// pool's order, and puts a fresh book in place. A read that fails leaves the book there was. Then the
+// test's rail looks, once in each block.
 func (g *Gateway) readScores(ctx context.Context) error {
-	p := &g.performance
+	p, now := &g.performance, g.now()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.read(ctx, g.st, g.now())
+	err := p.read(ctx, g.st, now)
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return g.lookAtRail(ctx, now)
 }
 
 func (p *perfState) read(ctx context.Context, st *store.Store, now time.Time) error {
 	v, err := st.Setting(ctx, settingHealthOrder)
+	if err != nil {
+		return err
+	}
+	raw, err := st.Setting(ctx, settingPoolTrial)
 	if err != nil {
 		return err
 	}
@@ -337,7 +379,9 @@ func (p *perfState) read(ctx context.Context, st *store.Store, now time.Time) er
 	if err != nil {
 		return err
 	}
-	p.book.Store(p.ledger.book(boxes, !healthOrderOn(v), now))
+	book := p.ledger.book(boxes, !healthOrderOn(v), now)
+	book.trial, _ = parseTrial(raw) // one that cannot be read is no test, as admin pool-trial says
+	p.book.Store(book)
 	return nil
 }
 

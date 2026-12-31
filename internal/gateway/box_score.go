@@ -209,6 +209,55 @@ func workOf(c store.PerfCall) (work float64, ok bool) {
 	return (j.start + size) / (j.start + j.size), true
 }
 
+// waitLeast is the seconds from which a caller who left counts on a waitClock. Under it a cheap call
+// could wipe a good record.
+const waitLeast = 8
+
+// waitClock is arm B's evidence on one box and model in a test of the pool's order (ADR 0106): how long
+// its "auto" chats take for a whole answer, with the callers who gave up counted in. It fades as a
+// scoreRecord does, and stands beside it, so today's scores stay as they are.
+type waitClock struct {
+	created int64 // the box's, so a name's next holder starts afresh
+	since   int64 // the box-health-reset it starts after, in Unix seconds; 0 for none
+	at      int64 // Unix ms
+	took    float64
+	answers float64
+}
+
+// add counts call c: an answer adds one and its seconds from the slot, and a caller who left with no word
+// after waitLeast adds the seconds alone. Any other call adds nothing.
+func (w *waitClock) add(c store.PerfCall) {
+	secs, answer := float64(c.SpentMS)/1000, 0.0
+	switch {
+	case !c.Slot: // it waited in a queue, and SpentMS is the whole call
+		return
+	case c.Outcome == store.OutcomeServed:
+		answer = 1
+	case (c.Outcome == store.OutcomeAbandoned || c.Outcome == store.OutcomeCancel) && secs >= waitLeast:
+	default:
+		return
+	}
+	keep, count := scoreFade, 1.0
+	if c.EndMS >= w.at {
+		keep *= fadeOver(c.EndMS - w.at)
+		w.at = c.EndMS
+	} else {
+		count = fadeOver(w.at - c.EndMS)
+	}
+	w.took = w.took*keep + secs*count
+	w.answers = w.answers*keep + answer*count
+}
+
+// seconds is what a caller waits for an answer at now, with the prior's: 10 for a clock that heard
+// nothing.
+func (w *waitClock) seconds(now time.Time) float64 {
+	f := 1.0
+	if ms := now.UnixMilli(); ms > w.at {
+		f = fadeOver(ms - w.at)
+	}
+	return (scorePrior*jobs[proto.CapChat].half + w.took*f) / (scorePrior + w.answers*f)
+}
+
 // boxScore is one box and model's score at the moment of a read. It never changes once made.
 type boxScore struct {
 	kind        string
@@ -248,6 +297,8 @@ type scoreBook struct {
 	lists    map[string][]rankedModel // by kind of work, the models that rank, best first
 	models   map[workKey]rankedModel  // every enabled box's shared models outside the tests
 	awards   map[string]perfAwards    // by box, when it met the rules of the performance badges
+	trial    *poolTrial               // the test of the pool's order the setting holds, nil for none (pool_trial.go)
+	waits    map[boxModel]float64     // arm B's seconds for an answer to an "auto" chat (waitClock)
 }
 
 // of is the score of a box and model for kind, the starting one when no read has met it. A nil book
@@ -259,6 +310,16 @@ func (b *scoreBook) of(box, model, kind string) boxScore {
 		}
 	}
 	return newScore(kind)
+}
+
+// wait is arm B's seconds for a box and model's answer, the starting ones when its clock heard nothing.
+func (b *scoreBook) wait(box, model string) float64 {
+	if b != nil {
+		if s, ok := b.waits[boxModel{box, model}]; ok {
+			return s
+		}
+	}
+	return (&waitClock{}).seconds(time.Time{})
 }
 
 // sizeInName finds a model's size in its name: 7b in qwen2.5:7b, 35b in qwen4-35b-a3b, e4b in
@@ -342,15 +403,16 @@ func poolCapabilities(caps []string, models []proto.Model) []string {
 // counted in. A free box whose weight is under scoreTrails of the best one's takes no part in that
 // draw and follows, so it gets a call when the better ones are full or fail. Full boxes come last,
 // best score first, and that is also the order a call queues in (queueRank). For "auto" chat the score counts the model's
-// size. While admin health-order is off, load alone orders them.
-func (g *Gateway) orderPool(cands []unifiedCandidate, reqCap, reqModel string, hasImages bool) (healthy, cooled []unifiedCandidate) {
+// size. byWait is arm B of a test (trialArm), whose score takes its seconds from the waitClock. While
+// admin health-order is off, load alone orders them.
+func (g *Gateway) orderPool(cands []unifiedCandidate, reqCap, reqModel string, hasImages, byWait bool) (healthy, cooled []unifiedCandidate) {
 	auto := reqModel == unifiedModelAuto
 	book := g.performance.book.Load()
 	loadOnly := book != nil && book.loadOnly
 	if loadOnly {
 		cands = g.orderByLoad(cands, reqCap, auto)
 	}
-	weigh(cands, book, reqCap, auto)
+	weigh(cands, book, reqCap, auto, byWait)
 	now := g.proxy.now()
 	for _, c := range cands {
 		if g.replicaHealth.inCooldown(c.box, c.model, reqCap, hasImages, now) {
@@ -367,14 +429,19 @@ func (g *Gateway) orderPool(cands []unifiedCandidate, reqCap, reqModel string, h
 }
 
 // weigh gives each candidate for a kind of work its score with its load counted in, and says
-// whether it has a free slot and, for an "auto" media call, whether its model fits.
-func weigh(cands []unifiedCandidate, book *scoreBook, reqCap string, auto bool) {
+// whether it has a free slot and, for an "auto" media call, whether its model fits. byWait puts arm
+// B's seconds for an answer in the score.
+func weigh(cands []unifiedCandidate, book *scoreBook, reqCap string, auto, byWait bool) {
 	for i := range cands {
 		c := &cands[i]
 		slots := max(c.snap.slots, 1)
 		c.fits = !auto || capModelRE[reqCap] == nil || capModelRE[reqCap].MatchString(c.model)
 		c.free = c.snap.running < slots && c.snap.queue == 0
-		c.score = book.of(c.box, c.model, reqCap).value(float64(c.snap.running+c.snap.queue) / float64(slots))
+		s := book.of(c.box, c.model, reqCap)
+		if byWait {
+			s.standard = book.wait(c.box, c.model)
+		}
+		c.score = s.value(float64(c.snap.running+c.snap.queue) / float64(slots))
 		c.alone = c.score
 		if auto && reqCap == proto.CapChat {
 			at := slices.IndexFunc(c.snap.models, func(m proto.Model) bool { return m.Name == c.model })

@@ -142,7 +142,7 @@ func poolOf(book *scoreBook, model string, reliabilities ...float64) []unifiedCa
 func (e *gwEnv) firsts(n int, cands []unifiedCandidate, model string) map[string]float64 {
 	out := map[string]float64{}
 	for range n {
-		healthy, _ := e.gw.orderPool(cands, proto.CapChat, model, false)
+		healthy, _ := e.gw.orderPool(cands, proto.CapChat, model, false, false)
 		out[healthy[0].box] += 100 / float64(n)
 	}
 	return out
@@ -217,7 +217,7 @@ func TestPoolOrderNeedsNoStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	order := func() string {
-		healthy, _ := e.gw.orderPool(cands, proto.CapChat, "m", false)
+		healthy, _ := e.gw.orderPool(cands, proto.CapChat, "m", false, false)
 		var out []string
 		for _, c := range healthy {
 			out = append(out, c.box)

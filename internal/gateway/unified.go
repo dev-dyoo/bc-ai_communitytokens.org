@@ -419,8 +419,9 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	healthy, cooled := g.orderPool(cands, reqCap, reqModel, hasImages)
-	g.dispatchUnified(w, r, key, reqCap, reqModel, body, healthy, cooled, hasImages, start)
+	arm := g.trialArm(reqCap, reqModel, start)
+	healthy, cooled := g.orderPool(cands, reqCap, reqModel, hasImages, arm.byWait)
+	g.dispatchUnified(w, r, key, reqCap, reqModel, body, healthy, cooled, hasImages, start, arm.name)
 }
 
 type unifiedCandidate struct {
@@ -793,7 +794,7 @@ func (g *Gateway) poolOrder(w http.ResponseWriter, r *http.Request) {
 		Kind  string  `json:"kind"`
 		Boxes []entry `json:"boxes"`
 	}{kind, []entry{}}
-	healthy, cooled := g.orderPool(cands, kind, unifiedModelAuto, r.URL.Query().Get("images") == "1")
+	healthy, cooled := g.orderPool(cands, kind, unifiedModelAuto, r.URL.Query().Get("images") == "1", false)
 	for _, c := range slices.Concat(healthy, cooled) {
 		out.Boxes = append(out.Boxes, entry{c.box, c.model})
 	}
@@ -893,7 +894,9 @@ func writeFailedAttempt(w http.ResponseWriter, f *failedUnifiedAttempt) {
 	}
 }
 
-func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqCap, reqModel string, body []byte, healthy, cooled []unifiedCandidate, hasImages bool, start time.Time) {
+// dispatchUnified sends the call to the boxes in turn until one answers. arm is the arm of a test it
+// belongs to, for each ledger row it leaves.
+func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqCap, reqModel string, body []byte, healthy, cooled []unifiedCandidate, hasImages bool, start time.Time, arm string) {
 	p := g.proxy
 	ctx := r.Context()
 	sctx := context.WithoutCancel(ctx)
@@ -982,7 +985,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	capRE := capModelRE[reqCap]
 	settle := func(answered bool) {
 		for _, b := range refusals {
-			p.ledger(sctx, b.box, key.ID, b.model, r.URL.Path, start, http.StatusBadRequest, nil, faultBlame(answered))
+			p.ledger(sctx, b.box, key.ID, b.model, r.URL.Path, start, http.StatusBadRequest, nil, faultBlame(answered), arm)
 			if answered {
 				g.replicaHealth.recordFailure(b.box, b.model, reqCap, false, reqCap != proto.CapChat, p.now())
 			}
@@ -1026,13 +1029,13 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if hasMore || (capUnsupported && reqCap != proto.CapChat && !anyNonUnsupported) {
 				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s, failoverErrBodyLimit)
 				p.ledger(sctx, prep.cand.box, key.ID, prep.model, r.URL.Path, start, status, nil,
-					faultBlame(p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header)))
+					faultBlame(p.answerFault(prep.cand.box, prep.model, r.URL.Path, status, s.Head.Header)), arm)
 				return false
 			}
 		} else if status >= 200 && status <= 299 {
 			g.replicaHealth.clear(prep.cand.box, prep.model, reqCap, hasImages)
 		}
-		g.finishUnifiedStream(sctx, w, r, key, prep.cand.box, prep.model, s, prep.frame, prep.rm, start)
+		g.finishUnifiedStream(sctx, w, r, key, prep.cand.box, prep.model, s, prep.frame, prep.rm, start, arm)
 		return true
 	}
 
@@ -1160,7 +1163,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		if last.why == blameFault && unrecorded == nil {
 			last.why = blameNone // that failure has its record already
 		}
-		p.ledger(sctx, last.box, key.ID, last.model, r.URL.Path, start, status, leftMeter(last.err), last.why)
+		p.ledger(sctx, last.box, key.ID, last.model, r.URL.Path, start, status, leftMeter(last.err), last.why, arm)
 		unrecorded = nil // the row holds it
 	}
 }
@@ -1172,7 +1175,7 @@ func isHubRelayErr(err error) bool {
 		errors.As(err, &ae) || errors.Is(err, errTooSlow)
 }
 
-func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key, box, model string, s *Stream, req proto.Frame, rm requestMedia, start time.Time) {
+func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key, box, model string, s *Stream, req proto.Frame, rm requestMedia, start time.Time, arm string) {
 	uw := newUnifiedResponseWriter(w, box, model, nodeKindDedicated)
 	status, m, abort, why := g.proxy.relayStream(uw, r, box, model, s, req, rm, start)
 	uw.flushTail()
@@ -1184,7 +1187,7 @@ func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWrite
 			g.proxy.rememberVideoJob(v.ID, box, model, key.ID)
 		}
 	}
-	g.proxy.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why)
+	g.proxy.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why, arm)
 	if abort {
 		panic(http.ErrAbortHandler)
 	}
@@ -1493,7 +1496,7 @@ func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWrit
 	if b.SwitchedOff || !p.hub.Online(route.box) { // switched off counts as offline before the heartbeat drops the agent
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if isContent {
-			p.ledger(sctx, route.box, key.ID, route.model, r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone)
+			p.ledger(sctx, route.box, key.ID, route.model, r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone, "")
 		}
 		return
 	}
@@ -1502,7 +1505,7 @@ func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWrit
 	status, m, abort, why := p.relay(uw, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
 	uw.flushTail()
 	if isContent {
-		p.ledger(sctx, route.box, key.ID, route.model, r.URL.Path, start, status, m, why)
+		p.ledger(sctx, route.box, key.ID, route.model, r.URL.Path, start, status, m, why, "")
 	}
 	if abort {
 		panic(http.ErrAbortHandler)

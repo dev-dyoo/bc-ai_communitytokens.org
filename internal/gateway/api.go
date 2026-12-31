@@ -58,6 +58,7 @@ const (
 	settingPerMinute      = "rate_limit_per_minute" // calls per key per rolling minute, set by admin rate-limit
 	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
 	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.orderPool)
+	settingPoolTrial      = "pool_trial"            // the test of the pool's order as JSON, set by admin pool-trial (poolTrial)
 	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
 	settingGatewayPlace   = "gateway_place"         // the gateway's declared place as JSON, set by admin gateway-place (Gateway.gatewayPlaceNow)
 	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordSite) for the admin command to name

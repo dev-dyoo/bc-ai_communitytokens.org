@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
 # against the live database. Changes apply at once, the token limits, the per-key rate limit, the donate link and the
-# gateway name within 2 seconds, health-order and box-health-reset within 15; the gateway needs no restart. An invite prints here once, with the gateway it works on: only its hash is stored.
+# gateway name within 2 seconds, health-order, box-health-reset and pool-trial stop within 15; the gateway needs no restart. An invite prints here once, with the gateway it works on: only its hash is stored.
 #
 # Usage: deploy/admin.sh [--target NAME] COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   --target NAME works on the gateway in deploy/aws/NAME.env, where the hub is the default (ADR 0062)
@@ -37,6 +37,8 @@
 #   deploy/admin.sh box-health [HOURS]            (per box and model: calls, faults, abandoned chats, other cancels, time to the first answer word, score and share of auto; 24 hours by default)
 #   deploy/admin.sh box-health-reset BOX          (puts the box back on the starting score, for all its models, as after a repair; its ledger rows stay)
 #   deploy/admin.sh health-order on|off           (whether the pool draws better boxes first more often; off orders it by load alone; on until set)
+#   deploy/admin.sh pool-trial start aa|ab DAYS   (tests the pool's order for "auto" chats in random blocks of ten minutes: aa runs today's order against itself, ab against one that ranks boxes by the wait for a whole answer; docs/operations.md, "Testing the pool's order")
+#   deploy/admin.sh pool-trial stop [WHY] | pool-trial status | pool-trial report   (ends the test; how far it is; the last test's result, from 15 minutes after its end)
 #   deploy/admin.sh mcp-counts [DAYS]             (directory tool calls by tool, with and without a key, over DAYS days; 7 by default)
 #   deploy/admin.sh add-node NAME                 (makes an Execution Node and prints its cte_ token once; only its hash is stored)
 #   deploy/admin.sh disable-node NAME | enable-node NAME | nodes   (a disabled node gets no tool call from the next one on)

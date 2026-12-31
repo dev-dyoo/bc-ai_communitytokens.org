@@ -239,7 +239,7 @@ func idleShares(ctx context.Context, st *store.Store, book *scoreBook) (map[work
 				cands = append(cands, unifiedCandidate{box: b.Name, model: m, snap: boxSnapshot{models: c.Models}})
 			}
 		}
-		weigh(cands, book, work.kind, true)
+		weigh(cands, book, work.kind, true, false)
 		if slices.ContainsFunc(cands, func(c unifiedCandidate) bool { return c.fits }) {
 			cands = slices.DeleteFunc(cands, func(c unifiedCandidate) bool { return !c.fits })
 		}

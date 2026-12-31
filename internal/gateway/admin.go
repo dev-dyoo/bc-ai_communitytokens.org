@@ -84,6 +84,14 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
                            tokens a second, the share of auto's first tries, and why the pool sends it none; for the operator alone
   box-health-reset BOX     put a box back on the starting score, for all its models, as after a repair; its ledger rows stay
   health-order on|off      draw better boxes first more often in the pool (default on); off orders it by load alone
+  pool-trial start aa|ab DAYS
+                           test the pool's order for "auto" chats over DAYS days, 1 to 60, in random blocks of ten minutes: aa runs today's
+                           order against itself and proves the test; ab runs it against one that ranks boxes by the wait for a whole answer,
+                           with callers who gave up counted in
+  pool-trial stop [WHY]    end the test: today's order within 15 seconds
+  pool-trial status        how far the test is and how many calls each arm has, with no word on how it stands
+  pool-trial report        the last test's result, from 15 minutes after its end: calls answered, worth and wasted seconds by arm, the verdict,
+                           and each box's and model's part; for the operator alone
   add-node NAME            make an Execution Node and print its token, shown once
   disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
@@ -334,6 +342,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		}
 		return done("%s within %.0f seconds\n", map[string]string{"1": "health-order on: the pool draws better boxes first more often",
 			"0": "health-order off: the pool orders by load alone"}[v], scoreEvery.Seconds())
+	case "pool-trial":
+		return adminTrial(ctx, st, rest, out, now())
 	case "box-health-reset":
 		a, err := arg()
 		if err != nil {
