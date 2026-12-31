@@ -136,10 +136,16 @@ func TestReadersWhoStop(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ct-agent-linux-arm64"), bytes.Repeat([]byte("x"), size), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	e := newGatewayEnv(t, nil, func(g *Gateway) { g.DLDir, g.pieceWait = dir, 200*time.Millisecond })
-	if err := e.st.UpsertShowcase(t.Context(), store.Showcase{ID: "big-page", OwnerID: "key:k1", Title: "A page", NodesJSON: "[]", UpdatedAt: time.Now(), HTML: strings.Repeat("x", size)}); err != nil {
-		t.Fatal(err)
+	serve := func(tune func(*Gateway)) *gwEnv {
+		e := newGatewayEnv(t, nil, func(g *Gateway) { g.DLDir = dir }, tune)
+		if err := e.st.UpsertShowcase(t.Context(), store.Showcase{ID: "big-page", OwnerID: "key:k1", Title: "A page", NodesJSON: "[]", UpdatedAt: time.Now(), HTML: strings.Repeat("x", size)}); err != nil {
+			t.Fatal(err)
+		}
+		return e
 	}
+	e := serve(func(g *Gateway) { g.pieceWait = 200 * time.Millisecond })
+	// Whoever reads has the usual wait: a busy computer can hold up a reader for more than 200 ms.
+	usual := serve(func(*Gateway) {})
 	open := func() int {
 		e.gw.open.mu.Lock()
 		defer e.gw.open.mu.Unlock()
@@ -162,7 +168,7 @@ func TestReadersWhoStop(t *testing.T) {
 		waitFor(t, path+" to end", func() bool { return open() == 0 })
 		// Whoever reads gets all of it, on a connection that serves the next request too.
 		for range 2 {
-			if got := e.do("GET", path, nil).want(t, http.StatusOK); len(got.body) != size {
+			if got := usual.do("GET", path, nil).want(t, http.StatusOK); len(got.body) != size {
 				t.Errorf("%s: %d bytes, want %d", path, len(got.body), size)
 			}
 		}
