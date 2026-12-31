@@ -127,10 +127,10 @@ sequenceDiagram
 
     Caller->>Proxy: POST /v1/chat/completions
     Proxy->>DB: KeyByHash(key)
-    Proxy->>Proxy: Check hub.vouchedOnly(box)
-    alt Box is open (vouched_only = false)
+    Proxy->>Proxy: Check hub.vouchedOnly(box) and admin require-vouch
+    alt Box is open (vouched_only = false) and require-vouch is off
         Proxy->>Agent: Relay request
-    else Box is vouched_only = true
+    else Box is vouched_only = true, or require-vouch is on
         alt Caller holds the box's own owner key, or the owner key of an enabled box
             Proxy->>Agent: Relay request
         else Consumer key
@@ -143,6 +143,8 @@ sequenceDiagram
         end
     end
 ```
+
+**Every box at once, for an incident:** while `ct-gateway admin require-vouch on` holds, every box and shared browser tab takes the same three kinds of key, whatever its producer chose (ADR 0108). A key without a vouch gets 403 with `This gateway takes vouched keys and box owners only for now.` and how to get a vouch. `vouched_only` on the cards stays what each producer declared. `callerAccess.mayCall` (`internal/gateway/vouch.go`) decides both cases for every route that calls a box or a tab. The switch applies within 2 seconds and is off by default.
 
 ### 4. Revocation and Compromised-Voucher Cascade
 

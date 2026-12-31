@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 0108: a call is refused when `require_vouch` cannot be read, in place of the setting's default.
 
 ## Context
 

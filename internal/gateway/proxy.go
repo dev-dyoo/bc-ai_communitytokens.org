@@ -85,7 +85,8 @@ type Proxy struct {
 	rateMin int        // cached per-minute override (0 means fall back to PerMinute)
 	rateDay int        // cached per-day override (0 means fall back to PerDay)
 	// rateKeys are the keys' own limits in force at rateAt (admin rate-limit --key), by key id.
-	rateKeys map[string]store.KeyRateLimit
+	rateKeys  map[string]store.KeyRateLimit
+	needVouch bool // admin require-vouch as read at rateAt (vouchRequired)
 
 	rr          atomic.Int64
 	videoJobsMu sync.Mutex
@@ -140,32 +141,12 @@ func maxTokensOf(v string) int {
 }
 
 // rateLimits returns the active per-minute and per-day limits per key: admin rate-limit overrides
-// when set in SQLite (cached for capTTL), otherwise p.PerMinute and p.PerDay. The same read
-// caches the keys' own limits for keyRateLimits.
+// when set in SQLite (cached for capTTL), otherwise p.PerMinute and p.PerDay.
 func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
 	p.rateMu.Lock()
 	defer p.rateMu.Unlock()
-	now := p.now()
-	if age := now.Sub(p.rateAt); p.rateAt.IsZero() || age < 0 || age >= capTTL {
-		vm, err := p.st.Setting(ctx, settingPerMinute)
-		if err != nil {
-			return 0, 0, err
-		}
-		vd, err := p.st.Setting(ctx, settingPerDay)
-		if err != nil {
-			return 0, 0, err
-		}
-		ls, err := p.st.KeyRateLimits(ctx, now)
-		if err != nil {
-			return 0, 0, err
-		}
-		p.rateKeys = make(map[string]store.KeyRateLimit, len(ls))
-		for _, l := range ls {
-			p.rateKeys[l.KeyID] = l
-		}
-		p.rateMin = boundedSetting(vm, 1, perMinuteCeiling)
-		p.rateDay = boundedSetting(vd, 1, perDayCeiling)
-		p.rateAt = now
+	if err := p.readCallSettings(ctx); err != nil {
+		return 0, 0, err
 	}
 	perMin, perDay := p.PerMinute, p.PerDay
 	if p.rateMin > 0 {
@@ -175,6 +156,52 @@ func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
 		perDay = p.rateDay
 	}
 	return perMin, perDay, nil
+}
+
+// readCallSettings reads what the operator set for calls, at most once in capTTL: the limits for
+// every key, the keys' own limits (keyRateLimits) and admin require-vouch (vouchRequired). The
+// caller holds rateMu. After a failed read the next call tries again.
+func (p *Proxy) readCallSettings(ctx context.Context) error {
+	now := p.now()
+	if age := now.Sub(p.rateAt); !p.rateAt.IsZero() && age >= 0 && age < capTTL {
+		return nil
+	}
+	vm, err := p.st.Setting(ctx, settingPerMinute)
+	if err != nil {
+		return err
+	}
+	vd, err := p.st.Setting(ctx, settingPerDay)
+	if err != nil {
+		return err
+	}
+	vouch, err := p.st.Setting(ctx, settingRequireVouch)
+	if err != nil {
+		return err
+	}
+	ls, err := p.st.KeyRateLimits(ctx, now)
+	if err != nil {
+		return err
+	}
+	p.rateKeys = make(map[string]store.KeyRateLimit, len(ls))
+	for _, l := range ls {
+		p.rateKeys[l.KeyID] = l
+	}
+	p.rateMin = boundedSetting(vm, 1, perMinuteCeiling)
+	p.rateDay = boundedSetting(vd, 1, perDayCeiling)
+	p.needVouch = vouch == "1"
+	p.rateAt = now
+	return nil
+}
+
+// vouchRequired reports whether admin require-vouch is on. A change applies within capTTL. An error
+// means that nobody knows, and the caller refuses the call (ADR 0108).
+func (p *Proxy) vouchRequired(ctx context.Context) (bool, error) {
+	p.rateMu.Lock()
+	defer p.rateMu.Unlock()
+	if err := p.readCallSettings(ctx); err != nil {
+		return false, err
+	}
+	return p.needVouch, nil
 }
 
 // keyRateLimits returns the per-minute and per-day limits for key id at now: the key's own limit
@@ -360,15 +387,16 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "box offline")
 		return
 	}
-	if relayed && p.hub.vouchedOnly(box) {
-		ok, verr := p.callerVouched(sctx, box, key)
+	if relayed {
+		ca := p.accessOf(key)
+		ok, verr := ca.mayCall(sctx, box, p.hub.vouchedOnly(box))
 		if verr != nil {
 			log.Printf("vouch check %s: %v", box, verr) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
 		if !ok {
-			writeError(w, http.StatusForbidden, notVouched(key.Label))
+			writeError(w, http.StatusForbidden, ca.refusal())
 			return
 		}
 	}
@@ -437,27 +465,6 @@ func isRelayedPath(path string) bool {
 		return true
 	}
 	return false
-}
-
-// notVouched is the 403 a vouched-only box gives a caller without a vouch. It names the caller's
-// key label, which the ledger shows anyway, and says how to get vouched; the key never comes back.
-func notVouched(label string) string {
-	share := "Share your key's label"
-	if label != "" {
-		share += ", " + label + ","
-	}
-	return "This box takes vouched keys and box owners only. " + share +
-		" with someone who runs a box and ask them to vouch for it."
-}
-
-// callerVouched reports whether key may call a --vouched-only box: always allowed for the box's
-// own owner, and otherwise for any key keyTrustOf trusts.
-func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (bool, error) {
-	if key.OwnerBox == box {
-		return true, nil
-	}
-	trust, err := keyTrustOf(ctx, p.st, key)
-	return trust != trustNone, err
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
