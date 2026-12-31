@@ -778,7 +778,7 @@ func TestOwnerLightMenuFits(t *testing.T) {
 }
 
 // TestOwnerLightEverywhere: the light stands in one place on every kind of page: BBS.EXE, the messenger, a premiere and a
-// wrong address, and on the front page, whose tray is a little closer, within 8 px of it. On a phone the premiere keeps
+// wrong address, and on the front page, whose tray is a little closer, within 10 px of it. On a phone the premiere keeps
 // Pause motion beside it, and BBS.EXE its Exit.
 func TestOwnerLightEverywhere(t *testing.T) {
 	skipWithoutBrowser(t)
@@ -810,7 +810,7 @@ func TestOwnerLightEverywhere(t *testing.T) {
 			if first == nil {
 				first = at
 			}
-			if path == "/" && vp.width > 700 && len(at) > 0 && at[0] <= first[0] && at[0] >= first[0]-8 {
+			if path == "/" && vp.width > 700 && len(at) > 0 && at[0] <= first[0] && at[0] >= first[0]-10 { // about 8.5, which rounds either way with the width of the time
 				at[0] = first[0]
 			}
 			if len(at) == 0 || !slices.Equal(at, first) {
