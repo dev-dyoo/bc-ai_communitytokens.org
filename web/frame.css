@@ -1197,6 +1197,8 @@ body:has(.menu.from-top:popover-open) .menu-door {
 }
 
 #way-in small {
+  margin-bottom: -0.1rem;
+  padding-bottom: 0.1rem; /* room for the tails of g and y, and the line keeps its height */
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

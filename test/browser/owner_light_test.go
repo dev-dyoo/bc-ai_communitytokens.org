@@ -743,6 +743,10 @@ func TestOwnerLightMenuFits(t *testing.T) {
 			if got[4] < 27.9 {
 				t.Errorf("%s %s, %s: a line is %.1f px high", size, path, who, got[4])
 			}
+			if cut := eval[float64](p, "the letters of the last line", `(() => { const l = document.querySelector("#way-in small"), r = document.createRange(); r.selectNodeContents(l);
+				return r.getBoundingClientRect().bottom - l.getBoundingClientRect().bottom; })()`); cut > 0.1 {
+				t.Errorf("%s %s, %s: the last line cuts %.1f px off letters such as g and y", size, path, who, cut)
+			}
 			if away := eval[string](p, "what is out of reach", `[...document.querySelectorAll('#menu a[href="/sysop"], #way-in, #menu .calm')].filter((e) => { e.scrollIntoView({ block: "nearest" });
 				const r = e.getBoundingClientRect(), at = (y) => document.elementFromPoint(r.left + r.width / 2, y)?.closest("a, button") === e; return !at(r.top + 2) || !at(r.bottom - 2); }).map((e) => e.textContent.trim()).join(", ")`); away != "" {
 				t.Errorf("%s %s, %s: out of reach: %s", size, path, who, away)
