@@ -489,7 +489,6 @@ func TestEnrollStates(t *testing.T) {
 func TestBoxNameRules(t *testing.T) {
 	t.Parallel()
 	e := newGatewayEnv(t, nil)
-	inv := e.invite()
 	for name, rule := range map[string]string{
 		"ab":                    "3 to 32 characters",
 		strings.Repeat("a", 33): "3 to 32 characters",
@@ -508,7 +507,7 @@ func TestBoxNameRules(t *testing.T) {
 		"frankfurt":             "reserved",
 		"singapore":             "reserved",
 	} {
-		r := e.start(inv, name, "")
+		r := e.start(e.invite(), name, "")
 		if r.status != 400 {
 			t.Errorf("%q: %d %s", name, r.status, r.body)
 			continue
@@ -518,7 +517,7 @@ func TestBoxNameRules(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"abc", "a-b", "sevslaptop", "test-e2e", strings.Repeat("a", 32), "4090-rig"} {
-		e.start(inv, name, "").want(t, 200)
+		e.start(e.invite(), name, "").want(t, 200)
 	}
 
 	// A taken name: start says so; another machine cannot redeem or confirm it.

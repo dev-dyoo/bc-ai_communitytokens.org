@@ -239,7 +239,7 @@ flowchart LR
 | the fifth wrong confirmation code | `internal/gateway/enroll.go:54`, `internal/store/store.go:731-740` |
 | the operator's `release-name`, or the producer's `ct-agent leave` (ADR 0069), deletes the box row, then expires the name's open enrollments: `waiting`, `redeemed`, and `confirmed` with the token uncollected. A name with no box row, such as a first enrollment before Confirm, stops at `no box <name>` and its enrollment stays as it is. A `confirmed` enrollment's name always has a box row, since Confirm inserts or updates it | `internal/store/store.go:1102-1106`, `internal/store/store.go:1121-1122`, `internal/gateway/admin.go:262-263`, `internal/store/store.go:770-862` |
 
-The schema allows only these four states (`internal/store/store.go:26`). Expiry happens when a request reads the row; we haven't found a background job that expires enrollments.
+The schema allows only these four states (`internal/store/store.go:26`). Expiry happens when a request reads the row. `StartEnrollmentPrune` deletes a row that brought no box a day after `expires_at`, so a poll that late gets 404, and cuts the card of a confirmed one to its hardware ([ADR 0110](../adr/0110-what-the-gateway-stores-has-a-size.md)).
 
 ## Re-enrollment with proof of possession
 
@@ -319,7 +319,7 @@ The owner of a box can invite somebody without the operator ([ADR 0086](../adr/0
 |---|---|---|
 | Made by | `POST /api/boxes/{name}/invites` with the box's owner key | `ct-gateway admin invite NOTE` |
 | How many | 3 places for a box that has answered a call for another key. An open invite takes one, and so does the box it brought until that box answers its first call for another key. All owners' invites together bring at most 50 boxes in 24 hours | as many as the operator makes |
-| Starts | 10 enrollments a minute and 40 in 24 hours with one invite | no limit |
+| Starts | 10 enrollments a minute and 40 in 24 hours with one invite | the same |
 | Works for | 30 days, while the box that made it and its owner key are in force | until it is used |
 | Who invited | the invite says: Confirm refers the new box to the inviter, whatever `referred_by` the page sent | the `?ref` of the link, which the page sends as `referred_by` |
 | For a taken name | it stays open and counts as no invite, so the box and its owner key have to be enabled, and the owner key's limit of 5 starts a minute and 20 in 24 hours holds. The box keeps who invited it first | it is used up, and lets a disabled box or a box with a disabled owner key enroll again |
@@ -335,11 +335,12 @@ The link an owner sends is `<gateway>/?ref=<box>#invite=<code>`. A browser keeps
 | Start or Confirm with an owner's invite that was taken back, is void, is past its days, or whose box or owner key is out of force | 403 at start, 409 at Confirm: `this invite has ended` | `internal/gateway/invites.go` |
 | Start or Confirm with an owner's invite while `owner-invites` is 0 | 403 at start, 409 at Confirm: `invites from owners are off on this gateway for now` | `internal/gateway/invites.go` |
 | Start or Confirm of a new box with an owner's invite once such invites brought 50 boxes in 24 hours | 403 at start, 409 at Confirm: `try this one again tomorrow`. The invite stays open | `internal/gateway/invites.go`, `internal/store/invites.go` |
-| More than 10 starts a minute or 40 in 24 hours with one owner's invite | 429 `too many tries with this invite` with `Retry-After` | `internal/gateway/enroll.go` |
+| More than 10 starts a minute or 40 in 24 hours with one invite | 429 `too many tries with this invite` with `Retry-After` | `internal/gateway/enroll.go` |
 | Start with empty invite and a new box name | 403 `invalid invite: an invite code is required for a new box` | `internal/gateway/enroll.go` |
 | Start with empty invite and a wrong or disabled owner key | 403 `invalid owner key` | `internal/gateway/enroll.go` |
 | Start, redeem or Confirm with empty invite on a disabled box | 403 `box is disabled` | `internal/gateway/enroll.go`, `internal/store/store.go` |
 | Start with empty invite above the per-owner-key limit (5/min or 20/24h) or per-address failed limit (20/min) | 429 with `Retry-After: 60` | `internal/gateway/enroll.go` |
+| Start or redeem while the gateway's volume is short of space | 507 `this gateway is short of disk space` with `Retry-After`. Such a start uses up none of the starts of its invite or owner key, and the code of a redeem stays open, so the same command works once there is room | `internal/gateway/disk_reserve.go` |
 | Redeem after the 10 minutes | 410 `enrollment code expired` | `internal/gateway/enroll.go:413-415` |
 | Redeem of a code another agent redeemed | 409 `enrollment code already used` | `internal/gateway/enroll.go:416-418` |
 | Redeem of a taken name with no proof | 409 `box name is taken: enroll it again with its owner key, or from the agent that holds its box token; ...` | `internal/gateway/enroll.go:127-131`, `internal/gateway/enroll.go:443-445` |

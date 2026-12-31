@@ -245,6 +245,8 @@ func serve(ctx context.Context, args []string) error {
 	gw.StartScores(ctx)
 	// The text of showcase entries that went away 30 days ago is cleared now and once a day.
 	gw.StartEntryPrune(ctx)
+	// What an enrollment that ended a day ago said of its computer goes now and once a day.
+	gw.StartEnrollmentPrune(ctx)
 	// The steward's desk: mails for what waits, and an end to what Undo no longer needs.
 	gw.StartSteward(ctx)
 	errc := make(chan error, 2)

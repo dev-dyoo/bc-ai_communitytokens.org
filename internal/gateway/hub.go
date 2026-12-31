@@ -112,11 +112,12 @@ type Hub struct {
 }
 
 type boxState struct {
-	conn   *agentConn // nil while offline
-	card   *proto.Card
-	cardAt time.Time // when card last replaced the box's card
-	lane             // the calls, which take the box's slots
-	reads  lane      // the reads of its video jobs, which have places of their own (ADR 0111)
+	conn    *agentConn // nil while offline
+	card    *proto.Card
+	cardAt  time.Time // when card last replaced the box's card
+	cardCut string    // what the bounds cut from it, so the journal says so once (boundCard)
+	lane              // the calls, which take the box's slots
+	reads   lane      // the reads of its video jobs, which have places of their own (ADR 0111)
 	// paused is whether the box last said that it is paused. It outlives the connection, so a box that
 	// drains, restarts and connects again has resumed (Hub.resumeIf).
 	paused bool
@@ -356,19 +357,22 @@ func (h *Hub) snapshots(paused bool) []boxSnapshot {
 	return out
 }
 
-// setCard makes c box's card, in the hub and in the database, with its hardware figures held to
-// what a computer can have (plausibleHardware). The hello that opens a connection always sets the
+// setCard makes c box's card, in the hub and in the database, held to the gateway's bounds (boundCard)
+// and its hardware figures to what a computer can have (plausibleHardware). The hello that opens a connection always sets the
 // card (opening is true); a later hello sets it only CardEvery or more after the box's card was
 // last set, and is dropped otherwise, so an agent cannot keep the one database connection busy
 // writing cards. The box's sharing hours come from its avail frames alone (setAvail), so a later hello
-// leaves those on the card as they are.
+// leaves those on the card as they are, and hours that it carries itself take no room on it.
 func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bool) {
-	card := *c
+	given := *c
+	if !opening {
+		given.Schedule = nil
+	}
+	card, cut := boundCard(given)
 	card.Hardware = plausibleHardware(card.Hardware)
 	if card.Slots < 1 || card.Slots > h.Slots {
 		card.Slots = 0
 	}
-	card.Capabilities = proto.NormalizeCapabilities(card.Capabilities)
 	now := h.now()
 	h.mu.Lock()
 	b := h.box(box)
@@ -376,14 +380,15 @@ func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bo
 		h.mu.Unlock()
 		return
 	}
-	if !opening {
-		card.Schedule = nil
-		if b.card != nil {
-			card.Schedule = b.card.Schedule
-		}
+	if !opening && b.card != nil {
+		card.Schedule = b.card.Schedule
 	}
-	b.card, b.cardAt = &card, now
+	news := cut != "" && cut != b.cardCut
+	b.card, b.cardAt, b.cardCut = &card, now, cut
 	h.mu.Unlock()
+	if news {
+		h.logf("box %s: its card is past the gateway's bounds: %s", box, cut)
+	}
 	if err := h.saveCard(ctx, box, &card); err != nil {
 		log.Printf("box %s: saving card: %v", box, err)
 		return
@@ -619,6 +624,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		_ = ac.ws.Close(websocket.StatusPolicyViolation, "expected hello with a card")
 		return
 	}
+	hello.Card.AgentVersion = store.FirstRunes(hello.Card.AgentVersion, maxCardText) // a refusal logs it
 	notice, closeReason, unsupported := h.evaluateAgentVersion(hello.Card.AgentVersion)
 	if unsupported {
 		if versionAtLeast(hello.Card.AgentVersion, noticeFrameSince) && notice != nil {
