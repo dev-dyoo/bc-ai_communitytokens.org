@@ -758,6 +758,11 @@ window.CTPresence = (function () {
     const first = [...row.childNodes];
     const go = row.querySelector("button");
     let drawn = "";
+    const hold = () => { // the line takes the focus from a button that waits or goes, and gives it up for good
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      row.addEventListener("blur", () => row.removeAttribute("tabindex"), { once: true });
+    };
     const drawRow = () => {
       const { box } = how();
       const v = box && load().boxes.has(box) ? view() : null;
@@ -770,10 +775,9 @@ window.CTPresence = (function () {
       row.replaceChildren(...(v ? [picture(v.look, 24), el("span", "", v.title + ". To change it, press this picture ",
         el("span", "by-clock", "beside the clock."), el("span", "by-foot", "at the foot of the screen."))] : first));
       if (held) {
-        row.focus({ preventScroll: true });
+        hold();
       }
     };
-    row.tabIndex = -1;
     go.addEventListener("click", async () => {
       const { box, key, say, opens } = how();
       if (!key) {
@@ -782,7 +786,7 @@ window.CTPresence = (function () {
       }
       go.disabled = true;
       say("Going online.");
-      row.focus({ preventScroll: true }); // the button waits, and goes
+      hold();
       const r = await start(box, key);
       go.disabled = false;
       say(r.words, !r.ok);
