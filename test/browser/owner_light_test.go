@@ -636,8 +636,8 @@ func TestOwnerLightOldPage(t *testing.T) {
 	p.goesOnline("alice", alice)
 	p.adds("bob", bob)
 	p.lit("beside both", "online: You are online, as the owner of alice and bob")
-	const passes = `Object.values(JSON.parse(localStorage.getItem("ct.presence.v1") || localStorage.getItem("ct.presence.kept.v1")).boxes).map((v) => v.pass)`
-	before := eval[[]string](p, "the passes", passes)
+	const inStore = `Object.values(JSON.parse(localStorage.getItem("ct.presence.v1") || localStorage.getItem("ct.presence.kept.v1")).boxes).map((v) => v.pass)`
+	before := eval[[]string](p, "the passes", inStore)
 	eval[string](old, "an old page looks", `(window.__found = [], window.addEventListener("storage", (ev) => { if (ev.key === "ct.presence.v1" && ev.newValue) window.__found.push(ev.newValue); }), "")`)
 	p.chooses("offline")
 	p.wait("offline", lightWindow+`.startsWith("You are offline | Others see")`, 5*time.Second)
