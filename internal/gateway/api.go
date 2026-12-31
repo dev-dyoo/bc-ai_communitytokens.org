@@ -51,6 +51,7 @@ const (
 	ledgerTTL          = 2 * time.Second // the ledger's totals are read at most once in this time
 
 	settingKeysPaused     = "keys_paused"           // "1" while admin pause-keys is on
+	settingRequireVouch   = "require_vouch"         // "1" while admin require-vouch is on (Proxy.vouchRequired)
 	settingToolsPaused    = "tools_paused"          // "1" while admin pause-tools is on
 	settingKeyRate        = "key_rate"              // keys per address per hour, set by admin key-rate
 	settingMaxTokens      = "max_tokens"            // the answer cap, set by admin max-tokens (Proxy.maxTokens)

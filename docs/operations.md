@@ -557,6 +557,37 @@ still enroll. To undo it:
 deploy/admin.sh pause-keys off
 ```
 
+**Serve vouched keys alone**, when the calls come from many keys and the steps
+above are too slow (ADR 0108):
+
+```
+deploy/admin.sh require-vouch on
+```
+
+- Within 2 seconds every box and shared browser tab refuses a key without a
+  vouch with 403, at its own address and through the pool. The message says that
+  the gateway takes vouched keys and box owners only for now, and how to get a
+  vouch.
+- Vouched keys and the owner keys of enabled boxes keep working. Calls already
+  running or waiting in a box's queue finish.
+- Everybody else is shut out: visitors who chat with the messenger's 24-hour
+  keys, and apps whose key has no vouch. `deploy/admin.sh vouch key LABEL` lets
+  one key in.
+- A key without a vouch cannot fetch a video that it asked for before. After
+  `off` it can again, for up to 2 hours from when it asked.
+- A box's card still shows what its producer chose, and the pages still offer
+  the free chat, which then shows the message.
+- It works on one gateway. Run it with `--target frankfurt` and
+  `--target singapore` too when the calls go there.
+
+It stays on until you turn it off, over a restart too:
+
+```
+deploy/admin.sh require-vouch off
+```
+
+Each box then takes the keys its producer chose, within 2 seconds.
+
 **What a producer can do.** With `--vouched-only`, a box refuses consumer keys
 without a vouch with 403, and the pool sends it none of their calls. Vouched
 keys and the owner keys of enabled boxes still pass. Stop the open run first,
@@ -579,7 +610,7 @@ asks, and Enter saves the first model alone.
 same way.
 
 **Afterwards**, count the ledger again. When the flood is over, undo
-`pause-keys` and `rate-limit`.
+`require-vouch`, `pause-keys` and `rate-limit`.
 
 ## The showcase queue
 

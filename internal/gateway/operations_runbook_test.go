@@ -57,7 +57,7 @@ func TestOperationsRunbooks(t *testing.T) {
 		},
 		"A key that floods the boxes": {
 			"/api/ledger", "deploy/admin.sh top-keys", "deploy/admin.sh key-info", "deploy/admin.sh disable-key", "deploy/admin.sh enable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
-			"deploy/admin.sh pause-keys off", "--vouched-only",
+			"deploy/admin.sh pause-keys off", "deploy/admin.sh require-vouch on", "deploy/admin.sh require-vouch off", "--vouched-only",
 		},
 		"Reading and enabling keys": {
 			"deploy/admin.sh key-info ID", "deploy/admin.sh top-keys [DAYS]", "deploy/admin.sh disable-key ID", "deploy/admin.sh enable-key ID", "rotate-owner-key",

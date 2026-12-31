@@ -772,6 +772,20 @@ func (g *Gateway) recheckBrowserNode(ctx context.Context, node *browserNode) (vo
 	return vouchers, status
 }
 
+// mayCallTab reports whether the caller may call a browser tab, and answers the call when not. A
+// tab takes any key until admin require-vouch is on, when it takes the keys a box does.
+func (g *Gateway) mayCallTab(ctx context.Context, w http.ResponseWriter, ca *callerAccess) bool {
+	ok, err := ca.mayCall(ctx, "", false)
+	if err != nil {
+		internalError(w, "browser node caller vouch", err)
+		return false
+	}
+	if !ok {
+		writeError(w, http.StatusForbidden, ca.refusal())
+	}
+	return ok
+}
+
 // proxyBrowserNodeChat relays an explicit opt-in OpenAI-compatible chat completion to one live
 // vouched browser node. It never intercepts default box routing and enforces slots=1 + live vouch
 // revocation checks before forwarding.
@@ -812,6 +826,9 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 	g.browserNodes.mu.Unlock()
 	if node == nil {
 		writeError(w, http.StatusNotFound, "browser node is not online")
+		return
+	}
+	if !g.mayCallTab(sctx, w, g.proxy.accessOf(callerKey)) {
 		return
 	}
 
