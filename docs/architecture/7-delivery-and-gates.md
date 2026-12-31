@@ -98,7 +98,7 @@ Production comes from commits on `origin/main` with a green `ci-status`. The `de
 
 `check.sh` holds the logic of every check. The git hooks, both workflows, `test.sh` and the Stop hook call its stages by name and add none of their own (`check.sh:2`, `check.sh:9-10`, `.github/workflows/ci.yml:1-4`, `test.sh:7`). Before every stage but `changed-gates`, it switches to the Go toolchain `go.mod` pins and refuses any other; `changed-gates` reads git only and runs first, so CI's `changes` job needs no Go toolchain (`check.sh:195-206`, `check.sh:1060`, `check.sh:1042-1048`, `check.sh:1038`).
 
-With no argument, `./check.sh` installs the pinned tools one at a time, runs the seven default stages in parallel, prints `PASS` or `FAIL` for each, and ends with `check.sh: 7 stages passed in N s (budget 60 s)`, or with `check.sh: failed: <stages>` and exit 1 (`check.sh:83`, `check.sh:993-1031`). The `budget` stage is the one that fails a warm run over the budget: 60 seconds on the laptop, or the number of seconds `CHECK_BUDGET_SECONDS` names, which the nightly workflow sets to 120 for its slower 2-vCPU runner (`check.sh:39-43`, `check.sh:91`, `check.sh:624-645`).
+With no argument, `./check.sh` installs the pinned tools one at a time, runs the seven default stages in parallel, prints `PASS` or `FAIL` for each, and ends with `check.sh: 7 stages passed in N s (budget 60 s)`, or with `check.sh: failed: <stages>` and exit 1 (`check.sh:83`, `check.sh:993-1031`). The `budget` stage is the one that fails a warm run over the budget: 60 seconds on the laptop, or the number of seconds `CHECK_BUDGET_SECONDS` names, which the nightly workflow sets to 600 for its slower runner (`check.sh:39-43`, `check.sh:91`, `check.sh:624-645`).
 
 ### The seven default stages
 
@@ -128,12 +128,12 @@ Tests that need a flag skip without it, and `check.sh` unsets all three flags at
 | browser | headless Chrome tests in `./test/browser/`, inside the sandbox | `test.sh` | `check.sh:728-732` |
 | engine | needs Ollama 0.40.21 or later at `127.0.0.1:11434`; at least one `TestEndToEndOllama` subtest must pass; runs outside the sandbox on purpose | `test.sh` | `check.sh:92-94`, `check.sh:734-764` |
 | fuzz | every `Fuzz` target, nine today (three each in `internal/proto` and `internal/gateway`, two in `internal/plugin`, one in `internal/fetch`), for `FUZZTIME` each (20 s by default) | nightly (60 s), `test.sh` | `check.sh:766-779`, `internal/*/fuzz_test.go` |
-| soak | the gateway package's tests 20 times with `-race -shuffle=on`, 25-minute limit | nightly, `test.sh` | `check.sh:781-784` |
+| soak | the gateway package's tests 20 times (`SOAK_COUNT`) with `-race -shuffle=on`, 25-minute limit | nightly, `test.sh` | `check.sh:781-784` |
 | secrets-history | gitleaks over every branch and tag the clone holds | nightly | `check.sh:572-579` |
 | vulns-binary | builds each main package for the four targets and runs `govulncheck -mode=binary` on each binary | nightly | `check.sh:789-821` |
 | smoke | the live site: `GET /` answers 200, the certificate stays valid more than 14 days, `GET /api/boxes` answers a JSON array, `GET /dashboard` answers 200 | nightly | `check.sh:95-96`, `check.sh:850-888` |
-| repo-settings | `scripts/repo-settings.sh check`: 17 GitHub settings against their wanted values | nightly | `check.sh:892-906`, `scripts/repo-settings.sh:36-52` |
-| budget | runs `./check.sh default` twice; fails when the second run fails or takes over the budget, 60 s by default | by hand at 60 s; nightly at 120 s | `check.sh:39-43`, `check.sh:91`, `check.sh:624-645` |
+| repo-settings | `scripts/repo-settings.sh check`: 17 GitHub settings against their wanted values | by hand each week, with an owner's `gh` login | `check.sh:892-906`, `scripts/repo-settings.sh:36-52` |
+| budget | runs `./check.sh default` twice; fails when the second run fails or takes over the budget, 60 s by default | by hand at 60 s; nightly at 600 s | `check.sh:39-43`, `check.sh:91`, `check.sh:624-645` |
 | setup | sets `core.hooksPath` to `.githooks` and installs the five pinned tools | once per worktree | `check.sh:86`, `check.sh:698-702` |
 
 The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`, `go.mod`, `internal/agent/agent.go` (its `Version` line is read by `scripts/build.sh` and `deploy/deploy.sh`) and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and `testdata/secrets/`, with `LICENSE`, `web/vendor/`, `web/fonts/` and `web/chat/fonts/`, which are the files a `scripts/test/*.sh` tests or reads (`check.sh:97-101`). A change to one makes CI run `selftest`.
@@ -169,7 +169,7 @@ Work reaches `main` through a pull request that one maintainer approves; the gat
 | A change to a gate file or to `internal/gateway/hub.go`, `proxy.go` or `enroll.go` gets a fresh agent, with no part in the change, to run the new tests on the base and on the head | the template's Verify it yourself section | `.github/pull_request_template.md:26-28` |
 | The pull request merges, with a squash merge or a merge commit, once `ci-status` is green on the head commit, one maintainer approves and the review threads are resolved | the `main` ruleset, in which repository administrators hold bypass authority | `docs/operations.md:17-19`, `docs/repo-settings.md:38` |
 | Agents are denied `gh pr merge` | guard rule H2: the pair is off the guard's list | `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
-| Squash merges (with the pull request's title and body) and merge commits; rebase merges are off; the branch is deleted on merge; auto-merge is off | repository settings, compared every night | `scripts/repo-settings.sh:36-42`, `.github/workflows/nightly.yml:210-222` |
+| Squash merges (with the pull request's title and body) and merge commits; rebase merges are off; the branch is deleted on merge; auto-merge is off | repository settings, compared by hand each week | `scripts/repo-settings.sh:36-42` |
 | Lowering the coverage floor needs an ADR | written rule | `docs/operations.md:37`, `scripts/coverage-floor:1-5` |
 
 ## The release gate in deploy.sh
@@ -255,19 +255,17 @@ flowchart LR
   cron["Schedule 17 10 * * *<br/>10:17 UTC, or by hand"]
 
   subgraph nightly ["Actions workflow nightly"]
-    soak["soak<br/>gateway tests 20 times"]
+    soak["soak<br/>gateway tests 20 times, in five parts"]
     fuzz["fuzz<br/>60 s a target"]
     vulnsbin["vulns-binary<br/>govulncheck on built binaries"]
     sechist["secrets-history<br/>every branch and tag"]
     selftestn["selftest<br/>the ten gate tests"]
-    budget["budget<br/>warm default run, 120 s"]
+    budget["budget<br/>warm default run, 600 s"]
     smoke["smoke<br/>read-only probes"]
-    reposet["repo-settings<br/>17 settings against wanted values"]
     smokeissue["smoke-issue<br/>runs when smoke fails"]
   end
 
   live["https://communitytokens.org"]
-  restapi["GitHub REST API"]
   issue[("Issue: Nightly smoke failed")]
   inputs[("Artifact fuzz-inputs, kept 14 days")]
 
@@ -278,32 +276,29 @@ flowchart LR
   cron --> selftestn
   cron --> budget
   cron --> smoke
-  cron --> reposet
   smoke -->|"GET /, /api/boxes, /dashboard and a TLS handshake"| live
   smoke -->|"last 40 lines on failure"| smokeissue
   smokeissue -->|"comment, or open the issue"| issue
-  reposet -->|"GET with the workflow token"| restapi
   fuzz -->|"failing inputs"| inputs
 
   classDef ext fill:#e8e8e8,stroke:#6b6b6b,color:#1c1c1c
   classDef store fill:#f3ead8,stroke:#9a7b3c,color:#1c1c1c
-  class cron,soak,fuzz,vulnsbin,sechist,selftestn,budget,smoke,reposet,smokeissue,live,restapi ext
+  class cron,soak,fuzz,vulnsbin,sechist,selftestn,budget,smoke,smokeissue,live ext
   class issue,inputs store
 ```
 
-`.github/workflows/nightly.yml` runs at 10:17 UTC every day (cron `17 10 * * *`) and by hand. Its token reads contents only. `smoke-issue` sets a permissions block of its own that names `issues: write` alone and replaces the workflow's for that job, and the job checks out nothing. Runs share one concurrency group per ref, and a new run waits for the one in progress (`.github/workflows/nightly.yml:18-29`, `.github/workflows/nightly.yml:224-233`). Line references in this table are to `.github/workflows/nightly.yml`.
+`.github/workflows/nightly.yml` runs at 10:17 UTC every day (cron `17 10 * * *`) and by hand. Its token reads contents only. `smoke-issue` sets a permissions block of its own that names `issues: write` alone and replaces the workflow's for that job, and the job checks out nothing. Runs share one concurrency group per ref, and a new run waits for the one in progress (`.github/workflows/nightly.yml:20-31`, `.github/workflows/nightly.yml:213-222`). Line references in this table are to `.github/workflows/nightly.yml`.
 
 | Job | Needs | Time limit | Runs | Line |
 |---|---|---|---|---|
-| soak | | 30 min | `./check.sh soak` | `nightly.yml:36-52` |
-| fuzz | | 30 min | `./check.sh fuzz` with `FUZZTIME=60s`; on failure uploads `**/testdata/fuzz/**` as the artifact `fuzz-inputs`, kept 14 days | `nightly.yml:54-82` |
-| vulns-binary | | 15 min | `./check.sh vulns-binary` | `nightly.yml:84-100` |
-| secrets-history | | 5 min | `./check.sh secrets-history` on the full history | `nightly.yml:102-119` |
-| selftest | | 20 min | `./check.sh selftest`, every night whatever changed | `nightly.yml:121-138` |
-| budget | | 15 min | `./check.sh budget` with `CHECK_BUDGET_SECONDS=120`: the default stages twice, and the warm run must finish within 120 s on the 2-vCPU runner (the laptop's target is 60 s). It stays off `ci-status`, since a timing on shared runners could refuse a commit for good and each run bills about four minutes of the Free plan's allowance. A failure means running `./check.sh budget` on the laptop and pasting its lines in the pull request that fixes the cause | `nightly.yml:140-170` |
-| smoke | | 5 min (step 3 min) | `./check.sh smoke`; on failure the last 40 lines become the job's output | `nightly.yml:172-201` |
-| repo-settings | | 5 min | `./check.sh repo-settings` with the workflow token and `REPO_SETTINGS_ALLOW_UNREADABLE=1`, so a setting the token cannot read passes when nothing readable has drifted | `nightly.yml:210-222`, `check.sh:892-906` |
-| smoke-issue | smoke | 3 min | when smoke fails, comments on the open issue titled "Nightly smoke failed" or opens it; checks out and runs no repository code | `nightly.yml:224-253` |
+| soak (five parts) | | 30 min each | `./check.sh soak` with `SOAK_COUNT=4`, so the parts make 20 rounds; a part that fails leaves the others running | `nightly.yml:40-61` |
+| fuzz | | 30 min | `./check.sh fuzz` with `FUZZTIME=60s`; on failure uploads `**/testdata/fuzz/**` as the artifact `fuzz-inputs`, kept 14 days | `nightly.yml:64-92` |
+| vulns-binary | | 15 min | `./check.sh vulns-binary` | `nightly.yml:94-110` |
+| secrets-history | | 5 min | `./check.sh secrets-history` on the full history | `nightly.yml:112-129` |
+| selftest | | 20 min | `./check.sh selftest`, every night whatever changed | `nightly.yml:131-148` |
+| budget | | 30 min | `./check.sh budget` with `CHECK_BUDGET_SECONDS=600`: the default stages twice, and the warm run must finish within 600 s on the slower runner (the laptop's target is 60 s). It stays off `ci-status`, since a timing on shared runners could refuse a commit for good. A failure means running `./check.sh budget` on the laptop and pasting its lines in the pull request that fixes the cause | `nightly.yml:150-180` |
+| smoke | | 5 min (step 3 min) | `./check.sh smoke`; on failure the last 40 lines become the job's output | `nightly.yml:182-211` |
+| smoke-issue | smoke | 3 min | when smoke fails, comments on the open issue titled "Nightly smoke failed" or opens it; checks out and runs no repository code | `nightly.yml:213-242` |
 
 ## Pinned tools
 
@@ -321,7 +316,7 @@ A row in `scripts/tools.lock` is the only way a tool binary reaches a gate (`scr
 | Caddy on the host | 2.11.9, linux-arm64 and linux-amd64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh` |
 | actions/checkout | v7.0.1 | both workflows, by 40-character SHA | the lint stage refuses an unpinned or third-party action, and the repository setting requires SHA pinning | `.github/workflows/ci.yml:56`, `check.sh:433-469`, `scripts/repo-settings.sh:44` |
 | actions/cache | v6.1.0 | both workflows, by SHA | same | `.github/workflows/ci.yml:82` |
-| actions/upload-artifact | v7.0.2 | `nightly.yml`, by SHA | same | `.github/workflows/nightly.yml:77` |
+| actions/upload-artifact | v7.0.2 | `nightly.yml`, by SHA | same | `.github/workflows/nightly.yml:87` |
 
 Dependabot proposes Go module updates (root and `tools`) and GitHub Actions updates every Monday at 06:00 America/Vancouver, once a release is 14 days old; security updates skip the wait. Minor and patch updates arrive grouped, each major alone, at most three open pull requests per ecosystem (`.github/dependabot.yml:1-43`). The binaries in `scripts/tools.lock` stay outside Dependabot and move by hand (`.github/dependabot.yml:5-6`). ADR 0006 sets the same 14-day wait for them; we haven't found code that checks a release's age (`docs/adr/0006-gates-and-the-free-plan.md:41-43`).
 
@@ -351,7 +346,6 @@ The tables above describe the code. These documents read differently in places.
 |---|---|---|---|
 | `docs/definition-of-done.md:24` | the gate refuses a dirty tree, an unpushed commit, and a missing or unsuccessful `ci-status` | it also refuses while any workflow run on the commit is queued or in progress | `deploy/deploy.sh:240-253` |
 | `deploy/deploy.sh:15-16` | `ci-status` passes only when every gate job passed | it also passes with `selftest` skipped when no gate file changed | `.github/workflows/ci.yml:218-236` |
-| `docs/adr/0006-gates-and-the-free-plan.md:67-69` | the nightly runs soak, fuzz, vulns-binary, secrets-history, selftest, budget and smoke | it also runs `repo-settings` | `.github/workflows/nightly.yml:210-222` |
 | `CLAUDE.md:50-51` | workflow runs are Sev's | the guard allows agents `gh run rerun` and denies `gh workflow run` | `tools/cmd/guard/tables.go:216`, `tools/cmd/guard/tables.go:219`, `tools/cmd/guard/gh.go:56-58` |
 
 ## Source of truth

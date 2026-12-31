@@ -1,14 +1,16 @@
 # Nightly: the slow and outward-facing check.sh stages that the per-push CI
-# leaves out. soak repeats the gateway tests under the race detector, fuzz
-# runs each Fuzz target for 60 s, vulns-binary runs govulncheck in binary mode
-# on every main package built for each target, secrets-history scans every
-# branch and tag (CI scans only what the pushed commit reaches), selftest runs
-# scripts/test/*.sh (CI runs it only when a gate file changes), budget runs
-# the default stages twice and fails when the warm run takes longer than 60 s,
-# smoke probes the live site read-only, and repo-settings compares the
-# repository's settings with scripts/repo-settings.sh. When smoke fails, the smoke-issue job opens
-# an issue, or comments on the open one with the same title; it is the only
-# job that may write issues, and it runs no repository code. GitHub mails
+# leaves out. soak repeats the gateway tests under the race detector, 20
+# rounds in five parallel parts, fuzz runs each Fuzz target for 60 s,
+# vulns-binary runs govulncheck in binary mode on every main package built for
+# each target, secrets-history scans every branch and tag (CI scans only what
+# the pushed commit reaches), selftest runs scripts/test/*.sh (CI runs it only
+# when a gate file changes), budget runs the default stages twice and fails
+# when the warm run takes longer than 600 s, and smoke probes the live site
+# read-only. The comparison of the repository's settings (./check.sh
+# repo-settings) runs on an owner's laptop, since a workflow's token can read
+# none of them (docs/repo-settings.md). When smoke fails, the smoke-issue job
+# opens an issue, or comments on the open one with the same title; it is the
+# only job that may write issues, and it runs no repository code. GitHub mails
 # scheduled-run failures to whoever last edited the cron line.
 #
 # Steps run under bash (so actionlint runs shellcheck on them) and call
@@ -33,9 +35,15 @@ defaults:
     shell: bash
 
 jobs:
+  # soak: 20 rounds in all. One round takes over 3 minutes on this runner, so
+  # five parts of 4 share them; each part shuffles its own order.
   soak:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,7 +56,9 @@ jobs:
             ~/.cache/go-build
           key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
-      - name: soak (race, -count=20)
+      - name: soak (race, 4 of the 20 rounds)
+        env:
+          SOAK_COUNT: "4"
         run: env --default-signal=PIPE ./check.sh soak
 
   fuzz:
@@ -139,16 +149,16 @@ jobs:
 
   # budget: ./check.sh budget runs the default stages twice on this runner and
   # fails when the second, warm run takes longer than the budget. The 60 s
-  # target is for the laptop; this 2-vCPU runner is slower, so CI enforces
-  # 120 s and prints the measured time. The job runs once a night and stays off
-  # the push path: a timing on shared runners can fail a commit for good (a
-  # failed ci-status attempt refuses its commit), and each run costs about four
-  # minutes of the Free plan's allowance. A failure here means: run
-  # ./check.sh budget on the laptop and paste its lines in the pull request
-  # that fixes the cause.
+  # target is for the laptop; this runner is slower, so CI enforces 600 s and
+  # prints the measured time. The first run fills the caches and has taken
+  # 885 s with none, so the job's limit leaves room for both. The job runs once
+  # a night and stays off the push path: a timing on shared runners can fail a
+  # commit for good (a failed ci-status attempt refuses its commit). A failure
+  # here means: run ./check.sh budget on the laptop and paste its lines in the
+  # pull request that fixes the cause.
   budget:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,9 +174,9 @@ jobs:
             ~/.cache/golangci-lint
           key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
-      - name: budget (the warm default run within 120 s on this runner)
+      - name: budget (the warm default run within 600 s on this runner)
         env:
-          CHECK_BUDGET_SECONDS: "120"
+          CHECK_BUDGET_SECONDS: "600"
         run: env --default-signal=PIPE ./check.sh budget
 
   smoke:
@@ -199,27 +209,6 @@ jobs:
             tail -n 40 "${RUNNER_TEMP}/smoke.log" || true
             echo "${delimiter}"
           } >>"${GITHUB_OUTPUT}"
-
-  # repo-settings: the repository's merge, Actions and Dependabot settings
-  # against scripts/repo-settings.sh's wanted values. Drift fails the job. The
-  # default GITHUB_TOKEN has no administration permission, so it is expected to
-  # get HTTP 403 on the Actions, Dependabot and immutable-release endpoints; the
-  # stage then prints that limitation and passes only when nothing it could
-  # read has drifted (docs/repo-settings.md). No secret is added; a token that
-  # can read them waits for the Team plan.
-  repo-settings:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: repository settings against the wanted values
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          REPO_SETTINGS_ALLOW_UNREADABLE: "1"
-        run: env --default-signal=PIPE ./check.sh repo-settings
 
   # smoke-issue: the only job with issues: write. It checks out nothing,
   # restores no cache and runs no repository code; the smoke output reaches it
