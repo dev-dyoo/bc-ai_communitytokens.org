@@ -71,6 +71,6 @@ agent, which listens on no port (ADR 0002).
   the producer chose ahead. A pause comes at any moment, and #260 asks that
   the calls finish. `ct-agent stop` and Ctrl-C are there for a producer who
   needs the computer sooner.
-- **A pause with an end, such as `pause 2h`.** Nobody has asked for one, and
-  the weekly hours cover regular breaks. The frame has a field for the time,
-  so it can follow.
+- **A pause with an end, such as `pause --for 20m`.** #298 asks for one, and
+  it stays with that issue. The weekly hours cover regular breaks. The frame
+  has a field for the time, so it can follow.
