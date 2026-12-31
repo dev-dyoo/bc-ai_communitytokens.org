@@ -221,7 +221,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.BoolVar(allowTools, "allow-tools", false, "allow client-side OpenAI tool-calling fields (tools, tool_choice, functions, function_call); off by default")
 		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions,videos, or all)")
 		fs.StringVar(online, "online", "", "the box's weekly sharing `hours` on this computer's clock, such as \""+schedule.Example+"\"; "+
-			"outside them it takes no calls, its public card in the API holds them, and 24/7 clears them")
+			"outside them it takes no calls, its public card in the API holds them and the time zone, and 24/7 clears them")
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
 	}
 	tokenStdin, tokenFD, noSaveToken := new(bool), new(int), new(bool)
@@ -356,11 +356,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return usageError(epErr.Error())
 	}
 	if onlineSet {
-		hours, err := schedule.Parse(*online)
-		if err != nil {
+		if _, err := schedule.Parse(*online); err != nil {
 			return usageError("--online: " + err.Error())
 		}
-		*online = hours.String()
 	}
 	msg := ""
 	switch {

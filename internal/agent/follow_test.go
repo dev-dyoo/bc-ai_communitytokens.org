@@ -512,6 +512,39 @@ func TestPauseUnloads(t *testing.T) {
 	}
 }
 
+// TestHoursBeginWhileAway: hours that begin while the agent is not connected count from the next
+// connection on: a call then has Ollama keep its model loaded again.
+func TestHoursBeginWhileAway(t *testing.T) {
+	h := startHours(t, nights, morning, func(e *Env) { e.KeepAlive = DefaultKeepAlive })
+	h.pass(time.Minute)
+	h.nextAvail()
+	h.clock.Advance(10 * time.Hour)
+	_ = h.c.ws.CloseNow()
+	h.c = h.gw.next(t)
+	h.wantServed("a call at 18:00", h.chat())
+	want := []map[string]any{{"model": small, "keep_alive": "30m0s"}}
+	if got := h.eng.waitGens(t, 1); !reflect.DeepEqual(got, want) {
+		t.Errorf("after the call: %v, want %v", got, want)
+	}
+}
+
+// TestHoursEndWhileAway: hours that end while the agent is not connected give the memory back once it
+// is connected again.
+func TestHoursEndWhileAway(t *testing.T) {
+	h := startHours(t, nights, morning, func(e *Env) {
+		e.KeepAlive, e.Preload = DefaultKeepAlive, true
+		e.WarmAfter = func(time.Duration) <-chan time.Time { return nil }
+	})
+	waitOut(t, h.out, big+": asked Ollama to load it ahead of calls")
+	h.clock.Advance(2 * time.Minute)
+	_ = h.c.ws.CloseNow()
+	h.c = h.gw.next(t)
+	want := []map[string]any{{"model": big, "keep_alive": "30m0s"}, {"model": big, "keep_alive": "0s"}}
+	if got := h.eng.waitGens(t, 2); !reflect.DeepEqual(got, want) {
+		t.Errorf("connected again after 08:00: %v, want %v", got, want)
+	}
+}
+
 // TestUnloadsOnlyItsOwn: a keep-alive that has run out leaves the model to whoever loaded it since,
 // such as the producer's own app.
 func TestUnloadsOnlyItsOwn(t *testing.T) {

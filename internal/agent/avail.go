@@ -36,12 +36,6 @@ type call struct {
 	jobRead bool // it reads a video job the box took, which a pause leaves alone
 }
 
-// isJobRead reports whether f reads a video job the box has taken: its status or its file.
-func isJobRead(f proto.Frame) bool {
-	_, _, ok := proto.ValidVideoJobPath(f.Path)
-	return ok && f.Method == http.MethodGet
-}
-
 // refusal is why a connection takes no new call.
 type refusal struct {
 	msg     string
@@ -51,12 +45,15 @@ type refusal struct {
 
 // answer refuses request id at now.
 func (no *refusal) answer(send func(proto.Frame) error, id uint64, now time.Time) {
-	wait := drainRetryAfter
-	if !no.drained {
+	var wait time.Duration
+	switch {
+	case no.drained:
+		wait = drainRetryAfter
+	case !no.until.IsZero():
 		wait = max(no.until.Sub(now), time.Second)
 	}
 	var header map[string]string
-	if no.drained || !no.until.IsZero() {
+	if wait > 0 {
 		header = map[string]string{"Retry-After": strconv.Itoa(int((wait + time.Second - 1) / time.Second))}
 	}
 	replyWith(send, id, http.StatusServiceUnavailable, no.msg, header)

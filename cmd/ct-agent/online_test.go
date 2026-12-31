@@ -9,23 +9,21 @@ import (
 	"testing"
 )
 
-// TestOnlineFlag: enroll and run hand --online to the agent, normalized; without it OnlineSet is off.
+// TestOnlineFlag: enroll and run hand --online to the agent as given; without it OnlineSet is off.
 func TestOnlineFlag(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config.json")
 	for _, args := range [][]string{{"run"}, {"enroll", "CODE"}} {
 		for _, online := range []string{"", "sa,su 00:00-24:00", "24/7"} {
 			seen := stubAgents(t, strings.NewReader(""))
 			full := append(append([]string{}, args...), "--config", config)
-			want := ""
 			if online != "" {
 				full = append(full, "--online", online)
-				want = strings.Replace(online, "sa,su", "Sa,Su", 1)
 			}
 			var out, errOut bytes.Buffer
 			if code := run(context.Background(), full, &out, &errOut); code != 0 {
 				t.Fatalf("%q: exit %d: %s", full, code, errOut.String())
 			}
-			if len(*seen) != 1 || (*seen)[0].Online != want || (*seen)[0].OnlineSet != (online != "") {
+			if len(*seen) != 1 || (*seen)[0].Online != online || (*seen)[0].OnlineSet != (online != "") {
 				t.Errorf("%q: the agent got %+v", full, *seen)
 			}
 		}

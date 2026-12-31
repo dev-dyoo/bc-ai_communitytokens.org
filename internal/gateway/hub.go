@@ -849,7 +849,7 @@ func (h *Hub) TryDo(ctx context.Context, box string, owner, stream bool, req pro
 }
 
 func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.Frame, wait bool) (*Stream, error) {
-	waited, err := h.acquire(ctx, box, slotAsk{owner: owner, wait: wait, jobRead: isJobRead(req)})
+	waited, err := h.acquire(ctx, box, slotAsk{owner: owner, wait: wait, jobRead: req.IsVideoJobRead()})
 	if err != nil {
 		return nil, err
 	}

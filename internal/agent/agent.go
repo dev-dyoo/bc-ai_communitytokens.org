@@ -2461,7 +2461,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		case "req":
 			rc, cancel := context.WithCancelCause(reqCtx)
 			rc, sendTimed, rec := timed(rc, send) // the end frame carries the engine's timing (timing.go)
-			c := &call{cancel: cancel, jobRead: isJobRead(f)}
+			c := &call{cancel: cancel, jobRead: f.IsVideoJobRead()}
 			if no := door.enter(f.ID, c); no != nil {
 				cancel(nil)
 				reqs.Add(1)
@@ -2675,7 +2675,7 @@ func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req pr
 		rl.chat(ctx, send, req)
 	case req.Method == http.MethodPost && (req.Path == "/v1/images/generations" || req.Path == "/v1/audio/speech" || req.Path == "/v1/videos"):
 		rl.jsonPost(ctx, send, req)
-	case req.Method == http.MethodGet && func() bool { _, _, ok := proto.ValidVideoJobPath(req.Path); return ok }():
+	case req.IsVideoJobRead():
 		rl.forwardMethod(ctx, send, req.ID, http.MethodGet, req.Path, "", nil, req.Path, "")
 	case req.Method == http.MethodPost && req.Path == "/v1/audio/transcriptions":
 		rl.transcription(ctx, send, req)

@@ -219,12 +219,6 @@ type slotAsk struct {
 	jobRead bool // a read of a video job, which a paused box still answers
 }
 
-// isJobRead reports whether req reads a video job the box has taken: its status or its file.
-func isJobRead(req proto.Frame) bool {
-	_, _, ok := proto.ValidVideoJobPath(req.Path)
-	return ok && req.Method == http.MethodGet
-}
-
 // setRetryAfter puts the whole seconds until a paused box is back on the answer to a call that ended
 // with err. It sets nothing for any other error, and when the box gave no time or that time has passed.
 func (p *Proxy) setRetryAfter(w http.ResponseWriter, err error) {

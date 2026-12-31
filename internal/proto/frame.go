@@ -133,6 +133,13 @@ func ValidVideoJobPath(path string) (jobID string, isContent, ok bool) {
 	return rest, false, true
 }
 
+// IsVideoJobRead reports whether f is a request that reads a video job the box has taken: its status
+// or its file. A paused box still answers one.
+func (f Frame) IsVideoJobRead() bool {
+	_, _, ok := ValidVideoJobPath(f.Path)
+	return ok && f.Method == http.MethodGet
+}
+
 func validVideoJobID(id string) bool {
 	if len(id) < 1 || len(id) > 128 {
 		return false

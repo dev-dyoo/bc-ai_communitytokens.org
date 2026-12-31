@@ -102,8 +102,9 @@ not know (`Hub.read`).
 - With an older gateway a paused box answers 503 itself, and its online
   hours include paused time until the gateway updates.
 - A schedule change takes up to 30 seconds to apply.
-- Anyone can read a box's hours in the public API, so they show when its
-  producer shares the computer.
+- Anyone can read a box's hours and time zone in the public API, so they
+  show when its producer shares the computer, and the zone's name tells the
+  region even when the producer declared no place.
 - A `ct-agent configure` from before this change drops the `online` field
   when it saves, so going back a version opens the box all day.
 - A gateway that crashes while a box is paused leaves the box's `last_seen`
