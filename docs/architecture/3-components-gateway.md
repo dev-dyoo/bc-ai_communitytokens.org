@@ -333,6 +333,7 @@ One SQLite file, `/var/lib/ct/ct.db`, created and migrated by `store.Open` (`cmd
 | `plugin_nodes` | plugin and node pair | `plugin`, `node` | admin `bind-plugin` and `unbind-plugin`; a new approval with new hosts clears a plugin's rows | permission chain | `internal/store/store.go:106-107`, `internal/store/tools.go:117` |
 | `tool_calls` | plugin tool call | `id`, `ts`, `node`, `tool`, `key_id`, `duration_ms`, `status` (`ok`, `tool_error`, `node_error`, `timeout` or `no_node`) | permission chain, after a passed call | admin `tool-calls` | `internal/store/store.go:108-112`, `internal/store/tools.go:186` |
 | `tool_refusals` | key and chain step | `key_id`, `step` (`vouch`, `rate`, `schema` or `nsfc`), `n`, `last_at` | permission chain, at a refusal | admin `tool-refusals` | `internal/store/store.go:113-115`, `internal/store/tools.go:213` |
+| `key_rate_limits` | key with its own call limits | `key_id`, `per_minute`, `per_day`, `until` (the end time), `set_at` | admin `rate-limit --key`, which also deletes the rows whose end time has passed | the proxy, with the rate-limit settings, at most once in 2 s; admin `rate-limit --show` (ADR 0048) | `internal/store/keylimits.go` |
 | `nsfc_refusals` | NSFC refusal | `key_id`, `at` | permission chain, at an NSFC refusal | the cool-down check (3 refusals in an hour) | `internal/store/store.go:116-119`, `internal/store/tools.go:213` |
 
 - The ledger holds counts and timings; prompt and answer text stay out of every table (`internal/gateway/proxy.go:464`).

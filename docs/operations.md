@@ -457,7 +457,31 @@ deploy/admin.sh rate-limit --clear
 - `/mcp` counts each key in its own window, 300 requests a minute, and this
   setting leaves it as it is.
 
-The decision is ADR 0039.
+One key can get its own limits for a while, for a batch job or an event,
+and the rest keep the gateway-wide ones:
+
+```
+deploy/admin.sh rate-limit --key ID PER_MIN PER_DAY --for DURATION
+deploy/admin.sh rate-limit --key ID --clear
+deploy/admin.sh rate-limit --show
+```
+
+- `ID` is the key's id or its ledger label. A label that several keys share is
+  refused, and the refusal names their ids. `PER_MIN` and `PER_DAY` take the
+  same ranges as above, and may sit above or below the gateway-wide pair.
+- `--for` is required: 1 minute to 30 days, written as `90m`, `12h` or `7d`.
+  From the end time on, the key gets the gateway-wide pair again. Running the
+  command again for the same key replaces its limits and end time.
+- `--key ID --clear` ends a key's own limits early.
+- A key's own limits apply within 2 seconds, like the gateway-wide pair, and
+  one count still covers every box and the unified address.
+- The calls count against their network address too, 6,000 a minute by default,
+  so a `PER_MIN` above that needs a higher `ip-rate` (ADR 0102).
+- `--show` prints the stored gateway-wide pair, the pair in force, and each
+  key's own limits with their end times. It changes no row.
+- `/api/site` gives the gateway-wide pair alone.
+
+The decisions are ADR 0039 and, for one key's own limits, ADR 0048.
 
 ## A key that floods the boxes
 

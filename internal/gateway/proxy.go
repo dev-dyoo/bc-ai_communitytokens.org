@@ -84,6 +84,8 @@ type Proxy struct {
 	rateAt  time.Time  // when rateMin/rateDay were read; zero before the first read
 	rateMin int        // cached per-minute override (0 means fall back to PerMinute)
 	rateDay int        // cached per-day override (0 means fall back to PerDay)
+	// rateKeys are the keys' own limits in force at rateAt (admin rate-limit --key), by key id.
+	rateKeys map[string]store.KeyRateLimit
 
 	rr          atomic.Int64
 	videoJobsMu sync.Mutex
@@ -138,7 +140,8 @@ func maxTokensOf(v string) int {
 }
 
 // rateLimits returns the active per-minute and per-day limits per key: admin rate-limit overrides
-// when set in SQLite (cached for capTTL), otherwise p.PerMinute and p.PerDay.
+// when set in SQLite (cached for capTTL), otherwise p.PerMinute and p.PerDay. The same read
+// caches the keys' own limits for keyRateLimits.
 func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
 	p.rateMu.Lock()
 	defer p.rateMu.Unlock()
@@ -152,6 +155,14 @@ func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
 		if err != nil {
 			return 0, 0, err
 		}
+		ls, err := p.st.KeyRateLimits(ctx, now)
+		if err != nil {
+			return 0, 0, err
+		}
+		p.rateKeys = make(map[string]store.KeyRateLimit, len(ls))
+		for _, l := range ls {
+			p.rateKeys[l.KeyID] = l
+		}
 		p.rateMin = boundedSetting(vm, 1, perMinuteCeiling)
 		p.rateDay = boundedSetting(vd, 1, perDayCeiling)
 		p.rateAt = now
@@ -162,6 +173,23 @@ func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
 	}
 	if p.rateDay > 0 {
 		perDay = p.rateDay
+	}
+	return perMin, perDay, nil
+}
+
+// keyRateLimits returns the per-minute and per-day limits for key id at now: the key's own limit
+// while its end time is after now (ADR 0048), otherwise the gateway-wide pair (rateLimits). A
+// limit set or cleared applies within capTTL; one that ends applies from its end time.
+func (p *Proxy) keyRateLimits(ctx context.Context, id string, now time.Time) (int, int, error) {
+	perMin, perDay, err := p.rateLimits(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	p.rateMu.Lock()
+	l, ok := p.rateKeys[id]
+	p.rateMu.Unlock()
+	if ok && now.Before(l.Until) {
+		return l.PerMinute, l.PerDay, nil
 	}
 	return perMin, perDay, nil
 }
@@ -239,10 +267,11 @@ func statusOf(err error) int {
 	return http.StatusBadGateway
 }
 
-// allow counts one request for key id at now, or refuses it past the active per-minute or per-day
-// limit. A limit below 1 refuses every request; the window reads a per-day cap of 0 as none.
+// allow counts one request for key id at now, or refuses it past the per-minute or per-day limit
+// in force for that key (keyRateLimits). A limit below 1 refuses every request; the window reads a
+// per-day cap of 0 as none.
 func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, error) {
-	perMin, perDay, err := p.rateLimits(ctx)
+	perMin, perDay, err := p.keyRateLimits(ctx, id, now)
 	if err != nil {
 		return false, err
 	}

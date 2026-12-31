@@ -173,6 +173,9 @@ CREATE TABLE IF NOT EXISTS constellation_gateways (
   heartbeat_json TEXT NOT NULL DEFAULT '',
   heartbeat_sig TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS constellation_gateways_token_hash ON constellation_gateways(token_hash);
+CREATE TABLE IF NOT EXISTS key_rate_limits (
+  key_id TEXT PRIMARY KEY, per_minute INTEGER NOT NULL, per_day INTEGER NOT NULL,
+  until INTEGER NOT NULL, set_at INTEGER NOT NULL);
 `
 
 // addedColumns are the columns added after the first schema, as (table, column, definition).
