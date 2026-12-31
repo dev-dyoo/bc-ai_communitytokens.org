@@ -23,19 +23,26 @@ statuses." And for all new parts of the site: "Make sure that we're not overwhel
   taskbar takes in the light and nothing else of the tray.
 - **Its window.** A press opens a small window with the status as its title, who sees what beside which box, the choices
   Online, Away and Offline, and "Add a box" and "Sign out". The bar goes from every page, with its rules in every sheet.
-- **Whoever shares nothing sees one line.** "Go online, for owners of a box" stands at the foot of the Start menu. The
-  page holds nothing else of it. The messenger at a box's own address has another store, so it leaves the line out.
+- **Whoever shares nothing sees one line.** "Go online yourself, for owners of a box" stands at the foot of the Start
+  menu. "Yourself" tells the person from the computer, which the dashboard calls online too. The page holds nothing else
+  of it. The messenger at a box's own address has another store, so it leaves the line out.
 - **Signing in is a form that a password manager knows.** The box is the user's name (`autocomplete="username"`) and the
   owner key the password (`current-password`). Once the gateway took the key, the page also offers it to the browser with
   `navigator.credentials.store`, where the browser has that. The browser asks its user before it keeps anything. The form
   says "Everyone can see it" ahead of its button, and forgets the key as it closes. The name may be typed as the box's
-  address.
+  address or that of its Hero Profile. Its method is `dialog`: a password manager that sends the form by itself, past our
+  script, closes it, and the key stays out of the address.
 - **Where the page holds the key, one press goes online.** On the last step of joining, one line takes the place of the
   question "Why do you share it?" once that is answered or left out, so the step never has a third task. YourBox.exe has
   the same line. For this the page holds the key of the box up to that press, or until its owner goes on to the next
   computer. It still shows a new one there for its owner to save.
 - **Offline is apart from Sign out.** Offline ends the status, and the browser stays signed in: the light stays as a dark
-  window, and coming back takes two presses. Sign out makes the browser forget, and the light goes.
+  window, and coming back takes two presses. Its window says "On a shared computer, sign out when you leave." Sign out
+  makes the browser forget, and the light goes. It ends the status once more for an owner who is offline already, since
+  the first word may not have arrived, and says when another browser still shows them.
+- **One box of several.** "Add a box" keeps the status that stands. An owner who shows beside more than one box can leave
+  one out: with a button in that box's YourBox.exe, where the old switch stood, and in the light's window for a box whose
+  pass has ended, such as one that they gave up. Whoever has one box meets neither.
 - **A pass lasts 90 days from the last visit.** `POST /api/presence` also takes a pass that still holds and gives a fresh
   one. A page asks for one when its pass is older than a day, also while its owner is offline. The pages of a browser take
   turns (`navigator.locks`), so they end with one pass between them.
@@ -44,10 +51,13 @@ statuses." And for all new parts of the site: "Make sure that we're not overwhel
   refused.
 - **An older release stays quiet.** The scripts before this record share whatever they find under `ct.presence.v1`. While
   an owner is offline the passes stand under `ct.presence.kept.v1`, so after a rollback the owner stays offline and has to
-  go online again with the key.
-- **What is off is said in the window, and the light shows it.** The server does not answer. It did not hear that the owner
-  went offline. Another browser still shows the owner. The site no longer takes a pass: the window then names the box and
-  leads to the form.
+  go online again with the key. After Offline, Online moves a pass back once the gateway has given a fresh one: a page of
+  the older release in another tab would sign the owner out over the old pass. When such a page goes online beside one
+  box, the others stay offline.
+- **What is off is said in the window, and the light shows it.** The server has not taken the status. It has not confirmed
+  that the owner went offline. Another browser still shows the owner. The site no longer takes a pass: the window then
+  names the box and leads to the form.
+- **"Everyone can see" waits for the server.** Until it has taken a status the window says "Telling the server."
 
 The rest of ADR 0070 stands: off until the owner goes online, memory alone, no history, ten minutes and an hour, several
 pages and browsers, and the owner key outside our storage, addresses and logs.
@@ -56,8 +66,9 @@ pages and browsers, and the owner key outside our storage, addresses and logs.
 
 - An owner whose computer joined a moment ago goes online with one press. One who comes back on the same computer within 90 days needs
   none. On a phone the form takes four presses where a password manager brings the key along, and typing where it does not.
-- Whoever copies a browser's pass can show its owner as online for as long as they use it, where 30 days ended it before. A
-  new owner key ends it at once. The pass opens nothing else.
+- Whoever copies a browser's pass can show its owner as online for as long as they use it, where 30 days ended it before.
+  Offline and Sign out end the status and leave such a copy good. A new owner key ends it at once. The pass opens nothing
+  else.
 - The browser's store holds the names of the owner's boxes until Sign out, also while offline.
 - An older gateway refuses a pass on `POST`. A page of this release then goes on with the pass it has, and after Offline
   asks to sign in again within the first three minutes.
