@@ -107,16 +107,15 @@ func (p *Proxy) serveVideoRead(w http.ResponseWriter, r *http.Request, key store
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		return
 	}
-	if p.hub.vouchedOnly(job.Box) {
-		ok, err := p.callerVouched(sctx, job.Box, key)
-		if err != nil {
-			internalError(w, "video job's vouch", err)
-			return
-		}
-		if !ok {
-			writeError(w, http.StatusForbidden, notVouched(key.Label))
-			return
-		}
+	ca := p.accessOf(key)
+	ok, err := ca.mayCall(sctx, job.Box, p.hub.vouchedOnly(job.Box))
+	if err != nil {
+		internalError(w, "video job's vouch", err)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusForbidden, ca.refusal())
+		return
 	}
 	if b.SwitchedOff || !p.hub.Online(job.Box) { // switched off counts as offline before the heartbeat drops the agent
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())

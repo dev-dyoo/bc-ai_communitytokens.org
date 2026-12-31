@@ -279,7 +279,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces, clearVideoJobs} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces, migrateTotals, clearVideoJobs} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -1202,7 +1202,7 @@ func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, err
 		}
 		out[box] = t
 		return nil
-	}, `SELECT e.box, COUNT(*), CAST(TOTAL(u.prompt_tokens)+TOTAL(u.completion_tokens) AS INTEGER) `+sqlCountedEveryBox+` GROUP BY e.box`)
+	}, sqlCountedTotals)
 	return out, err
 }
 
@@ -1414,8 +1414,7 @@ type Totals struct {
 // BoxTotals returns each box's totals since the box was created, so a released name's history
 // does not show on the card of the box that takes the name next.
 func (s *Store) BoxTotals(ctx context.Context) (map[string]Totals, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT u.box, COUNT(*), `+usageSums+`
-FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at GROUP BY u.box`)
+	rows, err := s.db.QueryContext(ctx, sqlBoxTotals)
 	if err != nil {
 		return nil, err
 	}
@@ -1459,16 +1458,11 @@ const usageSums = `CAST(TOTAL(u.prompt_tokens) AS INTEGER), CAST(TOTAL(u.complet
 // box row, and its rows stay.
 const shownBox = `LEFT JOIN boxes b ON b.name=u.box WHERE COALESCE(b.disabled,0)=0`
 
-const (
-	sqlTotals = `SELECT u.box, COUNT(*), ` + usageSums + `
-FROM usage u ` + shownBox + ` AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?) GROUP BY u.box
-ORDER BY COUNT(*) DESC, u.box`
-	// INDEXED BY: left to itself the planner reads every row through usage_box_ts, which saves the
-	// GROUP BY a sort, rather than searching usage_ts for today's rows.
-	sqlTotalsSince = `SELECT u.box, COUNT(*), ` + usageSums + `
+// INDEXED BY: left to itself the planner reads every row through usage_box_ts, which saves the
+// GROUP BY a sort, rather than searching usage_ts for today's rows.
+const sqlTotalsSince = `SELECT u.box, COUNT(*), ` + usageSums + `
 FROM usage u INDEXED BY usage_ts ` + shownBox + ` AND u.ts>=? AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?)
 GROUP BY u.box ORDER BY COUNT(*) DESC, u.box`
-)
 
 func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -1513,10 +1507,13 @@ func (s *Store) LedgerRows(ctx context.Context, limit int, includeTest bool) ([]
 	return out, rows.Err()
 }
 
-// BoxTotal is BoxTotals for one box: its served rows since it was created, found by usage_box_ts.
+// BoxTotal is BoxTotals for one box, all zero when it has served no call.
 func (s *Store) BoxTotal(ctx context.Context, name string) (Totals, error) {
 	t := Totals{Box: name}
 	err := s.db.QueryRowContext(ctx, sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.Videos, &t.AudioSeconds, &t.TranscribedSeconds, &t.SpeechCharacters, &t.EquivalentTokens)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
 	return t, err
 }
 
@@ -1536,8 +1533,6 @@ func (s *Store) BoxConnStats(ctx context.Context, name string, now time.Time) (C
 }
 
 const (
-	sqlBoxTotal = `SELECT COUNT(*), ` + usageSums + `
-FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at`
 	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?1) - connected_at),0),
  NULLIF(MAX(COALESCE(MAX(disconnected_at),0), COALESCE((SELECT last_disconnect FROM boxes WHERE name=?2),0)),0)
 FROM connections WHERE box=?2`
@@ -2033,9 +2028,6 @@ const (
 	sqlCountedRow = `u.status BETWEEN 200 AND 299 AND u.test=0
 AND ` + sqlOthersKey + `
 AND u.ts>=b.created_at`
-	// sqlCountedEveryBox is every box's counted calls.
-	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
-WHERE e.kind='call' AND ` + sqlCountedRow
 	// sqlCountedPage and sqlPageEnd walk one box's calls in the order they finished. INDEXED BY holds
 	// the walk to the box's own index, where the planner can choose every box's calls by time.
 	sqlCountedPage = `SELECT e.id, e.ts, u.media_kind FROM events e INDEXED BY events_box_kind_ts CROSS JOIN usage u ON u.id=e.ref CROSS JOIN boxes b ON b.name=e.box

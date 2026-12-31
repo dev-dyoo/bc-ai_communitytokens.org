@@ -360,6 +360,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ca := p.accessOf(key)
 	nodeKind := strings.ToLower(strings.TrimSpace(r.Header.Get(headerNodeKind)))
 	wantBrowserOnly := nodeKind == nodeKindWasmTab
 	allowBrowserFallback := nodeKind == nodeKindAny
@@ -377,23 +378,23 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "browser nodes serve /v1/chat/completions only")
 			return
 		}
-		g.serveUnifiedBrowserChat(sctx, w, r, key, browserModel, body)
+		g.serveUnifiedBrowserChat(sctx, w, r, ca, browserModel, body)
 		return
 	}
 
 	reqCap := capabilityForPath(r.URL.Path)
-	cands, skippedVouched, skippedTools, err := g.unifiedCandidates(sctx, key, reqCap, reqModel, hasTools, false)
+	cands, skippedVouched, skippedTools, err := g.unifiedCandidates(sctx, ca, reqCap, reqModel, hasTools, false)
 	if err != nil {
 		internalError(w, "unified candidates", err)
 		return
 	}
 	if len(cands) == 0 {
 		if allowBrowserFallback && r.URL.Path == pathChatCompletions {
-			g.serveUnifiedBrowserChat(sctx, w, r, key, reqModel, body)
+			g.serveUnifiedBrowserChat(sctx, w, r, ca, reqModel, body)
 			return
 		}
 		if skippedVouched+skippedTools == 0 {
-			paused, _, _, err := g.candidatesAmong(sctx, g.hub.snapshots(true), key, reqCap, reqModel, hasTools, false)
+			paused, refused, _, err := g.candidatesAmong(sctx, g.hub.snapshots(true), ca, reqCap, reqModel, hasTools, false)
 			if err != nil {
 				internalError(w, "unified paused candidates", err)
 				return
@@ -403,10 +404,13 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 				back = earlier(back, c.snap.until)
 			}
 			p.setRetryAfter(w, &pausedError{back})
+			if ca.everyone { // the boxes would refuse the key once they are back too
+				skippedVouched = refused
+			}
 		}
 		switch {
 		case skippedVouched > 0:
-			writeError(w, http.StatusForbidden, notVouched(key.Label))
+			writeError(w, http.StatusForbidden, ca.refusal())
 		case skippedTools > 0:
 			writeError(w, http.StatusBadRequest, "tool calls are disabled on boxes serving this model")
 		case reqModel == unifiedModelAuto:
@@ -435,28 +439,6 @@ type unifiedCandidate struct {
 	// queueRank is the candidate's place among the boxes a call may queue on: the best loaded score
 	// first.
 	queueRank int
-}
-
-// callerAccess holds one caller's trust across the candidate boxes of one request, so keyTrustOf
-// runs once per request.
-type callerAccess struct {
-	key     store.Key
-	trust   keyTrust
-	checked bool
-}
-
-func (g *Gateway) canCallVouchedBox(ctx context.Context, ca *callerAccess, box string) (bool, error) {
-	if ca.key.OwnerBox == box {
-		return true, nil
-	}
-	if !ca.checked {
-		trust, err := keyTrustOf(ctx, g.st, ca.key)
-		if err != nil {
-			return false, err
-		}
-		ca.trust, ca.checked = trust, true
-	}
-	return ca.trust != trustNone, nil
 }
 
 // outOfServiceBoxes names the boxes the pool sends no call to and lists no model of: those
@@ -489,7 +471,12 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 		return
 	}
 	snaps := g.hub.onlineSnapshots()
-	ca := &callerAccess{key: key}
+	ca := g.proxy.accessOf(key)
+	mayCallTabs, err := ca.mayCall(sctx, "", false)
+	if err != nil {
+		internalError(w, "unified models vouch", err)
+		return
+	}
 
 	type agg struct {
 		replicas int
@@ -513,15 +500,13 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 			if outOfService[snap.name] || isTest(snap.name) || len(snap.models) == 0 {
 				continue
 			}
-			if snap.vouchedOnly {
-				ok, err := g.canCallVouchedBox(sctx, ca, snap.name)
-				if err != nil {
-					internalError(w, "unified models vouch", err)
-					return
-				}
-				if !ok {
-					continue
-				}
+			ok, err := ca.mayCall(sctx, snap.name, snap.vouchedOnly)
+			if err != nil {
+				internalError(w, "unified models vouch", err)
+				return
+			}
+			if !ok {
+				continue
 			}
 			caps := poolCapabilities(snap.capabilities, snap.models)
 			if len(caps) == 0 {
@@ -561,7 +546,7 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 		}
 	}
 
-	if nodeKind == nodeKindWasmTab || nodeKind == nodeKindAny {
+	if mayCallTabs && (nodeKind == nodeKindWasmTab || nodeKind == nodeKindAny) {
 		for _, bn := range g.listOnlineBrowserNodes() {
 			if bn.model == "" {
 				continue
@@ -661,20 +646,19 @@ func capabilityForPath(path string) string {
 	}
 }
 
-// unifiedCandidates is the boxes that can take key's call for reqCap, each with the model it would
-// run, and how many it passed over for want of a vouch or of tools. hideLoaded has "auto" pick a
-// box's model as if none were loaded: the loaded report steers calls and shows nowhere (ADR 0034).
-func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap, reqModel string, hasTools, hideLoaded bool) ([]unifiedCandidate, int, int, error) {
-	return g.candidatesAmong(sctx, g.hub.onlineSnapshots(), key, reqCap, reqModel, hasTools, hideLoaded)
+// unifiedCandidates is the boxes that can take the caller's call for reqCap, each with the model it
+// would run, and how many it passed over for want of a vouch or of tools. hideLoaded has "auto" pick
+// a box's model as if none were loaded: the loaded report steers calls and shows nowhere (ADR 0034).
+func (g *Gateway) unifiedCandidates(sctx context.Context, ca *callerAccess, reqCap, reqModel string, hasTools, hideLoaded bool) ([]unifiedCandidate, int, int, error) {
+	return g.candidatesAmong(sctx, g.hub.onlineSnapshots(), ca, reqCap, reqModel, hasTools, hideLoaded)
 }
 
 // candidatesAmong is unifiedCandidates for the boxes in snaps.
-func (g *Gateway) candidatesAmong(sctx context.Context, snaps []boxSnapshot, key store.Key, reqCap, reqModel string, hasTools, hideLoaded bool) ([]unifiedCandidate, int, int, error) {
+func (g *Gateway) candidatesAmong(sctx context.Context, snaps []boxSnapshot, ca *callerAccess, reqCap, reqModel string, hasTools, hideLoaded bool) ([]unifiedCandidate, int, int, error) {
 	outOfService, err := g.outOfServiceBoxes(sctx)
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	ca := &callerAccess{key: key}
 
 	var cands []unifiedCandidate
 	skippedVouched := 0
@@ -710,15 +694,13 @@ func (g *Gateway) candidatesAmong(sctx context.Context, snaps []boxSnapshot, key
 			skippedTools++
 			continue
 		}
-		if snap.vouchedOnly {
-			ok, err := g.canCallVouchedBox(sctx, ca, snap.name)
-			if err != nil {
-				return nil, 0, 0, err
-			}
-			if !ok {
-				skippedVouched++
-				continue
-			}
+		ok, err := ca.mayCall(sctx, snap.name, snap.vouchedOnly)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		if !ok {
+			skippedVouched++
+			continue
 		}
 		cands = append(cands, unifiedCandidate{box: snap.name, model: concrete, snap: snap})
 	}
@@ -779,7 +761,7 @@ func (g *Gateway) poolOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "rate limit")
 		return
 	}
-	cands, _, _, err := g.unifiedCandidates(sctx, key, kind, unifiedModelAuto, false, true)
+	cands, _, _, err := g.unifiedCandidates(sctx, g.proxy.accessOf(key), kind, unifiedModelAuto, false, true)
 	if err != nil {
 		internalError(w, "pool order", err)
 		return
@@ -1430,7 +1412,10 @@ func (u *unifiedResponseWriter) flushTail() {
 	}
 }
 
-func (g *Gateway) serveUnifiedBrowserChat(sctx context.Context, w http.ResponseWriter, r *http.Request, callerKey store.Key, wantModel string, body []byte) {
+func (g *Gateway) serveUnifiedBrowserChat(sctx context.Context, w http.ResponseWriter, r *http.Request, ca *callerAccess, wantModel string, body []byte) {
+	if !g.mayCallTab(sctx, w, ca) {
+		return
+	}
 	nodes := g.listOnlineBrowserNodes()
 	var chosen *browserNode
 	var vouchers []string
@@ -1464,7 +1449,7 @@ func (g *Gateway) serveUnifiedBrowserChat(sctx context.Context, w http.ResponseW
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	g.serveBrowserNodeChat(w, r, chosen, callerKey, vouchers, rewritten)
+	g.serveBrowserNodeChat(w, r, chosen, ca.key, vouchers, rewritten)
 }
 
 func chatMessagesHaveImages(raw json.RawMessage) bool {
