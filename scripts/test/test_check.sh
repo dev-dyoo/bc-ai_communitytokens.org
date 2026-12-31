@@ -568,11 +568,11 @@ case_test_package_time_limit() {
   case_name=test_package_time_limit
   reset_copy
   : >"${out}"
-  # GitHub's runners differ: internal/gateway took 213 s on one and passed 300 s on a slower one, with its
-  # tests still passing. The CI job ends after 10 minutes, so the limit stays below that. Both modules' runs
+  # GitHub's runners differ: internal/gateway took 277 s on one and passed 480 s on a slower one, with its
+  # tests still passing. The CI job ends after 20 minutes, so the limit stays below that. Both modules' runs
   # carry it.
-  runs=$(grep -c -E 'go (-C tools )?test -race -shuffle=on -count=1 -timeout=480s ' "${repo}/check.sh" || true)
-  [[ "${runs}" -eq 2 ]] || fail_case "check.sh test does not give each package 480 s in both modules"
+  runs=$(grep -c -E 'go (-C tools )?test -race -shuffle=on -count=1 -timeout=720s ' "${repo}/check.sh" || true)
+  [[ "${runs}" -eq 2 ]] || fail_case "check.sh test does not give each package 720 s in both modules"
   ok
 }
 
