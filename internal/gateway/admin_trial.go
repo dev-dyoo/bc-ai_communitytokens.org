@@ -152,6 +152,9 @@ func trialStatus(ctx context.Context, st *store.Store, v *poolTrial, b *strings.
 	}
 	at := now.Unix()
 	switch {
+	case v.until() <= v.Start:
+		fmt.Fprintf(b, "%s was stopped before it began. The pool goes by today's order.\n", v.arms())
+		return nil
 	case at >= v.until():
 		fmt.Fprintf(b, "%s, begun %s, is over. %s The pool goes by today's order.\n", v.arms(), trialTime(v.Start), v.ended())
 	case at < v.Start:

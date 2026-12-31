@@ -744,6 +744,9 @@ func TestTrialCommands(t *testing.T) {
 	p.wantAdminError("no test", "pool-trial", "stop")
 	p.wantAdminError("A against A", "pool-trial", "start", "ab", "14") // it was stopped before its end
 	p.wantAdminError("before it began", "pool-trial", "report")
+	if out := p.mustAdmin("pool-trial", "status"); !strings.Contains(out, "stopped before it began") {
+		t.Errorf("status of a test stopped early on says %q", out)
+	}
 
 	p.mustAdmin("pool-trial", "start", "aa", "3")
 	if w := p.trial(); w.Seed == v.Seed {
