@@ -201,7 +201,8 @@ imports nothing from the agent:
   Unix. When none is found, as on Windows, it is the UTC offset, such as
   `-07:00`, and a zone change takes a restart of the agent. The card is stored
   in `boxes.card_json`, so the gateway keeps the schedule while the box is
-  offline.
+  offline. A zone that is neither a known name nor such an offset keeps the
+  schedule off the card (#553).
 - `Frame.Avail`, JSON `avail`, holds the box's state: `state` (`serving` or
   `paused`), `reason` (why it is paused: `drain`, and `schedule` with the
   second pull request) and `until` (RFC 3339 in UTC, the next change; absent

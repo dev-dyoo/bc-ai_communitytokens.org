@@ -43,7 +43,9 @@ not know (`Hub.read`).
   hours follow a laptop to another zone.
 - The schedule travels in one place, `avail`, as `spec` and `zone`. The
   gateway parses it, keeps the normalized form on the card it stores, and
-  drops one that does not read.
+  drops one that does not read. It drops one whose zone is neither a name
+  in the time zone database nor an offset such as `-07:00` too, since the
+  card is public (#553). The pause applies all the same.
 - A change is looked for 15 days ahead. Daylight saving can skip the one gap
   in a week, and the next change is then almost 14 days away.
 - When the hours end and the last call has ended, the agent asks Ollama to
