@@ -149,7 +149,12 @@ jobs:
             ~/.cache/go-build
           key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-${{ github.job }}-
+      # The tests commit to small databases thousands of times, and each commit waits for the disk.
+      # /dev/shm keeps those databases in memory; the test binaries are built on the disk.
       - name: test (race, shuffled, coverage floor)
+        env:
+          TMPDIR: /dev/shm
+          GOTMPDIR: ${{ runner.temp }}
         run: env --default-signal=PIPE ./check.sh test
 
   secrets:
