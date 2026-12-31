@@ -29,8 +29,8 @@ type ShowcaseUse struct {
 	Bytes, LargestPublisher int64
 }
 
-// sqlPageSize is what a page counts for. octet_length reads the row's head alone. A GROUP BY or an ORDER BY
-// in the same SELECT would take the page itself into its sort, so ShowcaseUse groups in a later step.
+// sqlPageSize is what a page counts for. octet_length reads the row's head alone. A GROUP BY in the same
+// SELECT would take the page itself into its sort, so ShowcaseUse groups in a later step.
 const sqlPageSize = `MAX(octet_length(html), 262144)`
 
 // ShowcaseUse adds up the pages. The sizes go into a table of their own before they are grouped, so the
