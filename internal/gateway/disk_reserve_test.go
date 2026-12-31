@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // TestDiskReserve (ADR 0110): with little space left, the gateway takes no page, no entry and no
@@ -51,6 +52,43 @@ func TestDiskReserve(t *testing.T) {
 	e.gw.disk.read = func() (int64, int64, error) { return 0, 0, errors.New("no such volume") }
 	fc.Advance(diskEvery)
 	e.publish(sev.ownerKey, "sev-two", 100).want(t, http.StatusOK) // nobody knows, so the write is tried
+}
+
+// TestStartsWithoutRoomCountForNothing (ADR 0110): a start that is refused for want of disk space uses up
+// none of the starts of its invite or its owner key, so all of them are there once there is room.
+func TestStartsWithoutRoomCountForNothing(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock()
+	free := int64(1 << 40)
+	e := newGatewayEnv(t, fc, func(g *Gateway) {
+		g.disk.read = func() (int64, int64, error) { return free, 20 << 30, nil }
+	})
+	sev := e.enroll("sev", testCard("sev"), "")
+	invite, own := e.invite(), e.invite()
+	fc.Advance(time.Minute + time.Second) // past the start that enrolled sev
+
+	free = 0
+	fc.Advance(diskEvery)
+	const says = "this gateway is short of disk space"
+	for range inviteStartsMinute + 1 {
+		e.start(invite, "den", "").wantError(t, http.StatusInsufficientStorage, says)
+	}
+	for range ownerReenrollPerMinute + 1 {
+		e.startWith("", "sev", "", sev.ownerKey).wantError(t, http.StatusInsufficientStorage, says)
+	}
+	e.startWith(own, "sev", "", sev.ownerKey).wantError(t, http.StatusInsufficientStorage, says)
+	e.start("no-such-invite", "den", "").wantError(t, http.StatusForbidden, "invalid invite")
+
+	free = 1 << 40
+	fc.Advance(diskEvery)
+	for range inviteStartsMinute {
+		e.start(invite, "den", "").want(t, http.StatusOK)
+	}
+	e.start(invite, "den", "").wantError(t, http.StatusTooManyRequests, "too many tries with this invite")
+	for range ownerReenrollPerMinute {
+		e.startWith("", "sev", "", sev.ownerKey).want(t, http.StatusOK)
+	}
+	e.startWith("", "sev", "", sev.ownerKey).want(t, http.StatusTooManyRequests)
 }
 
 func TestDiskReserveFollowsTheVolume(t *testing.T) {

@@ -3,12 +3,14 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
 )
 
 // wideCard is a card far past every bound: 3,000 models, long texts and one model whose name is too
@@ -82,6 +84,43 @@ func TestCardIsHeldToItsBounds(t *testing.T) {
 	if !e.hub.Serving("den") {
 		t.Error("the box went offline over its card")
 	}
+}
+
+// TestCardHoursTakeNoRoom (ADR 0110): the sharing hours come over the agent's connection, so hours on the
+// card itself, whatever their size, leave the card its models at redeem and in a later hello.
+func TestCardHoursTakeNoRoom(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, newFakeClock())
+	stored := func() proto.Card {
+		t.Helper()
+		b, err := e.st.GetBox(t.Context(), "den")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c proto.Card
+		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	check := func(what string) {
+		t.Helper()
+		if c := stored(); len(c.Models) != 1 || c.Schedule != nil {
+			t.Errorf("%s: %d models and the hours %v are stored, want 1 and none", what, len(c.Models), c.Schedule)
+		}
+	}
+	card := testCard("den")
+	card.Schedule = &proto.ScheduleInfo{Spec: strings.Repeat("x", maxCardJSON), Zone: "UTC"}
+	en := e.enroll("den", card, "")
+	check("redeem")
+
+	a := e.connectCard("den", en.token, true, &card)
+	check("the first hello")
+	e.clock.Advance(e.hub.CardEvery)
+	card.Hostname = "den-later"
+	a.send(proto.Frame{T: "hello", Card: &card})
+	waitFor(t, "the later hello's card", func() bool { return stored().Hostname == "den-later" })
+	check("a later hello")
 }
 
 // TestLongModelNameIsRefused (ADR 0110): every route that takes a model refuses a name past 200
@@ -226,6 +265,52 @@ func TestShowcasePagesHaveTotals(t *testing.T) {
 	}
 	if got := e.mustAdmin("showcase-page-room", "--clear"); !strings.HasPrefix(got, "showcase pages: 200 MiB for one publisher and 500 MiB for the gateway;") {
 		t.Errorf("after --clear: %s", got)
+	}
+}
+
+// TestPageTotalsChangeTogether (ADR 0110): both totals change at once or neither does, and whoever reads
+// them while they change gets two that belong together.
+func TestPageTotalsChangeTogether(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, nil)
+	e.mustAdmin("showcase-page-room", "1", "1")
+	desk, err := store.Open(t.Context(), e.dbPath) // the admin command's process has a connection of its own
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = desk.Close() }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 200 {
+			n := []string{"2", "1"}[i%2]
+			if err := runAdmin(t.Context(), desk, []string{"showcase-page-room", n, n}, io.Discard, e.hub.now); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	for reading := true; reading; {
+		select {
+		case <-done:
+			reading = false
+		default:
+		}
+		room, err := showcaseRoom(t.Context(), e.st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if room.Publisher != room.Gateway {
+			t.Errorf("a reader got %d MiB for a publisher and %d MiB for the gateway, which were never set together", room.Publisher>>20, room.Gateway>>20)
+			break
+		}
+	}
+	<-done
+
+	e.exec(`CREATE TRIGGER refuse BEFORE INSERT ON settings WHEN NEW.name='` + settingPageRoomAll + `' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	e.wantAdminError("refused", "showcase-page-room", "3", "4")
+	if got := e.mustAdmin("showcase-page-room"); !strings.HasPrefix(got, "showcase pages: 1 MiB for one publisher and 1 MiB for the gateway;") {
+		t.Errorf("after a change that failed halfway: %s", got)
 	}
 }
 

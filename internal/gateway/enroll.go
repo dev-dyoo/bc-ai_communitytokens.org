@@ -292,6 +292,9 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			internalError(w, "enroll start", err)
 			return
 		}
+		if !g.diskHasRoom(w, "no enrollment") { // before the start counts
+			return
+		}
 		if tooMany(w, g.inviteRate.wait("start "+inviteCode, g.now(), inviteStartsMinute, inviteStartsPerDay), errMsgInviteStarts) {
 			return
 		}
@@ -401,7 +404,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "box is disabled")
 			return
 		}
-		if !g.reenrollRoom(w, b) {
+		if !g.diskHasRoom(w, "no enrollment") || !g.reenrollRoom(w, b) { // the disk first, before the start counts
 			return
 		}
 		proof = b.OwnerKeyID
@@ -415,9 +418,6 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			internalError(w, "enroll start", rerr)
 			return
 		}
-	}
-	if !g.diskHasRoom(w, "no enrollment") {
-		return
 	}
 	display := clip(req.DisplayName) // empty: Confirm keeps the box's own, or uses the name
 	code, browser := newSecret(""), newSecret(prefixSecret)
@@ -519,8 +519,8 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 	if !g.diskHasRoom(w, "no enrollment") { // the code still waits, so the same command works once there is room
 		return
 	}
+	req.Card.Schedule = nil // the hours come over the agent's connection (scheduleOf), so these take no room on the card
 	held, cut := boundCard(*req.Card)
-	held.Schedule = nil // the hours come over the agent's connection (scheduleOf)
 	card, err := json.Marshal(held)
 	if err != nil {
 		internalError(w, "enroll redeem", err)

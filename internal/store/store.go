@@ -1375,10 +1375,33 @@ OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
 	return err
 }
 
+const sqlSetSetting = `INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`
+
 func (s *Store) SetSetting(ctx context.Context, name, value string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`,
-		name, value)
+	_, err := s.db.ExecContext(ctx, sqlSetSetting, name, value)
 	return err
+}
+
+// SetSettings sets all the settings in values, or none of them when one cannot be written.
+func (s *Store) SetSettings(ctx context.Context, values map[string]string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for name, value := range values {
+		if _, err := tx.ExecContext(ctx, sqlSetSetting, name, value); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SettingPair returns two settings as they stood at one moment, "" for one that was never set.
+func (s *Store) SettingPair(ctx context.Context, one, two string) (v1, v2 string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM settings WHERE name=?),''), COALESCE((SELECT value FROM settings WHERE name=?),'')`,
+		one, two).Scan(&v1, &v2)
+	return v1, v2, err
 }
 
 // SwapSetting sets a setting to value when it still holds was, "" for one that was never set. done is

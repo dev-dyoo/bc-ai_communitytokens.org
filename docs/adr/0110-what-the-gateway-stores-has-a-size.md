@@ -26,7 +26,8 @@ by one publisher with 11 MiB, and the largest page 4 MiB.
   for the GPU field, which lists every kind of GPU, and 64 for a model's size and
   labels. The gateway cuts what is over, at redeem, in the hello that opens a
   connection and in every later one, and the journal says so once. The box stays
-  online and serves the models at the head of its list.
+  online and serves the models at the head of its list. Sharing hours that a card
+  itself carries are dropped first, since they come over the agent's connection.
 - **A model's name has at most 200 characters.** A model with a longer one is left
   off the card, since a shortened name would call no model. A call that names a
   longer one gets 400 with the same words on every route: the pool, a box and a
@@ -36,7 +37,8 @@ by one publisher with 11 MiB, and the largest page 4 MiB.
   goes on whatever model it asks for, as before.
 - **Showcase pages have two totals**, 200 MiB for one publisher and 500 MiB for
   the gateway. `ct-gateway admin showcase-page-room` sets both, up to 10 GiB, and
-  shows what is used. They are added up in the transaction that writes the page. A
+  shows what is used. Both change in one transaction and are read in one statement.
+  The pages are added up in the transaction that writes the page. A
   page in place of an older one counts the difference, and one that is no larger
   always goes in, also after the steward lowered a total. A page counts 256 KiB at
   the least, so the totals bound the list of pages too. Past a total the answer is
@@ -56,7 +58,8 @@ by one publisher with 11 MiB, and the largest page 4 MiB.
   on. 2 GiB is the room that the nightly copy needs for a database with all the
   pages the totals allow: three times its size (ADR 0061), and some beside it. The
   free space is read at most once in 5 seconds, on Linux and macOS. Where it cannot
-  be read, writes go ahead.
+  be read, writes go ahead. An enrollment refused for space uses up none of the
+  starts of its invite or its owner key.
 - **`ct-gateway admin showcase-page-remove` takes a published page down** by its id
   or by the address of its preview.
 
@@ -87,6 +90,8 @@ by one publisher with 11 MiB, and the largest page 4 MiB.
   to think about does both.
 - **Delete every old enrollment.** A badge's date rests on the confirmed ones.
 - **Keep a running sum of the pages.** The rows are few and the sum reads their heads
-  alone, so a second figure would be one more thing to hold true.
+  alone, so a second figure would be one more thing to hold true. The sum for each
+  publisher takes the sizes out before it groups them, since SQLite would sort the
+  pages along with their owners.
 - **A setting for the reserve.** A tenth of the volume fits a small server and a large
   one.

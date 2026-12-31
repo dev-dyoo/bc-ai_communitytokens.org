@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 // TestModelNameIsHeldWhereItIsWritten (ADR 0110): a row of the ledger and a covered failure keep the
@@ -81,6 +83,37 @@ func TestShowcaseRoom(t *testing.T) {
 	if err := small("di-three"); !errors.Is(err, ErrShowcasePublisherFull) {
 		t.Errorf("a third small page in room for two: %v, want ErrShowcasePublisherFull", err)
 	}
+}
+
+// TestShowcaseSumsLeaveThePagesUnread (ADR 0110): adding up the pages takes the same memory whatever they
+// hold. The connection here refuses every value and every row of more than 64 KiB, also one inside a sort,
+// so a sum that carried a page along would fail.
+func TestShowcaseSumsLeaveThePagesUnread(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := t.Context()
+	const page = 2 * ShowcasePageLeast
+	for i, owner := range []string{"key:ada", "key:bo", "key:ada"} {
+		must(t, s.UpsertShowcase(ctx, Showcase{ID: "page-" + strconv.Itoa(i), OwnerID: owner, Title: "T", HTML: strings.Repeat("A", page), UpdatedAt: time.Unix(1, 0)}))
+	}
+	c, err := s.db.Conn(ctx) // the one connection of the store
+	must(t, err)
+	const limitLength = 0 // SQLITE_LIMIT_LENGTH
+	_, err = sqlite.Limit(c, limitLength, 64<<10)
+	must(t, err)
+	must(t, c.Close())
+	if _, err := s.GetShowcase(ctx, "page-0"); err == nil {
+		t.Fatal("the connection reads a whole page, so this test shows no more than the sums")
+	}
+
+	use, err := s.ShowcaseUse(ctx)
+	if want := (ShowcaseUse{Pages: 3, Bytes: 3 * page, LargestPublisher: 2 * page}); err != nil || use != want {
+		t.Errorf("ShowcaseUse = %+v, %v, want %+v", use, err, want)
+	}
+	small := Showcase{ID: "small", OwnerID: "key:bo", Title: "T", HTML: "<p>hi", UpdatedAt: time.Unix(1, 0)}
+	if err := s.PublishShowcase(ctx, small, ShowcaseRoom{Publisher: 3 * page, Gateway: 3 * page}); !errors.Is(err, ErrShowcaseGatewayFull) {
+		t.Errorf("a page past the gateway's total: %v, want ErrShowcaseGatewayFull", err)
+	}
+	must(t, s.PublishShowcase(ctx, small, ShowcaseRoom{Publisher: 2 * page, Gateway: 4 * page}))
 }
 
 func TestRemoveShowcase(t *testing.T) {

@@ -23,19 +23,17 @@ const (
 	showcasePageRoomForms = "showcase-page-room takes PUBLISHER_MIB from 1 and TOTAL_MIB from that to 10240, or --clear"
 )
 
-// showcaseRoom reads the totals that admin showcase-page-room sets; a value that is no number in range
-// counts as unset.
+// showcaseRoom reads the totals that admin showcase-page-room sets, both at one moment; a value that is no
+// number in range counts as unset.
 func showcaseRoom(ctx context.Context, st *store.Store) (store.ShowcaseRoom, error) {
-	read := func(setting string, unset int) (int64, error) {
-		v, err := st.Setting(ctx, setting)
-		if n, bad := strconv.Atoi(v); bad == nil && n >= 1 && n <= maxPageRoomMiB {
+	size := func(v string, unset int) int64 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= maxPageRoomMiB {
 			unset = n
 		}
-		return int64(unset) << 20, err
+		return int64(unset) << 20
 	}
-	one, err1 := read(settingPageRoom, defaultPageRoomMiB)
-	all, err2 := read(settingPageRoomAll, defaultPageRoomAllMiB)
-	return store.ShowcaseRoom{Publisher: one, Gateway: all}, errors.Join(err1, err2)
+	one, all, err := st.SettingPair(ctx, settingPageRoom, settingPageRoomAll)
+	return store.ShowcaseRoom{Publisher: size(one, defaultPageRoomMiB), Gateway: size(all, defaultPageRoomAllMiB)}, err
 }
 
 // adminShowcasePages runs the commands for the pages published through POST /api/showcase. The serving
@@ -79,10 +77,7 @@ func showcasePageID(ref string) (string, bool) {
 
 func adminPageRoom(ctx context.Context, st *store.Store, rest []string, done func(string, ...any) error) error {
 	set := func(one, all string) error {
-		if err := st.SetSetting(ctx, settingPageRoom, one); err != nil {
-			return err
-		}
-		return st.SetSetting(ctx, settingPageRoomAll, all)
+		return st.SetSettings(ctx, map[string]string{settingPageRoom: one, settingPageRoomAll: all})
 	}
 	switch {
 	case len(rest) == 0:

@@ -347,9 +347,13 @@ func (h *Hub) snapshots(paused bool) []boxSnapshot {
 // card (opening is true); a later hello sets it only CardEvery or more after the box's card was
 // last set, and is dropped otherwise, so an agent cannot keep the one database connection busy
 // writing cards. The box's sharing hours come from its avail frames alone (setAvail), so a later hello
-// leaves those on the card as they are.
+// leaves those on the card as they are, and hours that it carries itself take no room on it.
 func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bool) {
-	card, cut := boundCard(*c)
+	given := *c
+	if !opening {
+		given.Schedule = nil
+	}
+	card, cut := boundCard(given)
 	card.Hardware = plausibleHardware(card.Hardware)
 	if card.Slots < 1 || card.Slots > h.Slots {
 		card.Slots = 0
@@ -361,11 +365,8 @@ func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bo
 		h.mu.Unlock()
 		return
 	}
-	if !opening {
-		card.Schedule = nil
-		if b.card != nil {
-			card.Schedule = b.card.Schedule
-		}
+	if !opening && b.card != nil {
+		card.Schedule = b.card.Schedule
 	}
 	news := cut != "" && cut != b.cardCut
 	b.card, b.cardAt, b.cardCut = &card, now, cut

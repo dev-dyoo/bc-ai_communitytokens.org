@@ -29,14 +29,17 @@ type ShowcaseUse struct {
 	Bytes, LargestPublisher int64
 }
 
-// sqlPageSize is what a page counts for. octet_length reads the row's head alone.
+// sqlPageSize is what a page counts for. octet_length reads the row's head alone. A GROUP BY or an ORDER BY
+// in the same SELECT would take the page itself into its sort, so ShowcaseUse groups in a later step.
 const sqlPageSize = `MAX(octet_length(html), 262144)`
 
-// ShowcaseUse adds up the pages.
+// ShowcaseUse adds up the pages. The sizes go into a table of their own before they are grouped, so the
+// sort holds an owner and a number for each page.
 func (s *Store) ShowcaseUse(ctx context.Context) (ShowcaseUse, error) {
 	var u ShowcaseUse
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(n),0), COALESCE(SUM(size),0), COALESCE(MAX(size),0)
-FROM (SELECT COUNT(*) AS n, SUM(`+sqlPageSize+`) AS size FROM showcases GROUP BY owner_id)`).Scan(&u.Pages, &u.Bytes, &u.LargestPublisher)
+	err := s.db.QueryRowContext(ctx, `WITH pages AS MATERIALIZED (SELECT owner_id, `+sqlPageSize+` AS size FROM showcases)
+SELECT COALESCE(SUM(n),0), COALESCE(SUM(size),0), COALESCE(MAX(size),0)
+FROM (SELECT COUNT(*) AS n, SUM(size) AS size FROM pages GROUP BY owner_id)`).Scan(&u.Pages, &u.Bytes, &u.LargestPublisher)
 	return u, err
 }
 

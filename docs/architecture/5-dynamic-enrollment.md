@@ -340,7 +340,7 @@ The link an owner sends is `<gateway>/?ref=<box>#invite=<code>`. A browser keeps
 | Start with empty invite and a wrong or disabled owner key | 403 `invalid owner key` | `internal/gateway/enroll.go` |
 | Start, redeem or Confirm with empty invite on a disabled box | 403 `box is disabled` | `internal/gateway/enroll.go`, `internal/store/store.go` |
 | Start with empty invite above the per-owner-key limit (5/min or 20/24h) or per-address failed limit (20/min) | 429 with `Retry-After: 60` | `internal/gateway/enroll.go` |
-| Start or redeem while the gateway's volume is short of space | 507 `this gateway is short of disk space` with `Retry-After`. The code of a redeem stays open, so the same command works once there is room | `internal/gateway/disk_reserve.go` |
+| Start or redeem while the gateway's volume is short of space | 507 `this gateway is short of disk space` with `Retry-After`. Such a start uses up none of the starts of its invite or owner key, and the code of a redeem stays open, so the same command works once there is room | `internal/gateway/disk_reserve.go` |
 | Redeem after the 10 minutes | 410 `enrollment code expired` | `internal/gateway/enroll.go:413-415` |
 | Redeem of a code another agent redeemed | 409 `enrollment code already used` | `internal/gateway/enroll.go:416-418` |
 | Redeem of a taken name with no proof | 409 `box name is taken: enroll it again with its owner key, or from the agent that holds its box token; ...` | `internal/gateway/enroll.go:127-131`, `internal/gateway/enroll.go:443-445` |
