@@ -92,15 +92,13 @@ gh api -X POST repos/economyofwisdom/communitytokens.org/environments/release/de
   -f name='v*' -f type=tag
 ```
 
-Also on the Team plan: add the ruleset rows to the `rows` list in `scripts/repo-settings.sh` and extend `check` to read `rulesets`, so the nightly job fails when a ruleset is edited or removed.
+Also on the Team plan: add the ruleset rows to the `rows` list in `scripts/repo-settings.sh` and extend `check` to read `rulesets`, so the weekly check fails when a ruleset is edited or removed.
 
-## Nightly drift check
+## Weekly drift check
 
-The nightly job `repo-settings` runs `./check.sh repo-settings`, which runs `scripts/repo-settings.sh check` with the workflow's `GITHUB_TOKEN` (`contents: read`). That token has no administration permission, so GitHub answers HTTP 403 `Resource not accessible by integration` on the Actions, Dependabot and immutable-release endpoints, and may leave the merge fields out of the repository read. The merge rows come from the repository read, so a token that cannot read them has checked nothing: a 403 on them, or a null or missing field anywhere, is drift and fails the job. The script exits 3 when it found no drift, every merge row read, and only the Actions, Dependabot or immutable-release settings were unreadable. With `REPO_SETTINGS_ALLOW_UNREADABLE=1`, which the job sets, the stage then prints the limitation and passes. Any drift in a setting it could read, or any other API failure, fails the job. Everywhere else exit 3 fails.
+An owner runs `./check.sh repo-settings` on a laptop with their own `gh` login, weekly and after each settings change. It runs `scripts/repo-settings.sh check`, which reads each setting and names every drift. A 403 on a merge row, or a null or missing field anywhere, is drift. The script exits 3 when it found no drift, every merge row read, and only the Actions, Dependabot or immutable-release settings were unreadable; the stage fails on that too.
 
-The full read runs on a laptop with an owner's `gh` login: `./check.sh repo-settings`. Run it after each settings change and weekly. The nightly job needs no secret or token added to the repository.
-
-The job could not be dispatched before this branch reaches `main`, because `workflow_dispatch` needs the workflow file on the default branch. Its first scheduled run after the merge is the first live test.
+Until 31 December 2026 a nightly job ran the check with the workflow's `GITHUB_TOKEN`. That token can read none of the 17 settings: GitHub answers HTTP 403 on ten of them and leaves the seven merge fields empty, so the job failed every night (#308). The job can come back once the repository has a token that reads the settings.
 
 ## Release gate
 

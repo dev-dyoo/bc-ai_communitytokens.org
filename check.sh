@@ -39,7 +39,7 @@
 # other stages:
 #   budget       runs default twice; fails when the second run exceeds 60 s (the
 #                nightly workflow runs it every night with
-#                CHECK_BUDGET_SECONDS=120 on its slower 2-vCPU runner)
+#                CHECK_BUDGET_SECONDS=600 on its slower runner)
 #   precommit    gitleaks on staged changes; gofmt on staged Go files
 #   commit-msg   subject format and length (git's own "Merge " and 'Revert "'
 #                subjects pass), no attribution lines, gitleaks
@@ -56,7 +56,8 @@
 #                CT_ENGINE_RUN='/qwen2\.5' for the small model alone; the stage
 #                fails unless at least one TestEndToEndOllama model passed
 #   fuzz         each Fuzz target for ${FUZZTIME:-20s} (sandboxed on macOS)
-#   soak         go test -race -count=20 on internal/gateway (sandboxed on macOS)
+#   soak         go test -race on internal/gateway, ${SOAK_COUNT:-20} rounds
+#                (sandboxed on macOS); the nightly splits them over parallel jobs
 #   secrets-history gitleaks on every commit of every branch and tag (the
 #                nightly's scan; the per-push scan covers HEAD only)
 #   vulns-binary every main package built for each of the four targets, then
@@ -67,10 +68,8 @@
 #                /dashboard answers 200
 #   repo-settings scripts/repo-settings.sh check: the repository's merge, Actions
 #                and Dependabot settings against the wanted values, read
-#                through gh. Any drift fails. Settings the token cannot read
-#                fail too, unless REPO_SETTINGS_ALLOW_UNREADABLE=1 (the nightly
-#                job, whose workflow token cannot read them) turns that case
-#                into a printed limitation
+#                through gh with an owner's login. Any drift fails, and so does
+#                a setting the token cannot read
 #   changed-gates prints gate=true when CI must run selftest for HEAD: always
 #                on main, elsewhere when the diff from the merge-base with
 #                origin/main touches a gate file (GATE_FILES_RE); gate=true on
@@ -793,8 +792,14 @@ stage_fuzz() {
 }
 
 stage_soak() {
+  local rounds=${SOAK_COUNT:-20}
+  # go test -count=0 runs nothing and passes.
+  if [[ ! "${rounds}" =~ ^[1-9][0-9]*$ ]]; then
+    problem "SOAK_COUNT is a whole number of 1 or more, and '${rounds}' is none"
+    return
+  fi
   require_sandbox
-  "${HERMETIC[@]}" go test -race -shuffle=on -count=20 -timeout=25m ./internal/gateway/ || problem "soak failed"
+  "${HERMETIC[@]}" go test -race -shuffle=on -count="${rounds}" -timeout=25m ./internal/gateway/ || problem "soak failed"
 }
 
 # stage_vulns_binary: every main package of the root module, built for each
@@ -908,13 +913,7 @@ stage_repo_settings() {
   "${root}/scripts/repo-settings.sh" check || rc=$?
   case "${rc}" in
     0) ;;
-    3)
-      if [[ "${REPO_SETTINGS_ALLOW_UNREADABLE:-}" = 1 ]]; then
-        echo "check.sh repo-settings: this token cannot read every setting; no drift in the rest"
-      else
-        problem "some settings could not be read with this token"
-      fi
-      ;;
+    3) problem "some settings could not be read with this token" ;;
     *) problem "repository settings drifted or could not be read" ;;
   esac
 }

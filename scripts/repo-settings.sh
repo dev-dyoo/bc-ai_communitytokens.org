@@ -18,8 +18,7 @@
 #      (every merge row must still read; a null or missing field is drift;
 #      HTTP 403 "Resource not accessible by integration", which is what the
 #      workflow's default GITHUB_TOKEN gets for the Actions, Dependabot and
-#      immutable-release settings). The nightly job treats 3 as a printed
-#      limitation; every other caller treats it as a failure.
+#      immutable-release settings). ./check.sh repo-settings fails on it.
 #
 # Functions here return a status on purpose and are called in conditions, so
 # SC2310 and SC2312 are off, as in the other scripts.
