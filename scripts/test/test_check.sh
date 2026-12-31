@@ -808,6 +808,61 @@ case_vulns_binary_no_main_package() {
   ok
 }
 
+# --- soak -----------------------------------------------------------------
+
+# soak runs the gateway's tests SOAK_COUNT times. A count that go test would take as "run nothing"
+# fails, so a soak that passes ran.
+case_soak_runs_its_rounds() {
+  case_name=soak_runs_its_rounds
+  local n bad
+  reset_copy
+  slim_copy
+  plant internal/gateway/zz_planted_soak_test.go <<'GO'
+package gateway
+
+import "testing"
+
+func TestPlantedSoak(t *testing.T) { t.Error("planted") }
+GO
+  SOAK_COUNT=3 run_check soak
+  must_fail
+  n=$(grep -c -e '--- FAIL: TestPlantedSoak' "${out}" || true)
+  [[ "${n}" -eq 3 ]] || fail_case "SOAK_COUNT=3 ran ${n} rounds"
+  for bad in 0 -1 x; do
+    SOAK_COUNT="${bad}" run_check soak
+    must_fail
+    must_show "SOAK_COUNT is a whole number of 1 or more"
+    must_lack "TestPlantedSoak"
+  done
+  ok
+}
+
+# The nightly's soak is split over parallel jobs, since one round takes 2 to 4 minutes on GitHub's
+# runners and 20 in a row pass every limit. The parts add up to the 20 rounds of ./check.sh soak.
+case_soak_nightly_parts_make_20_rounds() {
+  case_name=soak_nightly_parts_make_20_rounds
+  local job parts rounds
+  : >"${out}"
+  job=$(awk '/^  [a-z-]+:$/ { on = ($1 == "soak:") } on' "${root}/.github/workflows/nightly.yml")
+  parts=$(sed -n 's/^ *part: \[\(.*\)\]$/\1/p' <<<"${job}" | tr ',' '\n' | grep -c '[0-9]' || true)
+  rounds=$(sed -n 's/^ *SOAK_COUNT: "\([0-9]*\)"$/\1/p' <<<"${job}")
+  [[ $((parts * ${rounds:-0})) -eq 20 ]] || fail_case "the nightly soaks ${parts} parts of ${rounds:-no} rounds; want 20 rounds in all"
+  grep -q 'fail-fast: false' <<<"${job}" || fail_case "a failed part of the nightly's soak stops the others"
+  if grep -q -E 'continue-on-error|\|\| *true' <<<"${job}"; then fail_case "the nightly lets a failed soak pass"; fi
+  ok
+}
+
+# --- repo-settings --------------------------------------------------------
+
+# A workflow's token can read none of the settings the stage compares (issue 308), so no workflow runs it.
+case_repo_settings_in_no_workflow() {
+  case_name=repo_settings_in_no_workflow
+  if grep -n -e 'check\.sh .*repo-settings' "${root}"/.github/workflows/*.yml >"${out}"; then
+    fail_case "a workflow runs ./check.sh repo-settings"
+  fi
+  ok
+}
+
 # --- budget ---------------------------------------------------------------
 
 # A CI job runs ./check.sh budget, which fails when the warm run of the default stages takes longer
@@ -831,7 +886,11 @@ case_budget_runs_in_ci() {
     fi
   done <<<"${jobs}"
   grep -q -F -x "BUDGET_SECONDS=\"\${CHECK_BUDGET_SECONDS:-60}\"" "${repo}/check.sh" || fail_case "check.sh's budget is not 60 s by default"
-  grep -q 'CHECK_BUDGET_SECONDS: "120"' "${repo}/.github/workflows/nightly.yml" || fail_case "the nightly budget job does not set 120 s"
+  grep -q 'CHECK_BUDGET_SECONDS: "600"' "${repo}/.github/workflows/nightly.yml" || fail_case "the nightly budget job does not set 600 s"
+  # The stage runs the default stages twice, the first time with cold caches: a job limit below 30
+  # minutes cancelled it before it measured anything.
+  j=$(awk '/^  [a-z-]+:$/ { on = ($1 == "budget:") } on && $1 == "timeout-minutes:" { print $2 }' "${repo}/.github/workflows/nightly.yml")
+  [[ "${j:-0}" -ge 30 ]] || fail_case "the nightly budget job ends after ${j:-no} minutes; two runs need 30"
   ok
 }
 
@@ -1130,6 +1189,9 @@ main() {
   case_vulns_binary_no_main_package
   case_smoke_unreachable_site
   case_smoke_base_must_be_https
+  case_soak_runs_its_rounds
+  case_soak_nightly_parts_make_20_rounds
+  case_repo_settings_in_no_workflow
   case_budget_runs_in_ci
   case_changed_gates_main_always_runs
   case_changed_gates_first_push_of_a_branch
