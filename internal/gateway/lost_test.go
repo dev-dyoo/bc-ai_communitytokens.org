@@ -200,7 +200,7 @@ func TestLostNearest(t *testing.T) {
 		"/dashbord": "/dashboard", "/Dashboard": "/dashboard", "/dashboard/": "/dashboard", "/leaderboards": "/leaderboard", "/badge": "/badges",
 		"/security.html": "/security", "/browsernode": "/browser-node", "/heroes": "/hero", "/share": "/#share-your-computer", "/join": "/#share-your-computer",
 		"/api-key": "/#get-an-api-key", "/support": "/donate", "/chat": "/messenger", "/games": "/showcase", "/privacy": "/security",
-		"/faq.html": "/faq", "/FAQ": "/faq", "/faqs": "/faq", "/questions": "/faq", "/question": "/faq",
+		"/faq.html": "/faq", "/FAQ": "/faq", "/faqs": "/faq", "/questions": "/faq", "/question": "/faq", "/BBS": "/bbs", "/bbs/": "/bbs", "/boards": "/bbs", "/bulletin-board": "/bbs",
 		"/showcase/battlehron": "/showcase/battlehorn", "/battlehorn": "/showcase/battlehorn", "/showcase/fighters": "/showcase/box-fighters",
 		"/showcase/moon-gardn": "/showcase/moon-garden", "/moon_garden": "/showcase/moon-garden",
 		"/moss-rig": "/hero/moss-rig", "/mossrig": "/hero/moss-rig", "/MOSS RIGG": "/hero/moss-rig", "/sevs-laptop": "/hero/sevslaptop", "/hero/Moss-Rig": "/hero/moss-rig",

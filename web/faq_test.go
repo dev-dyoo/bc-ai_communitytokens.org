@@ -49,8 +49,8 @@ func asRead(n *node) string { return squash(n.textContent()) }
 // has each of them once, in the order of its book, and the page says how many there are.
 func TestFAQQuestions(t *testing.T) {
 	page, all := faqQuestions(t)
-	if len(all) != 28 {
-		t.Errorf("the FAQ has %d questions, want 28", len(all))
+	if len(all) != 29 {
+		t.Errorf("the FAQ has %d questions, want 29", len(all))
 	}
 	names := map[string]string{}
 	for _, q := range all {
@@ -423,6 +423,23 @@ func TestFAQPictures(t *testing.T) {
 	}
 	if total > 90_000 {
 		t.Errorf("the pictures weigh %d bytes", total)
+	}
+}
+
+// TestFAQBoards: the FAQ says that there are no boards yet, what BBS.EXE is, and how to read the menu in a terminal.
+func TestFAQBoards(t *testing.T) {
+	q := question(t, "boards")
+	if got, want := asRead(q.find(byTag("h3"))[0]), "Where are the boards?"; got != want {
+		t.Errorf("the question is %q, want %q", got, want)
+	}
+	if got, want := asRead(q.find(byClass("short"))[0]), "We have no bulletin boards yet. BBS.EXE shows our site as an old-style text menu, and each line opens one of our pages."; got != want {
+		t.Errorf("the answer is %q, want %q", got, want)
+	}
+	if got := asRead(q); !strings.Contains(got, "type curl -L communitytokens.org"+bbsTextPath+" On Windows, type curl.exe in place of curl.") {
+		t.Errorf("the longer answer has no way to the text: %q", got)
+	}
+	if a := q.find(byTag("a")); a[0].attr["href"] != "/bbs" || asRead(a[0]) != "Open BBS.EXE" {
+		t.Errorf("its button is %q and leads to %s", asRead(a[0]), a[0].attr["href"])
 	}
 }
 

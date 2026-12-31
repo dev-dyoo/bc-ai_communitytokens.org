@@ -218,9 +218,9 @@ Every route the gateway serves. Hosts: **apex** is `communitytokens.org`; **box*
 | PUT | `/api/showcase/entries/{name}` | apex | the key that sent the entry | `sendEntry`, `internal/gateway/entries.go` | Puts a new version in the queue. The live one stays until the steward approves the new one. Another `name` in the body renames an entry that has no live version. |
 | DELETE | `/api/showcase/entries/{name}` | apex | the key that sent the entry | `removeEntry`, `internal/gateway/entries.go` | Takes the entry down at once, with a version that waits. |
 | POST | `/api/rooms` | apex | consumer or owner key | `createRoom`, `internal/gateway/rooms.go:283` | Opens a Co-Create room and returns its code (ADR 0032). |
-| GET | `/api/rooms/{code}` | apex | the room code | `getRoom`, `internal/gateway/rooms.go:365` | The room's members and messages, 300 reads a minute per client address. |
-| POST | `/api/rooms/{code}/messages` | apex | consumer or owner key | `postRoomMessage`, `internal/gateway/rooms.go:395` | Posts a message to the room. |
-| GET | `/api/rooms/{code}/stream` | apex | the room code | `streamRoom`, `internal/gateway/rooms.go:503` | The room's messages as server-sent events. Opening one counts as a read, and an address holds at most 150 open. |
+| GET | `/api/rooms/{code}` | apex | the room code | `getRoom`, `internal/gateway/rooms.go:369` | The room's members and messages, 300 reads a minute per client address. |
+| POST | `/api/rooms/{code}/messages` | apex | consumer or owner key | `postRoomMessage`, `internal/gateway/rooms.go:399` | Posts a message to the room. |
+| GET | `/api/rooms/{code}/stream` | apex | the room code | `streamRoom`, `internal/gateway/rooms.go:519` | The room's messages as server-sent events. Opening one counts as a read, and an address holds at most 150 open. |
 | GET | `/api/browser-nodes` | apex | none | `listBrowserNodes`, `internal/gateway/browser_node.go:733` | The live browser nodes. |
 | POST | `/api/browser-nodes/session` | apex | peer-vouched key or owner key | `postBrowserNodeSession`, `internal/gateway/browser_node.go:447` | Starts a browser node session for the tab's WebSocket. |
 | GET | `/api/browser-nodes/{id}/v1/models` | apex | none | `listBrowserNodeModels`, `internal/gateway/browser_node.go:740` | The model of one live browser node. |

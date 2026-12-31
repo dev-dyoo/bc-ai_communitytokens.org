@@ -580,6 +580,31 @@
   padding: 1.1rem 1.8rem 0;
 }
 
+/* The bell has the row under the cards to itself, with its picture as wide as a card. */
+@media (min-width: 701px) {
+  .cards .ring {
+    --card: calc((100% - 24px) / 3);
+    grid-area: auto / 1 / auto / -1;
+    grid-template: auto auto 1fr / var(--card) minmax(0, 1fr);
+  }
+
+  .ring > * {
+    grid-column: 2;
+  }
+
+  .ring .pic {
+    grid-area: 1 / 1 / 4 / 2;
+    border-block: 0;
+    border-right: 3px solid #14121c;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 1240px) {
+  .cards .ring {
+    --card: calc((100% - 12px) / 2);
+  }
+}
+
 /* beside a longer answer the picture keeps its shape, with a line under it */
 .spreads .pic {
   grid-area: 1 / 1 / 4 / 2;

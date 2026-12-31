@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"image/color"
 	"image/png"
+	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -82,5 +84,31 @@ func TestMessengerRoomFills(t *testing.T) {
 			}
 		}
 	}
+	p.finish()
+}
+
+// TestMessengerRoomKeepsWords: a room that refuses a message leaves the words in the field, so whoever wrote them
+// mends the name and sends them again.
+func TestMessengerRoomKeepsWords(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startChatSite(t)
+	p, _ := chatRoomTab(t, s, "keeps words")
+	p.click("#room-new")
+	p.wait("the room", `document.querySelector("#room-code-badge").textContent !== ""`, 10*time.Second)
+	p.expect(chatAnyRoom+"/messages", http.StatusBadRequest)
+	const field = `document.querySelector("#message").value`
+	const refusals = `[...` + jsConvo + `.children].filter((e) => e.textContent.includes("We keep this name for our own team. Choose another one.")).length`
+	p.typeInto("#room-handle", "Sysop")
+	p.typeInto("#message", "the kettle is on")
+	for i, button := range []string{"#send", "#ask-ai"} { // the second press sends the words that the first one left there
+		p.click(button)
+		p.wait("the refusal by "+button, refusals+` === `+strconv.Itoa(i+1), 10*time.Second)
+		if got := p.eval("the field", field); got != "the kettle is on" {
+			t.Fatalf("after a refusal by %s the field has %q", button, got)
+		}
+	}
+	p.do("another name", chromedp.Evaluate[chromedp.Void](`document.querySelector("#room-handle").value = "Ada"`))
+	p.click("#send")
+	p.wait("the message in the room", field+` === "" && [...`+jsConvo+`.querySelectorAll(".line")].some((l) => l.textContent.endsWith(": the kettle is on"))`, 10*time.Second)
 	p.finish()
 }

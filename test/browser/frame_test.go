@@ -396,7 +396,7 @@ func TestFrameMenu(t *testing.T) {
 					const bad = a.filter((x) => !x.querySelector("img") || x.getBoundingClientRect().height < 24).map((x) => x.textContent);
 					return [a.length, r.top >= 0 && r.bottom <= document.querySelector("nav.task").getBoundingClientRect().top, document.activeElement === a[0], bad.join()].join();
 				})()`)
-				if got != "15,true,true," {
+				if got != "16,true,true," {
 					t.Errorf("%s: places, on the screen, focus on the first, those without a picture: %s", path, got)
 				}
 				p.snap("menu"+strings.ReplaceAll(path, "/", "-"), "")

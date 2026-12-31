@@ -94,6 +94,12 @@ var previews = []Preview{
 		Alt:     "A desk at night with its green lamp lit, a cat, and a screen that says: Message the Sysop, our human team",
 	},
 	{
+		Path: "/bbs", Title: "Call our BBS, an old-style text menu",
+		Line:    "Ask the AI, play, join with a computer, or message the Sysop: type a letter, or tap a line.",
+		Picture: "/img/preview/bbs.png",
+		Alt:     "A window with a green screen over Vancouver at night. It says: Call our BBS. Ask the AI, play a game, join in",
+	},
+	{
 		Path: "/browser-node", Title: "Run AI in a browser tab",
 		Line:    "Load a small AI model into a tab and ask it a question. It runs on your own computer, and you need no key.",
 		Picture: "/img/preview/browser-node.png",

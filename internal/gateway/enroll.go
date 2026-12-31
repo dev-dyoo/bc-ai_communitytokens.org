@@ -94,6 +94,8 @@ func normConfirm(s string) string {
 	return b.String()
 }
 
+const errMsgReservedName = "box name is reserved"
+
 // boxNameRule returns the rule a proposed box name breaks, or "" when it is allowed.
 func boxNameRule(name string) string {
 	switch {
@@ -102,7 +104,7 @@ func boxNameRule(name string) string {
 	case !boxNameRE.MatchString(name):
 		return "box name must use only lowercase letters, digits and hyphens, and start and end with a letter or digit"
 	case reservedName(name):
-		return "box name is reserved"
+		return errMsgReservedName
 	}
 	return ""
 }
@@ -290,6 +292,10 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		taken = err == nil // the page can say so now; the agent may still prove possession at redeem
 		if err != nil && !errors.Is(err, store.ErrNoRows) {
 			internalError(w, "enroll start", err)
+			return
+		}
+		if !taken && teamName(box) { // a box that held such a name before keeps it
+			writeError(w, http.StatusBadRequest, errMsgReservedName)
 			return
 		}
 		if inviter != "" && !taken {

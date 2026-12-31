@@ -1041,6 +1041,47 @@ def lost_key(t):
     return s
 
 
+@scene('boards', 8)
+def boards(t):
+    s = Scene()
+    s.room('#16324a', '#2f6a8a', '#7fc0d8', 72, 'stripe', 58)
+    # the notice board: four pins and no paper
+    s.box(26, 10, 60, 40, WOOD, INK, WOODL, WOODD)
+    s.box(29, 13, 54, 34, '#b98a50', WOODDD)
+    n = 7
+    for _ in range(60):
+        n = (n * 1103515245 + 12345) & 0x7fffffff
+        s.p(('#a2743c', '#cfa468')[n >> 5 & 1], (31 + (n >> 8) % 50, 15 + (n >> 16) % 30))
+    for x, y, c in ((36, 19, RED), (75, 19, SKY), (36, 40, GOLD), (75, 40, LIME)):
+        s.r(x, y, 3, 3, INK)
+        s.r(x, y, 2, 2, c)
+    # where a paper would hang
+    for x in range(44, 70, 4):
+        s.p('#8f6434', (x, 22), (x + 1, 22), (x, 38), (x + 1, 38))
+    for y in range(24, 38, 4):
+        s.p('#8f6434', (43, y), (43, y + 1), (70, y), (70, y + 1))
+    s.cast('showcase/cast-bunny', 20, 88, t)
+    # the computer with the menu, on its table
+    s.r(92, 72, 56, 4, WOODL)
+    s.r(92, 75, 56, 1, WOODDD)
+    s.r(96, 76, 4, 14, WOODD)
+    s.r(140, 76, 4, 14, WOODD)
+    s.glow(120, 46, 40, 34, '#2f9a5a', .5, (88, 0, W, 72))
+    s.soft(97, 24, 46, 40, BEIGE, INK, BEIGEL, BEIGED)
+    s.box(101, 28, 38, 30, '#03140a', INK)
+    for i, w in enumerate((18, 13, 21, 15)):
+        y = 31 + i * 5
+        s.r(104, y, 3, 3, LIME)
+        s.r(109, y + 1, w, 1, '#7dff70')
+    s.r(104, 52, 3, 1, LIME)
+    if t % 4 < 2:
+        s.r(109, 51, 3, 4, LIME)
+    s.r(134, 60, 3, 1, LIMED)
+    s.r(114, 64, 12, 5, BEIGED)
+    s.soft(106, 68, 28, 4, BEIGEL, INK)
+    return s
+
+
 @scene('ring', 8)
 def ring(t):
     s = Scene()

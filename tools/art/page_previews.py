@@ -929,7 +929,7 @@ def donate():
     return s
 
 
-def taskbar(s, y=190):
+def taskbar(s, y=190, name="BrowserNode", icon=None):
     """The bar at the foot of the site's desktop, with its Start button and one open window."""
     s.box(0, y, W, H - y, GREY)
     s.box(0, y, W, 1, INK)
@@ -939,8 +939,8 @@ def taskbar(s, y=190):
     s.put(logo, 6, y + 4)
     s.words("Start", 21, y + 5, 1, INK, None, None, centre=False)
     s.bevel(66, y + 3, 100, H - y - 5, WHITE, True)
-    s.put(logo, 70, y + 4)
-    s.words("BrowserNode", 86, y + 5, 1, INK, None, None, centre=False)
+    s.put(icon or logo, 70, y + 4)
+    s.words(name, 86, y + 5, 1, INK, None, None, centre=False)
     s.bevel(W - 52, y + 3, 49, H - y - 5, GREY, True)
     for i in range(4):  # what stays awake
         s.box(W - 46 + i * 10, y + 6, 8, 7, INK)
@@ -1060,6 +1060,39 @@ def faq():
     s.words("Questions?", 200, 11, 3, WHITE, LIME_DARK, None, drop=2, space=2)
     s.words("Short answers", 200, 50, 2, "#8dff7a", LIME_DARK, None, drop=1)
     s.stand(cast("cat", 1), 356, 95)
+    return s
+
+
+def green_screen():
+    """web/img/bbs/icon.svg, 14 by 13: a computer with a green prompt on its screen."""
+    im = Image.new("RGBA", (14, 13))
+    d = ImageDraw.Draw(im)
+    for x, y, w, h, c in ((0, 0, 14, 11, INK), (1, 11, 12, 2, INK), (1, 1, 12, 9, "#efe9d2"), (12, 2, 1, 8, "#b9ae8c"), (2, 9, 11, 1, "#b9ae8c"),
+                          (2, 12, 10, 1, "#d8cfb4"), (2, 2, 10, 6, "#021006"), (3, 3, 1, 1, LIME), (4, 4, 1, 1, LIME), (3, 5, 1, 1, LIME), (6, 5, 3, 1, LIME)):
+        d.rectangle((x, y, x + w - 1, y + h - 1), fill=c)
+    return im
+
+
+@scene
+def bbs():
+    """The green screen in its window, with the view that BBS.EXE has at its head (tools/art/bbs.py)."""
+    s = city(690, 190, 0.1)
+    s.light(200, 96, 250, 130, LIME, 0.3, 7)
+    icon = green_screen()
+    s.window(58, 5, 284, 178, "BBS.EXE", icon=icon)
+    s.box(62, 22, 276, 157, INK)
+    s.box(64, 24, 272, 153, "#03140a")
+    s.light(200, 120, 170, 70, "#0a5a16", 0.5, 7)
+    s.put(art("bbs/view.webp").crop((500, 34, 772, 110)), 64, 24)
+    s.words("Call our BBS", 200, 40, 3, "#e6ffe0", LIME_DARK, INK, space=2)
+    for i, (key, name) in enumerate((("A", "Ask the AI"), ("G", "Play a game"), ("J", "Join in"))):
+        y = 100 + i * 24
+        s.words(f"[{key}]", 100, y, 2, LIME, None, None, centre=False)
+        s.words(name, 142, y, 2, "#c9ffc0", None, None, centre=False)
+    s.box(234, 150, 10, 16, LIME)
+    for y in range(25, 177, 3):  # the lines of the tube
+        s.shade_box(64, y, 272, 1, 0.3, INK)
+    taskbar(s, name="BBS.EXE", icon=icon)
     return s
 
 

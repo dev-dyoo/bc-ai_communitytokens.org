@@ -224,16 +224,29 @@
     }
   }
 
+  // counted runs fn with what the gateway counted, the answer of /api/stats or null without one: now, if it has come, and
+  // each time that this page reads it.
+  const onCount = [];
+  let count;
+  function counted(fn) {
+    onCount.push(fn);
+    if (count !== undefined) {
+      fn(count);
+    }
+  }
+
   // A page with a map reads the count for it, and the site's settings too, and hands the count on. The messenger on a
   // box's own address reaches that box alone.
   if (!document.querySelector("[data-net-figure]") && !document.body.hasAttribute("data-box")) {
     window.CT.poller(async () => {
       const r = await window.CT.call("GET", "/api/stats");
-      awake(r.ok && r.data ? r.data.boxes_online : null);
+      count = r.ok && r.data ? r.data : null;
+      awake(count ? count.boxes_online : null);
+      onCount.forEach((fn) => fn(count));
     }, 60000).start();
     window.CT.siteInfo();
   }
 
-  window.CTFrame = { rests: rests, rest: rest, lean: lean, awake: awake, mark: mark, front: front, follow: follow };
+  window.CTFrame = { rests: rests, rest: rest, lean: lean, awake: awake, counted: counted, mark: mark, front: front, follow: follow };
   window.CTShowcase = window.CTFrame; // the name that app.js has for it
 })();

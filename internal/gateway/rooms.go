@@ -299,6 +299,10 @@ func (g *Gateway) createRoom(w http.ResponseWriter, r *http.Request) {
 		title = "Co-Create Room"
 	}
 	handle := cleanRoomName(req.Handle, maxRoomAuthor)
+	if teamName(handle) || teamTitle(title) {
+		writeError(w, http.StatusBadRequest, errMsgTeamName)
+		return
+	}
 	now := g.now().UTC()
 
 	g.rooms.mu.Lock()
@@ -431,6 +435,19 @@ func (g *Gateway) postRoomMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `kind must be "human" or "ai"`)
 		return
 	}
+	model := cleanRoomName(req.Model, maxRoomModel)
+	switch {
+	case kind == "human" && teamName(author):
+		writeError(w, http.StatusBadRequest, errMsgTeamName)
+		return
+	case kind == "ai": // the page sends what the model is called, which the asker cannot change, so the answer goes in
+		if teamTitle(author) {
+			author = "AI"
+		}
+		if teamTitle(model) {
+			model = ""
+		}
+	}
 	box := strings.ToLower(strings.TrimSpace(req.Box))
 	if box != "" {
 		if !validBoxName(box) {
@@ -447,7 +464,6 @@ func (g *Gateway) postRoomMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	model := cleanRoomName(req.Model, maxRoomModel)
 	now := g.now().UTC()
 
 	g.rooms.mu.Lock()

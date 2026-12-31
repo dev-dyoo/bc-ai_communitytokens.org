@@ -168,7 +168,7 @@ func TestFramePlaces(t *testing.T) {
 		}
 	}
 	all := Frame{}.MenuPlaces()
-	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, Badges, Leaderboard, Heroes, Questions, Security, Support Public AI, Message the Sysop"; got != want {
+	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, BBS.EXE, Badges, Leaderboard, Heroes, Questions, Security, Support Public AI, Message the Sysop"; got != want {
 		t.Errorf("the menu has %s, want %s", got, want)
 	}
 	for _, p := range all {

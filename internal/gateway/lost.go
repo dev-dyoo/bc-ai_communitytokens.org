@@ -159,7 +159,7 @@ func wordOf(p string) string {
 
 // otherWords are what people call a page that has another name.
 var otherWords = map[string]string{"chat": "/messenger", "ask": "/messenger", "game": "/showcase", "games": "/showcase", "app": "/showcase", "apps": "/showcase",
-	"join": "/#share-your-computer", "privacy": "/security", "faqs": "/faq", "contact": "/sysop", "help": "/sysop"}
+	"join": "/#share-your-computer", "privacy": "/security", "faqs": "/faq", "board": "/bbs", "boards": "/bbs", "bulletin-board": "/bbs", "contact": "/sysop", "help": "/sysop"}
 
 // nearest is the page, the game or the computer that the address of r may have meant, nil when none is near.
 // Under /showcase and /hero the names there come first. A computer that the front page leaves out is no hint.

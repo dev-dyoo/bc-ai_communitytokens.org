@@ -122,8 +122,8 @@ func TestFAQForEars(t *testing.T) {
 		return out
 	}
 	drawers := names("DisclosureTriangle")
-	if len(drawers) != 11 {
-		t.Errorf("the first book has %d drawers for a screen reader, want 11", len(drawers))
+	if len(drawers) != 12 {
+		t.Errorf("the first book has %d drawers for a screen reader, want 12", len(drawers))
 	}
 	for _, name := range drawers {
 		if !strings.HasPrefix(name, "Tell me more") || !strings.HasSuffix(name, "?") {
@@ -282,7 +282,7 @@ func TestFAQWithoutScripts(t *testing.T) {
 			p := newTab(t, vp)
 			scriptsOff(p)
 			p.do("open", chromedp.Navigate(s.origin+"/faq"))
-			settles(p, "all questions", `document.querySelectorAll(".q[id]").length === 28 && [...document.querySelectorAll(".q[id]")].every((q) => q.querySelector("h3").checkVisibility() && q.querySelector(".short").checkVisibility())`)
+			settles(p, "all questions", `document.querySelectorAll(".q[id]").length === 29 && [...document.querySelectorAll(".q[id]")].every((q) => q.querySelector("h3").checkVisibility() && q.querySelector(".short").checkVisibility())`)
 			if eval[bool](p, "the search", `document.getElementById("find").checkVisibility()`) {
 				t.Error("the search shows, and does nothing without a script")
 			}

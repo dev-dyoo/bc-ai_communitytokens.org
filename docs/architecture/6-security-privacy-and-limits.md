@@ -327,7 +327,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Wrong confirmation codes | the fifth expires the enrollment | `internal/gateway/enroll.go:52`, `:462-481` |
 | Body of start, confirm and key requests | 64 KiB | `internal/gateway/api.go:38` |
 | Body of a redeem | 1 MiB, since it carries the card | `internal/gateway/api.go:39` |
-| Box name | 3 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit; `www`, `api`, `admin`, `mail`, `dl`, `agent`, `status`, `steward` and `gateway` are reserved | `internal/gateway/enroll.go:47`, `:86-97`; `internal/gateway/proxy.go:53-55` |
+| Box name | 3 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit; `www`, `api`, `admin`, `mail`, `dl`, `agent`, `status`, `steward` and `gateway` are reserved, and names of the site's own team are kept for it (ADR 0105) | `internal/gateway/team_names.go`; `internal/gateway/enroll.go:47`, `:86-97`; `internal/gateway/proxy.go:53-55` |
 | Location | up to 40 characters of letters, spaces, hyphens, apostrophes and periods | `internal/gateway/enroll.go:156-210` |
 | An owner's sentence (`description`) | 160 characters kept | `internal/gateway/profile.go` |
 | Display name and key note | 64 characters kept | `internal/gateway/api.go:40`, `:449-455` |
@@ -365,7 +365,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Open room streams per client address | 150, over every room; the next gets 429 with `Retry-After: 60` | `internal/gateway/rooms.go` (`streamRoom`) |
 | Room lifetime | 45 minutes from the last post; a gateway restart drops every room | `internal/gateway/rooms.go` |
 | Messages and members a room keeps | the last 80 messages; 32 members | `internal/gateway/rooms.go` |
-| Sizes | title 64 characters, typed name 32, message 4,000, model 64; a typed name and a model lose `#` and the signs that read as one (U+FE5F, U+FF03 and U+266F); request body 64 KiB | `internal/gateway/rooms.go`; `internal/gateway/api.go:38` |
+| Sizes | title 64 characters, typed name 32, message 4,000, model 64; a typed name and a model lose `#` and the signs that read as one (U+FE5F, U+FF03 and U+266F), and names of the site's own team are kept for it (ADR 0105); request body 64 KiB | `internal/gateway/team_names.go`; `internal/gateway/rooms.go`; `internal/gateway/api.go:38` |
 | Box an AI post names | an enrolled, enabled box or the id of an online browser tab, otherwise 400; a post may name no box | `internal/gateway/rooms.go` |
 
 ### Public reads

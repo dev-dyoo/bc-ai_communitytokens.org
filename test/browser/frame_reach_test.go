@@ -51,7 +51,7 @@ func TestReachTitleButtons(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startWholeSite(t)
 	p := newTab(t, viewport{name: "reach-buttons", width: 390, height: 844, scale: 2, mobile: true})
-	for _, path := range []string{"/", "/showcase", "/dashboard", "/badges", "/hero", "/faq", "/security", "/donate", "/browser-node", "/sysop"} {
+	for _, path := range []string{"/", "/showcase", "/dashboard", "/badges", "/hero", "/faq", "/security", "/donate", "/browser-node", "/sysop", "/bbs"} {
 		p.do("open "+path, chromedp.Navigate(f.origin()+path))
 		p.wait("the page", `document.readyState === "complete" && document.fonts.status === "loaded"`, 20*time.Second)
 		for _, bad := range eval[[]string](p, "presses beside the faces", `[...document.querySelectorAll(".titlebar .title-buttons button")].filter((b) => b.checkVisibility()).slice(0, 6).flatMap((b) => {
@@ -119,7 +119,7 @@ func TestReachWithoutScripts(t *testing.T) {
 	f := startWholeSite(t)
 	p := newTab(t, viewport{name: "reach-plain", width: 1366, height: 768, scale: 1})
 	scriptsOff(p)
-	for _, path := range []string{"/", "/showcase", "/dashboard", "/messenger", "/badges", "/leaderboard", "/hero", "/faq", "/security", "/donate", "/browser-node", "/sysop"} {
+	for _, path := range []string{"/", "/showcase", "/dashboard", "/messenger", "/badges", "/leaderboard", "/hero", "/faq", "/security", "/donate", "/browser-node", "/sysop", "/bbs"} {
 		p.do("open "+path, chromedp.Navigate(f.origin()+path))
 		for _, bad := range eval[[]string](p, "what waits for a script", `[...document.querySelectorAll("main .needs-js, main p, main li")].filter((e) => e.checkVisibility() && (e.matches(".needs-js") || /^Waiting for/.test(e.innerText.trim())))
 			.map((e) => (e.id || e.className) + ": " + e.textContent.trim().replace(/\s+/g, " ").slice(0, 60))`) {

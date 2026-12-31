@@ -10,7 +10,7 @@ changes the answer in the same pull request. */ -}}
       <form class="win find needs-js" id="find" role="search">
         <label for="find-word">What would you like to know?</label>
         <input id="find-word" type="search" autocomplete="off" placeholder="free, safe, key" aria-describedby="find-count">
-        <p class="count"><span id="find-count" role="status"></span> <a href="#all">See all 28 questions</a></p>
+        <p class="count"><span id="find-count" role="status"></span> <a href="#all">See all 29 questions</a></p>
         <ul id="find-rows" class="asks found" aria-label="Questions found" hidden></ul>
       </form>
       <img class="pet late sitter" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="">
@@ -30,7 +30,7 @@ changes the answer in the same pull request. */ -}}
       <section class="window" id="new" aria-labelledby="new-title">
         <div class="titlebar"><img src="/img/icons/seedling-24.png" width="24" height="24" alt=""><h2 id="new-title">I am new here</h2>{{template "buttons" "I am new here"}}</div>
         <div class="window-body">
-          <ul role="list" class="asks first-asks"><li><a href="#what">What is Community Tokens?</a></li><li><a href="#free">Does it cost anything?</a></li><li><a href="#start">How do I try it?</a></li><li><a href="#private">Who can read what I write?</a></li><li><a href="#coin">Is this a cryptocurrency?</a></li><li><a href="#do">What can I do here?</a></li><li><a href="#which">Which computer answers me?</a></li><li><a href="#slow">Why do I have to wait, or get no answer?</a></li><li><a href="#trust">Can I believe what it tells me?</a></li><li><a href="#who">Who runs it?</a></li><li><a href="#words">What do the words here mean?</a></li></ul>
+          <ul role="list" class="asks first-asks"><li><a href="#what">What is Community Tokens?</a></li><li><a href="#free">Does it cost anything?</a></li><li><a href="#start">How do I try it?</a></li><li><a href="#private">Who can read what I write?</a></li><li><a href="#coin">Is this a cryptocurrency?</a></li><li><a href="#do">What can I do here?</a></li><li><a href="#which">Which computer answers me?</a></li><li><a href="#slow">Why do I have to wait, or get no answer?</a></li><li><a href="#trust">Can I believe what it tells me?</a></li><li><a href="#who">Who runs it?</a></li><li><a href="#words">What do the words here mean?</a></li><li><a href="#boards">Where are the boards?</a></li></ul>
           <div class="leaves cards">
           {{- /* Source: the opening and "How it works" on the landing page; awake computers go first: docs/architecture/3-components-gateway.md, "How the pool orders the boxes". */}}
           <article class="q" id="what" aria-labelledby="what-asked" data-words="about explain meaning purpose site website introduction chatgpt" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
@@ -119,6 +119,14 @@ changes the answer in the same pull request. */ -}}
             <div class="short" itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer"><p itemprop="text">Seven come up often: model, token, box, gateway, key, invite code and vouch. You can chat without knowing any of them.</p></div>
             <div class="acts"><a class="btn" href="/#how-it-works">See how it works</a><a class="btn sm hash needs-js" href="#words">Copy link<span class="visually-hidden">: What do the words here mean?</span></a></div>
             <details class="fold"><summary>Tell me more<span class="visually-hidden">: What do the words here mean?</span></summary><div class="more"><dl class="terms"><div><dt>Model</dt><dd>the AI program that reads your question and writes the answer.</dd></div><div><dt>Token</dt><dd>a small piece of text, often part of a word, that a model reads or writes.</dd></div><div><dt>Box</dt><dd>a computer that somebody shares.</dd></div><div><dt>Gateway</dt><dd>our site in the middle. It passes questions and answers on.</dd></div><div><dt>Key</dt><dd>a long secret code that lets you or your program ask questions. Keep it to yourself, like a password.</dd></div><div><dt>Invite code</dt><dd>a code that lets one computer join.</dd></div><div><dt>To vouch</dt><dd>to say that you know somebody and trust them here.</dd></div></dl></div></details>
+          </article>
+          {{- /* Source: the menu and its text: web/bbs.go; no boards yet: ADR 0105; rooms: web/chat/messenger.html. */}}
+          <article class="q" id="boards" aria-labelledby="boards-asked" data-words="bbs bulletin board forum post thread terminal retro sysop door" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+            <h3 id="boards-asked" itemprop="name">Where are the boards?</h3>
+            <figure class="pic of-8"><img src="/img/faq/boards.webp" width="160" height="90" alt="A bunny stands before an empty notice board. Beside it a computer shows a short green menu." loading="lazy"></figure>
+            <div class="short" itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer"><p itemprop="text">We have no bulletin boards yet. BBS.EXE shows our site as an old-style text menu, and each line opens one of our pages.</p></div>
+            <div class="acts"><a class="btn" href="/bbs">Open BBS.EXE</a><a class="btn sm hash needs-js" href="#boards">Copy link<span class="visually-hidden">: Where are the boards?</span></a></div>
+            <details class="fold"><summary>Tell me more<span class="visually-hidden">: Where are the boards?</span></summary><div class="more"><p>BBS is short for bulletin board system. In the early days people called one from home to read messages, leave their own and play games.</p><p>To talk with friends here, open a chat room in <a href="/messenger">the messenger</a>. Anyone who has the room's code can read it.</p><p>To read the menu in a terminal, type <code>curl -L <span data-site-host>communitytokens.org</span>/bbs.txt</code> On Windows, type <code>curl.exe</code> in place of <code>curl</code>.</p></div></details>
           </article>
           <section class="q ring" aria-labelledby="ring-asked">
             <h3 id="ring-asked">Is your question missing?</h3>
@@ -311,11 +319,11 @@ changes the answer in the same pull request. */ -}}
     </div>
 
     <section class="win all" id="all" aria-labelledby="all-title">
-      <div class="bar"><img src="/img/faq/page.svg" width="20" height="20" alt=""><h2 id="all-title">All 28 questions</h2></div>
+      <div class="bar"><img src="/img/faq/page.svg" width="20" height="20" alt=""><h2 id="all-title">All 29 questions</h2></div>
       <div class="lists">
         <div>
           <h3><img src="/img/faq/book-red.svg" width="24" height="24" alt="">I am new here</h3>
-          <ul role="list" class="asks"><li><a href="#what">What is Community Tokens?</a></li><li><a href="#free">Does it cost anything?</a></li><li><a href="#start">How do I try it?</a></li><li><a href="#private">Who can read what I write?</a></li><li><a href="#coin">Is this a cryptocurrency?</a></li><li><a href="#do">What can I do here?</a></li><li><a href="#which">Which computer answers me?</a></li><li><a href="#slow">Why do I have to wait, or get no answer?</a></li><li><a href="#trust">Can I believe what it tells me?</a></li><li><a href="#who">Who runs it?</a></li><li><a href="#words">What do the words here mean?</a></li></ul>
+          <ul role="list" class="asks"><li><a href="#what">What is Community Tokens?</a></li><li><a href="#free">Does it cost anything?</a></li><li><a href="#start">How do I try it?</a></li><li><a href="#private">Who can read what I write?</a></li><li><a href="#coin">Is this a cryptocurrency?</a></li><li><a href="#do">What can I do here?</a></li><li><a href="#which">Which computer answers me?</a></li><li><a href="#slow">Why do I have to wait, or get no answer?</a></li><li><a href="#trust">Can I believe what it tells me?</a></li><li><a href="#who">Who runs it?</a></li><li><a href="#words">What do the words here mean?</a></li><li><a href="#boards">Where are the boards?</a></li></ul>
         </div>
         <div>
           <h3><img src="/img/faq/book-green.svg" width="24" height="24" alt="">Share my computer</h3>

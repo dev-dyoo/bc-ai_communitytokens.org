@@ -34,6 +34,7 @@ var coldAllowed = map[string][]string{
 	// The owner's own figures and the ledger count the calls that failed, and say so.
 	"own-box.js":   {"failed", "Failed calls"},
 	"dashboard.js": {" failed"},
+	"bbs.js":       {"PRIVATE MAIL"}, // what a caller of an old board may type
 	// Read by the AI model, or by the program that fetches one.
 	"chat/messenger.js":      {"selected voice or compute provider", "Invalid expression."},
 	"browser-node.js":        {"Failed to fetch "},

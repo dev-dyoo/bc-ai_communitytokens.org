@@ -117,6 +117,7 @@ window.CT = (function () {
     ["this takes the owner key of the box it names", "This owner key does not fit the box. Check the key and the name of the box, and try again."],
     ["box name is taken", "This name is taken. If the box is yours, check its owner key. Otherwise choose another name."],
     ["box name is reserved", "The site keeps this name for itself. Choose another one."],
+    ["this name is kept for the site's own team", "We keep this name for our own team. Choose another one."],
     ["box is disabled", "This box is switched off on the network. Message the Sysop to find out why."],
     ["owner key is disabled", "This owner key is switched off. Message the Sysop to find out why."],
     ["location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods", "A place takes letters, spaces, hyphens, apostrophes and periods, 40 at most."],

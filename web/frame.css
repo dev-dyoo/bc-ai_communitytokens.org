@@ -1078,15 +1078,24 @@ body:has(.menu.from-top:popover-open) .menu-door {
   width: 0.875rem;
 }
 
+/* The menu keeps to a low screen: its lines share what the browser's bars and the taskbar leave of the height, down to
+   1.95rem each. 18.4 is its sixteen lines and Pause motion, with what the two that have a second line take more. */
 .menu {
+  --tall: 100vh;
+  --row: clamp(1.95rem, (var(--tall) - var(--task) + 0.04rem - 10px) / 18.4, 2.6rem);
   position: fixed;
   inset: auto auto calc(var(--task) + 2px) 0.45rem;
   z-index: 45;
   grid-template-columns: 2.6rem 15.5rem;
-  max-height: calc(100vh - var(--task) - 1rem);
+  max-height: calc(var(--tall) - var(--task) - 1rem);
   margin: 0;
   padding: 0;
   overflow-y: auto;
+}
+
+/* On a phone 100vh is the height without the browser's bars, and the first line would stand above the screen. */
+@supports (height: 100dvh) {
+  .menu { --tall: 100dvh; }
 }
 
 .menu:not(:popover-open) {
@@ -1121,7 +1130,7 @@ body:has(.menu.from-top:popover-open) .menu-door {
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 2.6rem;
+  min-height: var(--row);
   padding: 0 1rem;
   border: 0;
   font: 700 1rem/1 var(--title);
@@ -1130,12 +1139,12 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
 .menu small {
   display: block;
-  margin-top: 0.3rem;
+  margin-top: calc((var(--row) - 1.95rem) * 0.46);
   font: 1rem/1 var(--title);
 }
 
 .menu li:has(small) a {
-  min-height: 3.4rem;
+  min-height: calc(var(--row) * 1.7 - 1.02rem);
 }
 
 .menu a:hover,
@@ -2103,33 +2112,6 @@ table.grid {
 
   .hush {
     width: 54px;
-  }
-}
-
-/* The menu keeps to a low screen. */
-@media (max-height: 760px) {
-  .menu:has(li img) :is(a, .calm) {
-    min-height: 2.25rem;
-  }
-
-  .menu:has(li img) li:has(small) :is(a, button) {
-    min-height: 2.75rem;
-  }
-}
-
-/* On a small laptop its rows stand a little closer still, so the last one shows whole. */
-@media (min-width: 701px) and (max-height: 700px) {
-  .menu:has(li img) :is(a, .calm) {
-    min-height: 2rem;
-  }
-
-  .menu:has(li img) li:has(small) :is(a, button) {
-    min-height: 2.5rem;
-  }
-
-  #way-in small,
-  .menu li:has(img) small {
-    margin-top: 0.1rem;
   }
 }
 

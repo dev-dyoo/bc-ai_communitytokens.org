@@ -90,6 +90,13 @@ var sitePages = []sitePage{
 		windows: 5,
 	},
 	{
+		file:    "bbs.html",
+		path:    "/bbs",
+		scripts: "common.js presence.js frame.js bbs.js window-buttons.js",
+		early:   "/api/stats /api/boxes",
+		windows: 1,
+	},
+	{
 		file:    "sysop.html",
 		path:    "/sysop",
 		scripts: "common.js presence.js frame.js letter.js sysop.js window-buttons.js",

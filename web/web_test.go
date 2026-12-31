@@ -37,6 +37,9 @@ func TestHandler(t *testing.T) {
 		"/faq":                                 "text/html; charset=utf-8",
 		"/faq.js":                              "text/javascript; charset=utf-8",
 		"/img/faq/what.webp":                   "image/webp",
+		"/bbs":                                 "text/html; charset=utf-8",
+		"/bbs.js":                              "text/javascript; charset=utf-8",
+		"/bbs.txt":                             "text/plain; charset=utf-8",
 		"/sysop":                               "text/html; charset=utf-8",
 		"/sysop.js":                            "text/javascript; charset=utf-8",
 		"/letter.js":                           "text/javascript; charset=utf-8",
@@ -94,7 +97,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/faq.html", "/faq/", "/img/faq", "/sysop.html", "/sysop/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/faq.html", "/faq/", "/img/faq", "/sysop.html", "/sysop/", "/bbs.html", "/bbs/", "/img/bbs/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -1093,6 +1096,8 @@ func TestPageCopy(t *testing.T) {
 	// The FAQ answers people in their own words, which Sev approved on 29 December 2026: whether this is a coin, what
 	// they earn, and which computers can join.
 	all["faq.html"] = regexp.MustCompile(`\bWindows\b|(?i)\b(coin|wallet|earn|my computer)\b`).ReplaceAllString(all["faq.html"], "")
+	// So does the row Lately of BBS.EXE, on badges, in the words that Sev approved on 30 December 2026.
+	all["bbs.js"] = strings.Replace(all["bbs.js"], `" earned the "`, "", 1)
 	// The joining steps name the system that a computer runs, for whoever has a PC. The look of the site has no such name.
 	asSystem := strings.NewReplacer("a PC with Windows 10 or 11", "", "in PowerShell on Windows", "", ">Windows</button>", "", "the command for Windows", "",
 		"The steps for Windows", "", "/Windows/.test(navigator.userAgent)", "")
