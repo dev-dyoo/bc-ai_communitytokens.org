@@ -342,7 +342,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if recordLedger {
-			p.ledger(sctx, box, key.ID, "", r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone)
+			p.ledger(sctx, box, key.ID, "", r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone, "")
 		}
 		return
 	}
@@ -378,7 +378,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	status, m, abort, why := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
 	if recordLedger {
-		p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why)
+		p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why, "")
 	}
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
@@ -503,26 +503,30 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
 // come from the engine's usage report and stay NULL without one. A call that got an answer head
 // also gets its per-hop marks (meter.hops), which admin timings and the box's health record read.
-// path is the call's endpoint, which names the kind of work. why is what the call's end says about the box, for that record alone. A served call outside the
-// tests then has the gateway check the box's rule badges.
-func (p *Proxy) ledger(ctx context.Context, box, keyID, model, path string, start time.Time, status int, m *meter, why blame) {
+// path is the call's endpoint, which names the kind of work. why is what the call's end says about the
+// box, for that record alone, and arm is the label of a test the call belongs to, "" for none
+// (trialArm, triedArm). A served call outside the tests then has the gateway check the box's rule
+// badges. ledger returns the row's id.
+func (p *Proxy) ledger(ctx context.Context, box, keyID, model, path string, start time.Time, status int, m *meter, why blame, arm string) string {
 	fault := why == blameFault
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
 		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-"),
-		BoxFault: &fault, Abandoned: why == blameAbandoned, Work: workOfPath(path)}
+		BoxFault: &fault, Abandoned: why == blameAbandoned, Work: workOfPath(path), Arm: arm}
 	if m != nil {
 		u.PromptTokens, u.CompletionTokens = m.tokens()
 		u.TTFTMS = msSince(start, m.first) // the first delta of any kind, as before the per-hop marks (ADR 0035)
 		u.MediaKind, u.MediaUnit, u.MediaQty, u.EquivalentTokens = m.media(status, u.PromptTokens != nil || u.CompletionTokens != nil)
 		u.Hops = m.hops(start, status, u.DurationMS)
+		u.AnswerBegun = arm != "" && m.begun()
 	}
 	if err := p.st.InsertUsage(ctx, u); err != nil {
 		log.Printf("box %s: ledger: %v", box, err) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
-		return
+		return u.ID
 	}
 	if u.Status >= 200 && u.Status <= 299 && !u.Test {
 		p.hub.checkBox(ctx, box)
 	}
+	return u.ID
 }
 
 func (p *Proxy) key(r *http.Request) (store.Key, error) {
@@ -628,7 +632,7 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 	out := p.consumerWriter(w) // a failed write ends the call, and the deferred Close frees the slot
 	// left is the blame when the caller leaves. An answer in one body has come whole by now, since Do
 	// waits for the first body frame; a stream has begun to answer at its first word or tool call.
-	left := func() blame { return p.leftBlame(box, model, req, s.slotAt, !m.sse || m.answered) }
+	left := func() blame { return p.leftBlame(box, model, req, s.slotAt, m.begun()) }
 	// unwritten is the blame when a write to the caller fails. A caller who stops reading ends the call
 	// themselves, so a failed write says nothing about the box unless the caller had gone before it.
 	// gone is read ahead of the write, since net/http cancels the context after a failed one.
@@ -773,6 +777,10 @@ func leftMeter(err error) *meter {
 	}
 	return &meter{marks: hopMarks{slot: left.slotAt}, left: true}
 }
+
+// begun says whether an answer had begun: a word or a tool call of a stream, or a body in one piece.
+// Reasoning alone is no answer.
+func (m *meter) begun() bool { return !m.left && (!m.sse || m.answered) }
 
 type usageReport struct {
 	PromptTokens     *int     `json:"prompt_tokens"`

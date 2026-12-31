@@ -86,13 +86,15 @@ func TestPerformanceBatch(t *testing.T) {
 	ms := 800
 	covered := PerfCall{TS: now.Unix(), EndMS: now.UnixMilli(), Box: "sev", BoxCreated: created.Unix(), HealthSince: now.Unix(), Model: "m2", Covered: true, Judged: true, Outcome: OutcomeFault}
 	first := row(OutcomeServed, true, &ms, 2000, 9000)
-	first.Tokens, first.WriteMS = &tokens, 1500 // it reasoned first
+	first.Tokens, first.WriteMS, first.Slot = &tokens, 1500, true // it reasoned first
 	asked := row(OutcomeFault, true, nil, 0, 0)
 	asked.Work = "speech"
 	covered.Work = "images"
 	older := row(OutcomeServed, false, &ms, 2000, 0)
-	older.WriteMS = 1200
-	want := []PerfCall{first, asked, row(OutcomeAbandoned, true, nil, 60_000, 60_100),
+	older.WriteMS, older.Slot = 1200, true
+	gone := row(OutcomeAbandoned, true, nil, 60_000, 60_100)
+	gone.Slot = true
+	want := []PerfCall{first, asked, gone,
 		older, row(OutcomeServed, false, nil, 0, 0), row(OutcomeFault, false, nil, 0, 0),
 		row(OutcomeCancel, false, nil, 180_000, 180_000), covered}
 	got, at, _ := readPerformance(t, s, PerfCursor{})

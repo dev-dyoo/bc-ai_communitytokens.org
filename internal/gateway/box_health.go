@@ -141,9 +141,15 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 		return err
 	}
 	book := p.book.Load()
-	shares, err := idleShares(ctx, st, book)
+	shares, err := idleShares(ctx, st, book, false)
 	if err != nil {
 		return err
+	}
+	var sharesB map[workKey]float64 // under arm B of a test, while an A/B runs
+	if book.trial.covers(now.Unix()) && book.trial.Kind == trialAB && !book.loadOnly {
+		if sharesB, err = idleShares(ctx, st, book, true); err != nil {
+			return err
+		}
 	}
 	listed := map[boxModel]bool{}
 	for _, t := range shown {
@@ -169,8 +175,13 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 	if book.loadOnly {
 		b.WriteString("health-order is off: the pool orders by load alone, and SCORE and AUTO say what on would do.\n")
 	}
+	shareHead := "AUTO"
+	if sharesB != nil {
+		shareHead = "AUTO\tAUTO B"
+		fmt.Fprintf(&b, "A test of the pool's order runs until %s (pool-trial). In half of the ten-minute blocks an auto chat goes by another order: AUTO B is the share there, and SCORE and AUTO hold for the other half.\n", trialTime(book.trial.End))
+	}
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "BOX\tMODEL\tCALLS\tFAULTS\tABANDONED\tCANCELS\tOTHER\tCHATS\tP50 MS\tP90 MS\tWORK\tSCORE\tCOUNTED\tTOK/S\tAUTO\tNOTE")
+	_, _ = fmt.Fprintln(tw, "BOX\tMODEL\tCALLS\tFAULTS\tABANDONED\tCANCELS\tOTHER\tCHATS\tP50 MS\tP90 MS\tWORK\tSCORE\tCOUNTED\tTOK/S\t"+shareHead+"\tNOTE")
 	for _, t := range shown {
 		n := t.Served + t.Faults
 		p50, p90 := "-", "-"
@@ -187,12 +198,13 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 			if !listed && !known {
 				continue
 			}
-			speed, share, note := "-", "-", "its card does not share it now"
+			speed, note := "-", "its card does not share it now"
 			if m := p.ledger.models[k]; m != nil && m.record.tokenSeconds > 0 {
 				speed = strconv.FormatFloat(float64(m.record.tokens)/m.record.tokenSeconds, 'f', 1, 64)
 			}
-			if s, ok := shares[k]; ok {
-				share = strconv.FormatFloat(100*s, 'f', 1, 64) + "%"
+			share := shareCell(shares, k)
+			if sharesB != nil {
+				share += "\t" + shareCell(sharesB, k)
 			}
 			if listed {
 				score, note = r.score, r.note()
@@ -204,7 +216,7 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%.1f\t%d\t%s\t%s\t%s\n", t.Box, t.Model, calls, strings.ToLower(work.name), score.value(0), score.counted, speed, share, note)
 		}
 		if !scored {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t-\t-\t-\t-\t-\t-\n", t.Box, t.Model, calls)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t-\t-\t-\t-\t%s\t-\n", t.Box, t.Model, calls, strings.Repeat("-\t", strings.Count(shareHead, "\t"))+"-")
 		}
 	}
 	_ = tw.Flush() // into b, which takes every write
@@ -214,9 +226,19 @@ func adminBoxHealth(ctx context.Context, st *store.Store, rest []string, out io.
 	return nil
 }
 
+// shareCell prints k's share, a dash for a model that "auto" does not pick now.
+func shareCell(shares map[workKey]float64, k workKey) string {
+	s, ok := shares[k]
+	if !ok {
+		return "-"
+	}
+	return strconv.FormatFloat(100*s, 'f', 1, 64) + "%"
+}
+
 // idleShares is how often each connected box, on the model "auto" picks there, would be the first
-// one tried for each kind of work while every box is idle.
-func idleShares(ctx context.Context, st *store.Store, book *scoreBook) (map[workKey]float64, error) {
+// one tried for each kind of work while every box is idle. byWait gives the shares of a chat in arm B
+// of a test.
+func idleShares(ctx context.Context, st *store.Store, book *scoreBook, byWait bool) (map[workKey]float64, error) {
 	boxes, err := st.ListBoxes(ctx)
 	if err != nil {
 		return nil, err
@@ -239,7 +261,7 @@ func idleShares(ctx context.Context, st *store.Store, book *scoreBook) (map[work
 				cands = append(cands, unifiedCandidate{box: b.Name, model: m, snap: boxSnapshot{models: c.Models}})
 			}
 		}
-		weigh(cands, book, work.kind, true)
+		weigh(cands, book, work.kind, true, byWait && work.kind == proto.CapChat)
 		if slices.ContainsFunc(cands, func(c unifiedCandidate) bool { return c.fits }) {
 			cands = slices.DeleteFunc(cands, func(c unifiedCandidate) bool { return !c.fits })
 		}

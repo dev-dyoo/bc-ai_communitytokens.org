@@ -59,7 +59,7 @@ func TestKindsOfWorkKeepApart(t *testing.T) {
 	weight := func() float64 {
 		e.readScores()
 		cands := []unifiedCandidate{{box: "dread", model: "qwen3.5-9b", snap: boxSnapshot{slots: 2, models: card.Models}}}
-		healthy, _ := e.gw.orderPool(cands, proto.CapChat, unifiedModelAuto, false)
+		healthy, _ := e.gw.orderPool(cands, proto.CapChat, unifiedModelAuto, false, false)
 		return healthy[0].score
 	}
 	score := weight()
@@ -187,7 +187,7 @@ func TestPoorBoxComesAfterTheOtherFreeOnes(t *testing.T) {
 		{box: "box-bad", model: healthModel, snap: boxSnapshot{slots: 1}},
 		{box: "box-good", model: healthModel, snap: boxSnapshot{slots: 1}},
 	}
-	healthy, _ := p.gw.orderPool(cands, proto.CapChat, healthModel, false)
+	healthy, _ := p.gw.orderPool(cands, proto.CapChat, healthModel, false, false)
 	if share := p.firsts(2000, cands[1:], healthModel)["box-bad"]; share != 0 {
 		t.Errorf("a box far below the best came first %.1f%% of the time with the better one free, want never", share)
 	}

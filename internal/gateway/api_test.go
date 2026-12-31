@@ -349,6 +349,33 @@ func (e *gwEnv) rows(table string) int {
 	return n
 }
 
+// textOf is a query's one text column, a line for each row.
+func (e *gwEnv) textOf(query string) string {
+	e.t.Helper()
+	db, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(e.t.Context(), query)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out strings.Builder
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			e.t.Fatal(err)
+		}
+		out.WriteString(s + "\n")
+	}
+	if err := rows.Err(); err != nil {
+		e.t.Fatal(err)
+	}
+	return out.String()
+}
+
 // dump is every row of every table, read through a connection of its own.
 func (e *gwEnv) dump() string {
 	e.t.Helper()

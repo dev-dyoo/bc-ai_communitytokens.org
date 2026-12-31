@@ -326,7 +326,7 @@ func TestPerformanceRank(t *testing.T) {
 	for _, m := range []boxModel{{"slow", "m:7b"}, {"small", "m:1b"}, {"fast", "m:7b"}, {"both", "m:7b"}} {
 		cands = append(cands, unifiedCandidate{box: m.box, model: m.model, snap: boxSnapshot{slots: 2, models: []proto.Model{{Name: m.model}}}})
 	}
-	healthy, _ := e.gw.orderPool(cands, proto.CapChat, unifiedModelAuto, false)
+	healthy, _ := e.gw.orderPool(cands, proto.CapChat, unifiedModelAuto, false, false)
 	for i, want := range []string{"fast", "both", "slow", "small"} {
 		if healthy[i].box != want {
 			t.Errorf("the pool's box %d is %s, want %s as in the ranking", i+1, healthy[i].box, want)
