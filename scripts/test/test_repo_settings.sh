@@ -153,7 +153,8 @@ printf '%s' 'not json' >"${work}/badjson/${pfx}_actions_permissions_workflow"
 run_check "${work}/badjson"
 if [[ "${rc}" -eq 1 && "${out}" == *"DRIFT default workflow permissions: UNREADABLE"* ]]; then pass; else fail "jq failure: rc ${rc}: ${out}"; fi
 
-# check.sh's repo-settings stage, with and without REPO_SETTINGS_ALLOW_UNREADABLE.
+# check.sh's repo-settings stage fails on any setting that drifted or did not read. The variable
+# REPO_SETTINGS_ALLOW_UNREADABLE once let a token that cannot read them pass, and changes nothing now.
 # check.sh asks go for the pinned toolchain before any stage; a fake go answers
 # with the version go.mod pins, so the test needs no toolchain download.
 want=$(awk '$1 == "toolchain" { print $2 }' "${here}/../../go.mod")
@@ -167,31 +168,22 @@ esac
 GOFAKE
 chmod +x "${work}/bin/go"
 run_stage() {
-  local fix=$1 allow=$2
   rc=0
-  out=$(cd "${here}/../.." && PATH="${work}/bin:${PATH}" FIX="${fix}" REPO_SETTINGS_ALLOW_UNREADABLE="${allow}" ./check.sh repo-settings 2>&1) || rc=$?
+  out=$(cd "${here}/../.." && PATH="${work}/bin:${PATH}" FIX="$1" REPO_SETTINGS_ALLOW_UNREADABLE=1 ./check.sh repo-settings 2>&1) || rc=$?
 }
-run_stage "${work}/good" ""
+run_stage "${work}/good"
 if [[ "${rc}" -eq 0 ]]; then pass; else fail "stage all good: rc ${rc}: ${out}"; fi
-run_stage "${work}/drift" 1
-if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage drift passed with allow: ${out}"; fi
-# Actions rows unreadable, merge rows readable.
-run_stage "${work}/token" ""
-if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage unreadable passed without allow: ${out}"; fi
-run_stage "${work}/token" 1
-if [[ "${rc}" -eq 0 && "${out}" == *"cannot read every setting"* ]]; then pass; else fail "stage merge rows readable with allow: rc ${rc}: ${out}"; fi
-# Every read refused: nothing was checked, so the stage fails even with allow.
+# Drift, Actions rows unreadable with the merge rows readable, every read refused, a null field, and
+# the merge rows refused.
 good_fixtures "${work}/all403"
 for f in "${work}"/all403/*; do
   mv "${f}" "${f}.keep"
   printf '%s' 'gh: Resource not accessible by integration (HTTP 403)' >"${f}.err"
 done
-run_stage "${work}/all403" 1
-if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage all unreadable passed with allow: ${out}"; fi
-run_stage "${work}/null" 1
-if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage null field passed with allow: ${out}"; fi
-run_stage "${work}/merge403" 1
-if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage merge rows 403 passed with allow: ${out}"; fi
+for f in drift token all403 null merge403; do
+  run_stage "${work}/${f}"
+  if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage passed on ${f}: ${out}"; fi
+done
 
 # apply: seven calls, patterns_allowed sent as an empty array, a second run
 # repeats the same calls and succeeds, and a refusal gives a non-zero exit.
