@@ -114,6 +114,7 @@ window.CT = (function () {
     ["invalid invite: an invite code is required for a new box", "This name is new here, so it takes an invite code. To bring back a box of yours, check its name."],
     ["invalid invite", "This gateway does not know this invite code. A code works only on the gateway that made it: check the code, and which gateway sent it."],
     ["invite already used", "This invite code has already let a computer in. Each works once, so ask for a new one."],
+    ["this takes the owner key of the box it names", "This owner key does not fit the box. Check the key and the name of the box, and try again."],
     ["box name is taken", "This name is taken. If the box is yours, check its owner key. Otherwise choose another name."],
     ["box name is reserved", "The site keeps this name for itself. Choose another one."],
     ["box is disabled", "This box is switched off on the network. Message the Sysop to find out why."],

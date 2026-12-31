@@ -38,6 +38,13 @@ func TestPresenceOnEveryPage(t *testing.T) {
 func TestPresenceStorage(t *testing.T) {
 	js := read(t, "presence.js")
 	got := ourStorage(js)
+	// An owner who chose Offline keeps their passes under a key that an older release does not read. That one shares
+	// whatever it finds under ct.presence.v1, so after a rollback they stay offline.
+	for _, want := range []string{`const PASSES = "ct.presence.v1";`, `const KEPT = "ct.presence.kept.v1";`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("presence.js lacks %q", want)
+		}
+	}
 	want := []string{"window.localStorage.getItem(key)", "window.localStorage.setItem(key, value)", "window.localStorage.removeItem(key)"}
 	if len(got) != len(want) {
 		t.Errorf("presence.js names storage on %d lines, want %d: %q", len(got), len(want), got)
@@ -70,14 +77,14 @@ func TestPresenceTimes(t *testing.T) {
 	}
 }
 
-// TestPresenceCopy: the hero profile says who sees the status before anyone turns it on, the card and
+// TestPresenceCopy: the form and the box's page say who sees the status before anyone goes online, the card and
 // the profile label the box's status and the owner's apart, and the dashboard lists the people.
 func TestPresenceCopy(t *testing.T) {
-	hero, dash := squash(read(t, "hero.html")), squash(read(t, "dashboard.html"))
+	hero, dash, js := squash(read(t, "hero.html")), squash(read(t, "dashboard.html")), read(t, "presence.js")
 	for _, want := range []string{
-		"Off until you turn it on.",
-		"Everyone can see it, on this profile, on your box's card and in the dashboard's list of people online.",
-		`<button type="button" class="btn" id="own-share" aria-describedby="own-share-who">Show when I am online</button>`,
+		`<h3>Show that you are here</h3>`,
+		`<span id="own-share-line">Everyone can then see it, beside your box.</span>`,
+		`<button type="button" class="btn" id="own-share" aria-describedby="own-share-line">Go online</button>`,
 		`<span id="hero-owner" class="hero-status" hidden></span>`,
 	} {
 		if !strings.Contains(hero, want) {
@@ -98,8 +105,9 @@ func TestPresenceCopy(t *testing.T) {
 		t.Error("the list of people is a live region, which would speak each time someone comes or goes")
 	}
 	for name, wants := range map[string][]string{
-		"dashboard.js": {`"Box: " + `, `"Owner: " + `},
+		"dashboard.js": {`"Box: " + `, `"Owner: " + `, "An owner shows here once they go online."},
 		"hero.js":      {`"Box: " + `, `"Owner: " + `},
+		"presence.js":  {`"Everyone can see it."`, "We keep no history of it.", "This browser remembers you for 90 days after your last visit"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(read(t, name), want) {
@@ -111,7 +119,52 @@ func TestPresenceCopy(t *testing.T) {
 	if !strings.Contains(report, "delete box.owner_status") {
 		t.Error("the network report saves people's statuses to a file")
 	}
-	if sec := visible(read(t, "security.html")); !strings.Contains(sec, "A box owner's own status") || !strings.Contains(sec, "It keeps no history") {
-		t.Error("security.html does not say what is held of an owner's status")
+	sec := visible(read(t, "security.html"))
+	for _, want := range []string{"A box owner's own status", "It keeps no history", "for 90 days after the last visit", "Sign out"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("security.html does not say %q of an owner's status", want)
+		}
+	}
+	for name, text := range map[string]string{"hero.html": hero, "security.html": sec, "dashboard.js": read(t, "dashboard.js"), "own-box.js": read(t, "own-box.js"), "presence.js": js} {
+		for _, gone := range []string{"Stop sharing", "Show when I am online", "I'm away", "The bar at the top", "sharing on"} {
+			if strings.Contains(text, gone) {
+				t.Errorf("%s still says %q", name, gone)
+			}
+		}
+	}
+}
+
+// TestPresenceNoBar (ADR 0104): the bar across every page is gone, with its rules in every sheet.
+func TestPresenceNoBar(t *testing.T) {
+	names := append(lookSheets(), siteScripts()...)
+	for _, name := range append(names, "style.css", "home.css", "dashboard.css", "hero.css") {
+		if m := regexp.MustCompile(`presence-(?:bar|text|actions)`).FindString(read(t, name)); m != "" {
+			t.Errorf("%s still has %s", name, m)
+		}
+	}
+}
+
+// TestPresenceWayIn (ADR 0104): whoever shares nothing finds one line, at the foot of the Start menu, and nothing
+// else of it on the page. It needs the script, so it waits for one. A box's own address has another store, so the
+// messenger there leaves the line out.
+func TestPresenceWayIn(t *testing.T) {
+	for file, page := range inFrame(t) {
+		menu := page.find(byID("menu"))[0]
+		lines := menu.find(byTag("li"))
+		last := lines[len(lines)-1]
+		if !last.is("needs-js") || !last.is("first-of") || last.textContent() == "" {
+			t.Errorf("%s: the last line of the Start menu is %q", file, last.textContent())
+			continue
+		}
+		b := last.find(byTag("button"))
+		if len(b) != 1 || b[0].attr["id"] != "way-in" || strings.Join(strings.Fields(b[0].textContent()), " ") != "Go onlineFor owners of a box" {
+			t.Errorf("%s: the way in is %q", file, last.textContent())
+		}
+		if n := len(page.find(func(n *node) bool { return strings.Contains(n.attr["src"], "/owner-") })); n != 1 {
+			t.Errorf("%s shows a visitor %d pictures of the light, want the one in the menu", file, n)
+		}
+	}
+	if site, box := chatAnswer(t, "/messenger"), chatAnswer(t, "/"); !strings.Contains(site, `id="way-in"`) || strings.Contains(box, "way-in") || strings.Contains(box, "Go online") {
+		t.Error("the messenger on the site lacks the way in, or a box's own address has it")
 	}
 }

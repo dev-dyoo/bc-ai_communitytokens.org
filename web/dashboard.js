@@ -344,7 +344,7 @@ function main(handed, takeKey) {
     const here = (list || []).map((c) => ({ box: c.name, name: c.display_name || c.name, status: CTPresence.statusOf(c.owner_status) }))
       .filter((p) => p.status !== "")
       .sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name, "en-CA") : a.status === "online" ? -1 : 1));
-    setText($("people-empty"), !list ? "The list is waiting for the server." : here.length === 0 ? "The list is empty right now. An owner shows here once they turn sharing on." : "");
+    setText($("people-empty"), !list ? "The list is waiting for the server." : here.length === 0 ? "The list is empty right now. An owner shows here once they go online." : "");
     show("people-empty", here.length === 0);
     show("people", here.length > 0);
     const held = $("people").contains(document.activeElement) ? document.activeElement : null;

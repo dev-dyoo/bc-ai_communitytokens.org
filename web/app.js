@@ -801,6 +801,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     en.lastMessage = "";
     en.ownerKey = "";
     askWhy("", "");
+    offerOnline("", "");
     for (const id of ["enroll-command", "enroll-machine", "enroll-expired", "enroll-live", "taken", "owner-place", "proved", "owner-key-once", "owner-key-kept"]) {
       show(id, false);
     }
@@ -1140,10 +1141,36 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
       return;
     }
     const r = await call("GET", "/api/boxes/" + encodeURIComponent(box));
-    if (r.ok && r.data && r.data.description === "" && en.state === "confirmed" && $("live-name").textContent === box) {
+    if (en.state !== "confirmed" || $("live-name").textContent !== box) {
+      return;
+    }
+    if (r.ok && r.data && r.data.description === "") {
       askWhy(box, typedKey);
+    } else {
+      offerOnline(box, typedKey);
     }
   }
+
+  // ---- Go online (ADR 0104) ----
+
+  // The question comes first. Once it is answered or left out, one line in its place offers the owner to show that they
+  // are here too, with the key that the page holds anyway. Whoever is signed in for this box on this browser needs none.
+  let mine = { box: "", key: "" };
+
+  function offerOnline(box, key) {
+    const wanted = !!key && !CTPresence.boxes().has(box);
+    mine = wanted ? { box: box, key: key } : { box: "", key: "" };
+    say($("live-online-result"), "");
+    show("live-online", wanted);
+    drawOnline();
+  }
+
+  CTPresence.onChange(() => {
+    if (CTPresence.boxes().has(mine.box)) {
+      mine.key = "";
+    }
+  });
+  const drawOnline = CTPresence.offer($("live-online"), () => Object.assign({ say: (words, bad) => say($("live-online-result"), words, bad) }, mine));
 
   // whySays ends each answer with the way to "Edit profile", in a tab of its own: this one shows the owner key.
   function whySays(box, isError, ...text) {
@@ -1160,6 +1187,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
   function whyAnswered(...text) {
     const at = document.activeElement;
     whySays(why.box, false, ...text, "have your owner key ready and press");
+    offerOnline(why.box, why.key);
     why = null;
     if (at === document.body || $("why-form").contains(at)) {
       $("live-hero-link").focus({ preventScroll: true });

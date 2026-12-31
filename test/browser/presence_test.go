@@ -1,13 +1,14 @@
-// An owner's own status in headless Chrome, against a running gateway: one browser turns it on, and
-// another browser sees it. Only with CT_BROWSER=1:
+// An owner's own status in headless Chrome, against a running gateway: one browser goes online, and another browser sees
+// it. The way in, the light beside the clock and its window have tests of their own in owner_light_test.go. Only with
+// CT_BROWSER=1:
 //
-//	CT_BROWSER=1 go test -v -count=1 -run OwnerStatus ./test/browser/
+//	CT_BROWSER=1 go test -v -count=1 -run 'TestOwnerStatus' ./test/browser/
 package browser
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,18 +16,16 @@ import (
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
+	"github.com/past5/communitytokens.org/internal/gateway"
 	"github.com/past5/communitytokens.org/web"
 )
 
-// TestOwnerStatus (#436, ADR 0070): an owner turns sharing on at the hero profile with the box's
-// owner key, which the browser does not keep. A visitor in another browser then sees the box's
-// status and the owner's side by side on the card and the profile, and the owner in the list of
-// people. Away, ten quiet minutes, an hour of quiet, input in another tab, a closed tab and Stop
-// sharing each show there. Everything fits a phone.
+// TestOwnerStatus (#436, ADR 0070, ADR 0104): an owner goes online with the name of the box and its owner key, which the
+// site does not keep. A visitor in another browser then sees the box's status and the owner's side by side on the card
+// and the profile, and the owner in the list of people. Away, ten quiet minutes, an hour of quiet, input in another tab,
+// a closed tab, Offline and Sign out each show there. Everything fits a phone.
 func TestOwnerStatus(t *testing.T) {
-	if os.Getenv("CT_BROWSER") != "1" {
-		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
-	}
+	skipWithoutBrowser(t)
 	for _, vp := range []viewport{
 		{name: "presence-1440x900", width: 1440, height: 900, scale: 1},
 		{name: "presence-360x740", width: 360, height: 740, scale: 2, mobile: true},
@@ -39,6 +38,7 @@ func TestOwnerStatus(t *testing.T) {
 
 			owner := newTab(t, vp)
 			owner.expect("/api/presence", http.StatusForbidden)
+			owner.expect("/api/presence", http.StatusUnauthorized) // a word still on its way when the other tab signs out
 			owner.do("open the hero profile", chromedp.Navigate(s.origin+"/hero/alice"))
 			owner.wait("YourBox.exe", `!document.querySelector("#own-window").hidden`, 10*time.Second)
 			seen := vp
@@ -48,8 +48,6 @@ func TestOwnerStatus(t *testing.T) {
 			visitor.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 			profile.do("open the same profile", chromedp.Navigate(s.origin+"/hero/alice"))
 
-			const bar = `document.querySelector(".presence-bar")`
-			const store = `JSON.stringify(Object.entries(localStorage))`
 			// everywhere waits until the card, the profile and the list all show status; "" is blank.
 			everywhere := func(what, status string) {
 				t.Helper()
@@ -73,28 +71,30 @@ func TestOwnerStatus(t *testing.T) {
 			}
 
 			everywhere("before", "")
-			if got := eval[string](owner, "the bar and the store", `String(`+bar+`) + `+store); got != "null[]" {
-				t.Errorf("before sharing: %s, want no bar and an empty store", got)
+			if got := eval[string](owner, "the light and the store", lightSays+` + `+lightStore); got != "none[]" {
+				t.Errorf("before going online: %s, want no light and an empty store", got)
 			}
-			if got := owner.text(".own-share"); !strings.Contains(got, "Off until you turn it on.") || !strings.Contains(got, "Everyone can see it") {
-				t.Errorf("the switch does not say who sees the status: %q", got)
+			if got := owner.text(".own-share"); !strings.Contains(got, "Everyone can then see it, beside your box.") {
+				t.Errorf("the box's page does not say who sees the status: %q", got)
 			}
-			owner.click("#own-share")
-			owner.wait("a key is needed", `document.querySelector("#own-share-result").textContent === "Enter the owner key of alice in the field Owner key first." && document.activeElement.id === "own-key"`, 5*time.Second)
+
+			// With the key in its field one press is enough. A key that does not fit is told there.
 			owner.typeInto("#own-key", bob)
 			owner.click("#own-share")
-			owner.wait("the refusal", `document.querySelector("#own-share-result").textContent === "That key does not own this box. Enter the owner key of alice."`, 5*time.Second)
+			owner.wait("the refusal", `document.querySelector("#own-share-result").textContent === "This owner key does not fit the box. Check the key and the name of the box, and try again." &&
+				document.activeElement.id === "own-share"`, 5*time.Second)
 			everywhere("after a refusal", "")
-
-			// On, with the keyboard.
 			owner.click("#own-forget")
 			owner.typeInto("#own-key", alice)
-			owner.do("focus the switch", chromedp.Focus(chromedp.CSS("#own-share")))
+			owner.do("focus the button", chromedp.Focus(chromedp.CSS("#own-share")))
 			owner.do("press it", chromedp.KeyEvent(kb.Enter))
-			owner.wait("sharing", bar+` !== null && `+bar+`.querySelector(".presence-text").textContent === "Everyone can see that you are online, as the owner of alice." &&
-				document.querySelector("#own-share").textContent === "Stop sharing" && document.activeElement.id === "own-share"`, 10*time.Second)
+			owner.lit("on", onlineNow)
+			where := map[bool]string{false: "beside the clock.", true: "at the foot of the screen."}[vp.mobile]
+			if got, want := eval[string](owner, "the box's page", `document.querySelector("#own-share-row").innerText.trim()`), "You are online. To change it, press this picture "+where; got != want {
+				t.Errorf("the box's page says %q, want %q", got, want)
+			}
 			everywhere("on", "online")
-			if got := eval[string](owner, "the store", store); strings.Contains(got, alice) || strings.Contains(got, "ctk_") || !strings.Contains(got, "cts_") {
+			if got := eval[string](owner, "the store", lightStore); strings.Contains(got, alice) || strings.Contains(got, "ctk_") || !strings.Contains(got, "cts_") {
 				t.Error("the store holds the owner key, or no pass")
 			}
 			owner.wait("the owner's own profile", `document.querySelector("#hero-owner").textContent === "Owner: online"`, 10*time.Second)
@@ -104,15 +104,18 @@ func TestOwnerStatus(t *testing.T) {
 				}
 			}
 			checkNames(t, visitor)
-			owner.snap("bar", "header.window")
-			owner.snap("switch", "#own-window")
+			owner.lightOpens()
+			owner.wait("the window", lightWindow+` === "You are online | Everyone can see that you are here, beside your box alice. | Online | Add a box / Sign out"`, 5*time.Second)
+			owner.snap("window", "")
+			owner.lightShuts()
+			owner.snap("your-box", "#own-window")
 			visitor.pick("alice")
 			visitor.snap("card-online", "#box-alice")
 			visitor.snapPart("people-online", "people-window") // its tab stays open, for the focus below
 			profile.snap("profile-online", "#hero-window")
 
-			// Away by hand, from the bar.
-			owner.click(".presence-actions button:first-child")
+			owner.chooses("away")
+			owner.lit("away by hand", "away: You are away, as the owner of alice")
 			everywhere("away by hand", "away")
 
 			// Bob comes online: he stands before alice, who is away. The focus stays on her link.
@@ -149,18 +152,20 @@ func TestOwnerStatus(t *testing.T) {
 			visitor.snap("card-away", "#box-alice")
 			visitor.snap("people-away", "#people-window")
 			profile.snap("profile-away", "#hero-window")
-			owner.click(".presence-actions button:first-child")
+			owner.chooses("online")
 			everywhere("back by hand", "online")
+			owner.lightShuts()
 
 			// A second page of the same browser shares the clock: a quiet stretch shows as away, an hour
 			// as blank, and input in either page brings the status back. The clock is the same at every
 			// width, so the phone takes only the messenger of it.
 			second := owner.openTab("second")
+			second.expect("/api/presence", http.StatusUnauthorized)
 			second.do("open the badges", chromedp.Navigate(s.origin+"/badges"))
-			second.wait("the bar there", bar+`?.textContent.includes("you are online")`, 10*time.Second)
+			second.lit("the light there", onlineNow)
 			if vp.mobile {
 				second.do("to the messenger", chromedp.Navigate(s.origin+"/messenger"))
-				second.wait("the bar in the messenger", bar+`?.dataset.status === "online"`, 10*time.Second)
+				second.lit("the light in the messenger", onlineNow)
 				second.snap("messenger", "")
 			} else {
 				ago(second, "11")
@@ -168,10 +173,10 @@ func TestOwnerStatus(t *testing.T) {
 				owner.click("#own-title")
 				everywhere("input in the first page", "online")
 				ago(second, "61")
-				owner.wait("the bar says why", bar+`.querySelector(".presence-text").textContent.startsWith("This browser shares nothing after an hour without input.")`, 5*time.Second)
+				owner.lit("an hour of quiet", "offline: You are offline for now")
 				// The second page reloads, as a browser that restores its tabs does: that is no input.
 				second.do("reload", chromedp.Reload())
-				second.wait("still paused", bar+`?.dataset.status === "paused"`, 10*time.Second)
+				second.lit("still paused", "offline: You are offline for now")
 				everywhere("an hour of quiet", "")
 				owner.click("#own-title")
 				everywhere("back after the hour", "online")
@@ -180,17 +185,17 @@ func TestOwnerStatus(t *testing.T) {
 				eval[string](owner, "into the cache and out again", `(window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
 					localStorage.setItem("ct.presence.input.v1", String(Date.now() - 61 * 60000)),
 					window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })), "")`)
-				owner.wait("the bar after the cache", bar+`.dataset.status === "paused" && `+bar+`.querySelector(".presence-text").textContent.startsWith("This browser shares nothing")`, 5*time.Second)
+				owner.lit("after the cache", "offline: You are offline for now")
 				owner.click("#own-title")
 				everywhere("back from the cache", "online")
 
 				// The first page leaves the site; the second still renews. Then the messenger, alone.
-				second.wait("the second page online", bar+`?.dataset.status === "online"`, 10*time.Second)
+				second.lit("the second page", onlineNow)
 				owner.do("leave the site", chromedp.Navigate("about:blank"))
 				pause(t.Context(), 12*time.Second) // past the grace a closed page has
 				everywhere("one page closed", "online")
 				second.do("to the messenger", chromedp.Navigate(s.origin+"/messenger"))
-				second.wait("the bar in the messenger", bar+`?.dataset.status === "online"`, 10*time.Second)
+				second.lit("the light in the messenger", onlineNow)
 				second.snap("messenger", "")
 				pause(t.Context(), 12*time.Second)
 				everywhere("in the messenger alone", "online")
@@ -198,20 +203,34 @@ func TestOwnerStatus(t *testing.T) {
 				everywhere("every page closed", "")
 			}
 
-			// Coming back turns nothing on by hand: this browser still shares. Stop ends it everywhere.
+			// Coming back takes no press: this browser is still signed in. Offline ends the status everywhere, and the
+			// light stays to come back with. An older release would find nothing to share in its place of the store.
 			owner.do("back to the profile", chromedp.Navigate(s.origin+"/hero/alice"))
 			second.do("and to the badges", chromedp.Navigate(s.origin+"/badges"))
 			everywhere("back on the site", "online")
-			second.wait("the bar", bar+`?.dataset.status === "online"`, 10*time.Second)
-			second.click(".presence-actions button:last-child")
-			second.wait("the words after Stop", bar+`.querySelector(".presence-text").textContent === "Sharing is off. Your status shows as blank." &&
-				document.activeElement === `+bar+`.querySelector(".presence-text")`, 5*time.Second)
-			owner.wait("the other page follows", bar+`.hidden && document.querySelector("#own-share").textContent === "Show when I am online"`, 5*time.Second)
-			everywhere("off", "")
-			if got := eval[string](second, "the store after Stop", store); got != "[]" {
-				t.Errorf("Stop leaves %d characters in the store", len(got))
+			second.lit("on both pages", onlineNow)
+			second.chooses("offline")
+			second.wait("the words after Offline", lightWindow+` === "You are offline | Others see your box alice and nothing of you. | Offline | Add a box / Sign out" &&
+				document.activeElement.dataset.status === "offline"`, 5*time.Second)
+			owner.lit("the other page follows", "offline: You are offline")
+			everywhere("offline", "")
+			if got := eval[string](second, "what an older release finds", `String(localStorage.getItem("ct.presence.v1")) + localStorage.getItem("ct.presence.input.v1")`); got != "nullnull" {
+				t.Error("an older release would show this owner as online")
 			}
+			second.snap("offline", "")
 			visitor.snap("people-nobody", "#people-window")
+
+			// Online again at once, well within the three minutes in which the gateway refuses the old pass.
+			second.chooses("online")
+			everywhere("online again", "online")
+			second.lightOpens()
+			second.click(".own-foot button:last-child")
+			second.wait("signed out", lightSays+` === "none" && !`+lightOpen, 5*time.Second)
+			owner.wait("the other page follows", lightSays+` === "none" && document.querySelector("#own-share").checkVisibility()`, 5*time.Second)
+			everywhere("signed out", "")
+			if got := eval[string](second, "the store after Sign out", lightStore); got != "[]" {
+				t.Errorf("Sign out leaves %d characters in the store", len(got))
+			}
 			for _, p := range []*tab{owner, second, visitor, profile} {
 				p.finish(s)
 			}
@@ -219,91 +238,79 @@ func TestOwnerStatus(t *testing.T) {
 	}
 }
 
-// TestOwnerStatusTwoBrowsers (#436, ADR 0070): an owner shares from a laptop and from a phone. The bar
-// of each says what everyone sees, also when that is the other browser's word. After a quiet stretch
-// the button keeps its words when the owner comes back, and a press does what it says. Stop sharing leaves the browser's store empty and
-// no old words on the page, and a dashboard that loses the server shows no owner as here.
+// TestOwnerStatusTwoBrowsers (#436, ADR 0070): an owner is signed in on a laptop and on a phone. The window of each says
+// what everyone sees, also when that is the other browser's word, and the light shows that something is off. After a
+// quiet stretch a press does what it says, with the pointer and with the keyboard. A dashboard that loses the server
+// shows no owner as here.
 func TestOwnerStatusTwoBrowsers(t *testing.T) {
-	if os.Getenv("CT_BROWSER") != "1" {
-		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
-	}
+	skipWithoutBrowser(t)
 	s := startSite(t)
-	s.gw.Chat = web.Chat()
 	alice := enrollOverHTTPAt(t, s, "alice", "Vancouver")
 	laptop := newTab(t, viewport{name: "presence-laptop", width: 1440, height: 900, scale: 1})
 	phone := newTab(t, viewport{name: "presence-phone", width: 360, height: 740, scale: 2, mobile: true})
 	visitor := newTab(t, viewport{name: "presence-watcher", width: 1440, height: 900, scale: 1})
 	visitor.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
+	const card = `document.querySelector("#box-alice .status.owner")`
 
-	const (
-		mode    = ".presence-actions button:first-child"
-		off     = ".presence-actions button:last-child"
-		barText = `document.querySelector(".presence-text").textContent`
-		result  = `document.querySelector("#own-share-result").textContent`
-		card    = `document.querySelector("#box-alice .status.owner")`
-	)
-	// quiet puts the last input back in time and has the page look, as its own timer would.
-	quiet := func(p *tab, minutes string) {
-		t.Helper()
-		eval[string](p, "quiet for "+minutes+" minutes", `(localStorage.setItem("ct.presence.input.v1", String(Date.now() - `+minutes+` * 60000)),
-			document.dispatchEvent(new Event("visibilitychange")), "")`)
-	}
-	move := func(p *tab) {
-		t.Helper()
-		eval[string](p, "move the pointer", `(document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles: true })), "")`)
-	}
-	// barState is what the press left: the page's status, the button's next offer and the kept choice.
-	const barState = `document.querySelector(".presence-bar").dataset.status + ", " + document.querySelector("` + mode + `").textContent + ", " +
-		JSON.parse(localStorage.getItem("ct.presence.v1")).away`
-
-	for name, p := range map[string]*tab{"laptop": laptop, "phone": phone} {
-		p.do("open the hero profile", chromedp.Navigate(s.origin+"/hero/alice"))
-		p.wait("YourBox.exe", `!document.querySelector("#own-window").hidden`, 10*time.Second)
-		p.typeInto("#own-key", alice)
-		p.click("#own-share")
-		p.wait("sharing", result+` === "Sharing is on."`, 10*time.Second)
-		for press, how := range map[string]func(){
-			"a click": func() { p.click(mode) },
-			"Enter": func() {
-				p.do("focus the button", chromedp.Focus(chromedp.CSS(mode)))
+	// One after the other: the phone signs in while the laptop is online.
+	for _, one := range []struct {
+		name string
+		p    *tab
+	}{{"laptop", laptop}, {"phone", phone}} {
+		p := one.p
+		openShowcase(p, s.origin+"/hero/alice")
+		p.goesOnline("alice", alice)
+		p.lit("signed in", onlineNow)
+		for press, choose := range map[string]func(string){
+			"a click": func(word string) { p.chooses(word) },
+			"Enter": func(word string) {
+				p.do("focus "+word, chromedp.Focus(chromedp.CSS(`#own-status .row[data-status="`+word+`"]`)))
 				p.do("press Enter", chromedp.KeyEvent(kb.Enter))
 			},
 		} {
-			// The way to the button moves the pointer over the page, which is input too.
+			p.lightOpens()
 			for _, step := range []struct {
 				what string
 				do   func()
-				want string
+				want string // the title of the window and the choice that is pressed
 			}{
-				{"ten quiet minutes", func() { quiet(p, "11") }, "away, I'm away, false"},
-				{"a move", func() { move(p) }, "online, I'm away, false"},
-				{"a press on I'm away", how, "away, I'm online, true"},
-				{"an hour of quiet, away by hand", func() { quiet(p, "61") }, "paused, I'm online, true"},
-				{"a move after the hour", func() { move(p) }, "away, I'm online, true"},
-				{"a press on I'm online", how, "online, I'm away, false"},
-				{"ten quiet minutes again", func() { quiet(p, "11") }, "away, I'm away, false"},
-				{"a press on I'm away with no move before it", how, "away, I'm online, true"},
-				{"a second press", how, "online, I'm away, false"},
+				{"ten quiet minutes", func() { p.quietFor("11") }, "You are away for now, Online"},
+				{"a move", p.moves, "You are online, Online"},
+				{"a press on Away", func() { choose("away") }, "You are away, Away"},
+				{"an hour of quiet, away by hand", func() { p.quietFor("61") }, "You are offline for now, Away"},
+				{"a move after the hour", p.moves, "You are away, Away"},
+				{"a press on Online", func() { choose("online") }, "You are online, Online"},
+				{"ten quiet minutes again", func() { p.quietFor("11") }, "You are away for now, Online"},
+				{"a press on Away with no move before it", func() { choose("away") }, "You are away, Away"},
+				{"a second press", func() { choose("online") }, "You are online, Online"},
 			} {
 				step.do()
-				if got := eval[string](p, "the bar after "+step.what, barState); got != step.want {
-					t.Errorf("%s, with %s, after %s: %s, want %s", name, press, step.what, got, step.want)
+				const state = `document.querySelector("#own-status-title").textContent + ", " + document.querySelector('#own-status .row[aria-pressed="true"]').textContent`
+				// Once the gateway has answered the phone, its window says that everyone still sees the laptop's word.
+				other := step.want
+				if one.name == "phone" && !strings.HasPrefix(other, "You are online") {
+					other = strings.Replace(strings.Replace(other, " for now", "", 1), ",", " here,", 1)
 				}
+				p.wait(one.name+", with "+press+", after "+step.what+": "+step.want, `[`+jsString(step.want)+`, `+jsString(other)+`].includes(`+state+`)`, 5*time.Second)
 			}
 		}
 	}
 
 	// Away on the phone: everyone still sees the laptop's word.
-	phone.click(mode)
-	phone.wait("away here, online there", barText+` === "You are away in this browser. Everyone still sees you as online, as the owner of alice, from another page or browser of yours."`, 10*time.Second)
+	phone.chooses("away")
+	const elsewhere = "Everyone still sees you as online, from another browser of yours."
+	phone.wait("away here, online there", lightWindow+` === `+jsString("You are away here | "+elsewhere+" | Away | Add a box / Sign out"), 10*time.Second)
+	phone.lit("the light", "trouble: You are away here")
 	phone.wait("the profile on the same screen", `document.querySelector("#hero-owner").textContent === "Owner: online"`, 10*time.Second)
-	phone.snap("bar-away-here", "header.window")
-	// An hour of quiet on the phone.
-	quiet(phone, "61")
-	const paused = "This browser shares nothing after an hour without input. It shares again when you are back."
-	phone.wait("paused", barText+`.startsWith(`+jsString(paused)+`)`, 5*time.Second)
-	phone.wait("paused here, online there", barText+` === `+jsString(paused+" Everyone still sees you as online, as the owner of alice, from another page or browser of yours."), 20*time.Second)
-	phone.snap("bar-paused-here", "header.window")
+	phone.snap("away-here", "")
+	phone.quietFor("61")
+	phone.quietFor("61") // the first look after the hour says goodbye, and the next one asks
+	phone.wait("paused here, online there", lightWindow+` === `+jsString("You are offline here | An hour went by without a touch. "+elsewhere+" | Away | Add a box / Sign out"), 20*time.Second)
+	phone.chooses("offline")
+	phone.wait("offline here, online there", lightWindow+` === `+jsString("You are offline here | "+elsewhere+" Go offline there too. | Offline | Add a box / Sign out"), 10*time.Second)
+	phone.snap("offline-here", "")
+	phone.do("another page", chromedp.Navigate(s.origin+"/badges"))
+	phone.lit("the light of the next page", "trouble: You are offline here")
 
 	// The dashboard loses the server: neither the card nor the list says that anyone is here.
 	visitor.wait("the card", card+`?.textContent.trim() === "Owner: online" && !`+card+`.hidden`, 10*time.Second)
@@ -315,84 +322,180 @@ func TestOwnerStatusTwoBrowsers(t *testing.T) {
 	eval[string](visitor, "the server is back", `(window.fetch = window.kept, "")`)
 	visitor.wait("the card again", card+`.hidden === false`, 20*time.Second)
 
-	// Stop on the laptop, with a slow answer and the pointer still moving.
+	// Sign out on the phone, where nothing is shared: the light goes. On the laptop, with a slow answer and the pointer
+	// still moving, it goes with the answer.
+	phone.lightOpens()
+	phone.click(".own-foot button:last-child")
+	phone.wait("signed out on the phone", lightSays+` === "none"`, 5*time.Second)
 	eval[string](laptop, "slow the goodbye", `(window.kept = window.fetch, window.fetch = (url, init) => init && init.method === "DELETE" ?
 		new Promise((go) => setTimeout(go, 1000)).then(() => window.kept(url, init)) : window.kept(url, init), "")`)
-	laptop.click(off)
-	eval[string](laptop, "move the pointer", `(window.dispatchEvent(new PointerEvent("pointermove")), "")`)
-	laptop.wait("stopped", barText+` === "Sharing is off. Your status shows as blank."`, 10*time.Second)
-	if got := eval[string](laptop, "the store after Stop", `JSON.stringify(Object.keys(localStorage))`); got != "[]" {
-		t.Errorf("Stop sharing leaves %s in the store", got)
+	laptop.lightOpens()
+	laptop.click(".own-foot button:last-child")
+	laptop.moves()
+	laptop.lit("on its way", "offline: Signing out")
+	laptop.wait("signed out", lightSays+` === "none"`, 10*time.Second)
+	if got := eval[string](laptop, "the store after Sign out", lightStore); got != "[]" {
+		t.Error("Sign out leaves something in the store")
 	}
-	if got := eval[string](laptop, "the words by the switch", result); got != "" {
-		t.Errorf("after a stop from the bar the switch still says %q", got)
-	}
-	quiet(phone, "61")
-	phone.wait("paused, and blank for everyone", barText+` === `+jsString(paused+" Your status shows as blank."), 10*time.Second)
 	visitor.wait("blank on the card", card+`.hidden`, 10*time.Second)
-	// The first touch after the hour is the press itself, and the words above the button get shorter.
-	phone.click(off)
-	phone.wait("stopped on the phone", barText+` === "Sharing is off. Your status shows as blank."`, 5*time.Second)
 	for _, p := range []*tab{laptop, phone, visitor} {
 		p.finish(s)
 	}
 }
 
-// TestOwnerStatusBar (#436, ADR 0070): the bar stays where the focus is and claims nothing early while
-// Stop sharing waits for its answers, with a renewal still on its way. Keys on its buttons count as
-// input. When one of two passes ends, the bar says which.
-func TestOwnerStatusBar(t *testing.T) {
-	if os.Getenv("CT_BROWSER") != "1" {
-		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+// newOwnerKeyOf gives a box another owner key, as the steward does for an owner who lost theirs.
+func newOwnerKeyOf(t *testing.T, s *site, name string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := gateway.Admin(t.Context(), s.st, []string{"rotate-owner-key", name}, &out); err != nil {
+		t.Fatal(err)
 	}
+	return strings.TrimSpace(out.String())
+}
+
+// TestOwnerStatusHonest (ADR 0070, ADR 0104): when the server does not take a status, or does not hear that it ended, the
+// window says so and the light shows that something is off. When one of two passes ends, it names the box, and one
+// sign-in puts it right.
+func TestOwnerStatusHonest(t *testing.T) {
+	skipWithoutBrowser(t)
 	s := startSite(t)
-	s.gw.Chat = web.Chat()
 	keys := map[string]string{"alice": enrollOverHTTPAt(t, s, "alice", "Vancouver"), "bob": enrollOverHTTPAt(t, s, "bob", "Whistler")}
-	p := newTab(t, viewport{name: "presence-bar", width: 1440, height: 900, scale: 1})
+	p := newTab(t, viewport{name: "presence-honest", width: 1440, height: 900, scale: 1})
 	p.expect("/api/presence", http.StatusUnauthorized)
-	for _, box := range []string{"bob", "alice"} {
-		p.do("open the hero profile of "+box, chromedp.Navigate(s.origin+"/hero/"+box))
-		p.wait("YourBox.exe", `!document.querySelector("#own-window").hidden`, 10*time.Second)
-		p.typeInto("#own-key", keys[box])
-		p.click("#own-share")
-		p.wait("sharing", `document.querySelector("#own-share-result").textContent === "Sharing is on."`, 10*time.Second)
-	}
+	openShowcase(p, s.origin+"/badges")
+	p.goesOnline("alice", keys["alice"])
 	const (
-		mode    = ".presence-actions button:first-child"
-		off     = ".presence-actions button:last-child"
-		barText = `document.querySelector(".presence-text").textContent`
+		away   = `(window.kept = window.kept || window.fetch, window.fetch = () => Promise.reject(new TypeError("away")), "")`
+		back   = `(window.fetch = window.kept, "")`
+		look   = `(document.dispatchEvent(new Event("visibilitychange")), "")`
+		onlyMe = "You are online | Everyone can see that you are here, beside your box alice. | Online | Add a box / Sign out"
 	)
-
-	// Input is written down at most once in five seconds, so the key comes after that.
-	pause(t.Context(), 6*time.Second)
-	eval[string](p, "nine quiet minutes", `(localStorage.setItem("ct.presence.input.v1", String(Date.now() - 9 * 60000)), "")`)
-	p.do("focus the button", chromedp.Focus(chromedp.CSS(mode)))
-	p.do("press a key there", chromedp.KeyEvent(kb.PageDown))
-	if !eval[bool](p, "the last input", `Date.now() - Number(localStorage.getItem("ct.presence.input.v1")) < 60000`) {
-		t.Error("a key on the bar's button does not count as input")
+	says := func(what, want string) {
+		t.Helper()
+		p.wait(what, lightWindow+` === `+jsString(want), 10*time.Second)
 	}
+	says("at first", onlyMe)
 
+	eval[string](p, "the server away", away)
+	eval[string](p, "the next look", look)
+	says("on its way", "Your status is on its way | The server does not answer, so you may show as offline. This page tries again every minute. | Online | Add a box / Sign out")
+	p.lit("the light", "trouble: Your status is on its way")
+	p.snap("on-its-way", "")
+	eval[string](p, "the server back", back)
+	eval[string](p, "the next look", look)
+	says("taken", onlyMe)
+
+	const late = "The server does not answer, so your status may show for up to 3 more minutes."
+	eval[string](p, "the server away", away)
+	p.chooses("offline")
+	says("offline, unheard", "You are offline here | "+late+" | Offline | Add a box / Sign out")
+	eval[string](p, "the server back", back)
+	openShowcase(p, s.origin+"/security")
+	p.lightOpens()
+	says("the next page knows", "You are offline here | "+late+" | Offline | Add a box / Sign out")
+	p.chooses("online")
+	says("online again", onlyMe)
+
+	// A second box joins the first, and its pass is spoiled.
+	p.click(".own-foot button:nth-child(2)")
+	p.wait("the form for one more", lightForm+` && document.querySelector("#go-online-title").textContent === "Add a box"`, 5*time.Second)
+	p.snap("add-a-box", "")
+	p.typeInto("#go-online-box", "http://Bob.communitytokens.org/ ") // the address that joining gave
+	p.typeInto("#go-online-key", keys["bob"])
+	p.click("#go-online .btn.default")
+	says("two boxes", "You are online | Everyone can see that you are here, beside your boxes alice and bob. | Online | Add a box / Sign out")
+	p.lit("the light of two", "online: You are online, as the owner of alice and bob")
 	eval[string](p, "spoil bob's pass", `(() => { const s = JSON.parse(localStorage.getItem("ct.presence.v1")); const was = s.boxes.bob.pass;
 		s.boxes.bob.pass = was.slice(0, 5) + (was[5] === "a" ? "b" : "a") + was.slice(6);
 		localStorage.setItem("ct.presence.v1", JSON.stringify(s)); document.dispatchEvent(new Event("visibilitychange")); return ""; })()`)
-	p.wait("the bar says that bob's ended", barText+` === "Everyone can see that you are online, as the owner of alice. Your status as the owner of bob is off: the site no longer takes this browser's pass. Turn it on again on the box's Hero Profile."`, 10*time.Second)
+	const again = "This browser can no longer show you beside bob. Sign in once more with the owner key."
+	says("bob's ended", "Please sign in again | Everyone can see that you are here, beside your box alice. / "+again+" | Online | Sign in again / Sign out")
+	p.lit("the light", "trouble: Please sign in again")
+	p.snap("one-ended", "")
+	openShowcase(p, s.origin+"/badges")
+	p.lit("the next page knows", "trouble: Please sign in again")
+	p.lightOpens()
+	p.click(".own-foot button:first-child")
+	p.wait("the form for bob", lightForm+` && document.querySelector("#go-online-box").value === "bob" && document.activeElement.id === "go-online-key"`, 5*time.Second)
+	p.typeInto("#go-online-key", keys["bob"])
+	p.do("Enter", chromedp.KeyEvent(kb.Enter))
+	says("both again", "You are online | Everyone can see that you are here, beside your boxes alice and bob. | Online | Add a box / Sign out")
 
-	eval[string](p, "slow the server", `(window.kept = window.fetch, window.fetch = (url, init) => new Promise((go) =>
-		setTimeout(go, init && init.method === "PUT" ? 500 : init && init.method === "DELETE" ? 2500 : 0)).then(() => window.kept(url, init)), "")`)
-	p.click(mode) // its renewal is answered while the stop still waits
-	p.do("focus Stop sharing", chromedp.Focus(chromedp.CSS(off)))
-	p.do("press it", chromedp.KeyEvent(kb.Enter))
-	const waiting = `(() => { const b = document.querySelector(".presence-bar"); return b.hidden + ", " + b.querySelector(".presence-actions").hidden + ", " +
-		(document.activeElement === b.querySelector(".presence-text")) + ", " + b.querySelector(".presence-text").textContent; })()`
-	for _, when := range []string{"at once", "after the renewal's answer"} {
-		if got := eval[string](p, "the bar "+when, waiting); got != "false, true, true, Turning sharing off." {
-			t.Errorf("while Stop waits, %s: %s", when, got)
-		}
-		pause(t.Context(), 1200*time.Millisecond)
+	// Both owner keys are replaced: every pass has ended, so no choice is left to press.
+	newOwnerKeyOf(t, s, "bob")
+	fresh := newOwnerKeyOf(t, s, "alice")
+	eval[string](p, "the next look", look)
+	says("all ended", "Please sign in again | This browser can no longer show you beside alice and bob. Sign in once more with the owner key. |  | Sign in again / Sign out")
+	p.snap("all-ended", "")
+	p.click(".own-foot button:last-child")
+	p.wait("signed out", lightSays+` === "none" && localStorage.length === 0`, 5*time.Second)
+
+	// Sign out with the server away: its window says what may stand, and the light goes with it.
+	p.goesOnline("alice", fresh)
+	says("with the new key", onlyMe)
+	eval[string](p, "the server away", away)
+	p.click(".own-foot button:last-child")
+	says("signed out, unheard", "You are signed out | "+late+" |  | ")
+	p.snap("signed-out-late", "")
+	p.lightShuts()
+	p.wait("the light goes with its window", lightSays+` === "none"`, 5*time.Second)
+	eval[string](p, "the server back", back)
+	p.finish(s)
+}
+
+// TestOwnerStatusComesBack (ADR 0104): a pass of an earlier day is traded for a fresh one on a visit, so its owner stays
+// signed in without the key. One that an older release wrote is taken over. The pages of one browser trade it once.
+func TestOwnerStatusComesBack(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	alice := enrollOverHTTPAt(t, s, "alice", "Vancouver")
+	p := newTab(t, viewport{name: "presence-back", width: 390, height: 844, scale: 1, mobile: true})
+	openShowcase(p, s.origin+"/badges")
+	p.goesOnline("alice", alice)
+	p.lit("signed in", onlineNow)
+	const (
+		held = `(JSON.parse(localStorage.getItem("ct.presence.v1") || localStorage.getItem("ct.presence.kept.v1")).boxes.alice.pass)`
+		aged = `(() => { for (const k of ["ct.presence.v1", "ct.presence.kept.v1"]) { const s = JSON.parse(localStorage.getItem(k)); if (s) { for (const v of Object.values(s.boxes)) { AGE; } localStorage.setItem(k, JSON.stringify(s)); } } return ""; })()`
+		day  = "v.at -= 25 * 3600000"
+	)
+	first := eval[string](p, "the pass", held)
+	openShowcase(p, s.origin+"/security")
+	p.lit("the next page", onlineNow)
+	if got := eval[string](p, "the pass", held); got != first {
+		t.Error("the next page of the same day traded the pass")
 	}
-	p.wait("stopped", barText+` === "Sharing is off. Your status shows as blank."`, 10*time.Second)
-	if got := eval[string](p, "the bar in the end", waiting); got != "false, true, true, Sharing is off. Your status shows as blank." {
-		t.Errorf("after Stop: %s", got)
+	for what, age := range map[string]string{"a pass of yesterday": day, "a pass that an older release wrote": "delete v.at; delete v.again"} {
+		was := eval[string](p, "the pass", held)
+		pause(t.Context(), 1100*time.Millisecond) // two passes of the same second are the same
+		eval[string](p, what, strings.Replace(aged, "AGE", age, 1))
+		openShowcase(p, s.origin+"/badges")
+		p.wait(what+": a fresh one", held+` !== `+jsString(was), 10*time.Second)
+		p.lit(what, onlineNow)
 	}
+
+	// Offline for a day: the visit counts all the same, and shows nobody.
+	p.chooses("offline")
+	p.wait("offline", lightWindow+`.startsWith("You are offline | Others see")`, 5*time.Second)
+	was := eval[string](p, "the pass", held)
+	pause(t.Context(), 1100*time.Millisecond)
+	eval[string](p, "a day later", strings.Replace(aged, "AGE", day, 1))
+	openShowcase(p, s.origin+"/security")
+	p.wait("a fresh one while offline", held+` !== `+jsString(was), 10*time.Second)
+	p.lit("still offline", "offline: You are offline")
+	p.chooses("online")
+	p.wait("online", lightWindow+`.startsWith("You are online | Everyone")`, 5*time.Second)
+
+	// Two pages look at the same moment: they end with one pass between them, and Offline leaves nothing behind.
+	q := p.openTab("second")
+	openShowcase(q, s.origin+"/badges")
+	q.lit("the second page", onlineNow)
+	eval[string](p, "a day later", strings.Replace(aged, "AGE", day, 1))
+	for _, one := range []*tab{p, q} {
+		eval[string](one, "look", `(document.dispatchEvent(new Event("visibilitychange")), "")`)
+	}
+	pause(t.Context(), time.Second)
+	q.chooses("offline")
+	q.wait("offline for everyone", lightWindow+` === "You are offline | Others see your box alice and nothing of you. | Offline | Add a box / Sign out"`, 5*time.Second)
+	q.finish(s)
 	p.finish(s)
 }

@@ -486,29 +486,6 @@ html.has-taskbar .window.is-max {
   bottom: var(--taskbar);
 }
 
-/* The bar on every page of someone who shares that they are here (presence.js) */
-.presence-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.9rem;
-  padding: 0.4rem clamp(0.7rem, 1.4vw, 1.1rem);
-  background: var(--white);
-  color: var(--black);
-  border-top: 2px solid var(--dark);
-}
-
-.presence-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.presence-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
 .panel {
   border: 2px solid;
   border-color: var(--shade) var(--white) var(--white) var(--shade);
@@ -2222,12 +2199,7 @@ td.none {
     content: "";
     grid-row: 1 / 3;
     grid-column: 1;
-    min-height: calc(100vh - 24px + var(--bar, 0px));
-  }
-  /* An owner who shares their status has the bar in the head. The windows keep their heights and end
-     that much lower. */
-  .dash:has(.presence-bar:not([hidden])) {
-    --bar: 3.7rem;
+    min-height: calc(100vh - 24px);
   }
   .dash-head {
     grid-row: 1;
@@ -2272,7 +2244,7 @@ td.none {
      under the head trade 1.1rem of padding above and below for 0.5rem, and the network row's
      floor falls by the same 1.2rem, so the drawing keeps the height it has at the floor. */
   html.has-taskbar .dash::before {
-    min-height: calc(100vh - 24px - var(--taskbar) + var(--bar, 0px));
+    min-height: calc(100vh - 24px - var(--taskbar));
   }
   html.has-taskbar .dash-grid {
     grid-template-rows: auto minmax(13.8rem, 1fr) auto;

@@ -1,25 +1,30 @@
-// An owner's own status, beside their box's (ADR 0070). A box's owner turns sharing on in this
-// browser, on the box's Hero Profile, and while any page of the site is open its script says
-// "online" or "away" once a minute. The gateway forgets a status it has not heard for three minutes,
-// so a closed laptop, a lost connection and a browser that froze the page all end it.
+// An owner's own status, beside their box's (ADR 0070), and the light in the taskbar that shows it (ADR 0104). A box's
+// owner goes online once with the box's name and its owner key. While any page of the site is open its script then says
+// "online" or "away" once a minute. The gateway forgets a status it has not heard for three minutes, so a closed
+// laptop, a lost connection and a browser that froze the page all end it.
 //
 // What the browser keeps is a pass, which sets this owner's status and opens nothing else, and when
-// the last input came. The owner key goes out once, in a header, and is kept nowhere. The pages of
-// one browser share both, so input in any of them counts for all. On a box's own address the store
-// is another site's and empty, so the messenger there says nothing.
+// the last input came. The owner key goes out once, in a header, and we keep it nowhere: the browser's own password
+// manager may offer to. The pages of one browser share both, so input in any of them counts for all. On a box's own
+// address the store is another site's and empty, so the messenger there says nothing.
 //
 // Every page loads this file from /presence.js, the messenger from /_/presence.js.
 "use strict";
 
 window.CTPresence = (function () {
-  const PASSES = "ct.presence.v1"; // {"away": bool, "boxes": {name: {"pass", "ends_at"}}}
+  const PASSES = "ct.presence.v1"; // while this browser shares: {"away": bool, "boxes": {name: {"pass", "ends_at", "at", "again"}}}
+  // While their owner is offline here the passes wait under this name. An older release does not read it, so after a
+  // rollback it shares nothing. {"boxes": as above, "ended": [boxes that ask to sign in again], "late": until when an
+  // Offline that the server did not hear may still show, in ms}
+  const KEPT = "ct.presence.kept.v1";
   const INPUT = "ct.presence.input.v1"; // the last input, in ms since 1970 by this computer's clock
   const RENEW = 60 * 1000; // the gateway holds a page's word for three times this
   const AWAY_AFTER = 10 * 60 * 1000;
   const PAUSE_AFTER = 60 * 60 * 1000;
   const NOTE_EVERY = 5 * 1000; // how often input is written down
   const GONE_AFTER = 12 * 1000; // the gateway lets a closed page's word stand for ten seconds
-  const PRESS = 1000; // a press on the bar's buttons is over by then
+  const DAY = 24 * 60 * 60 * 1000; // a pass older than this is traded for a fresh one, so 90 days count from the last visit
+  const LINGER = 3 * RENEW; // how long a status stands that nobody ended
   const PASS_RE = /^cts_[a-z2-7]{80,200}$/;
   const BOX_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
@@ -58,30 +63,53 @@ window.CTPresence = (function () {
     }
   }
 
-  // load is the passes as they stand, with anything misshapen left out.
-  function load() {
-    let kept = null;
+  function parsed(key) {
     try {
-      kept = JSON.parse(read(PASSES) || "null");
+      return JSON.parse(read(key) || "null") || {};
     } catch (e) {
-      kept = null;
+      return {};
     }
-    const boxes = new Map();
-    for (const [name, v] of Object.entries((kept && kept.boxes) || {})) {
-      if (BOX_RE.test(name) && v && typeof v.pass === "string" && PASS_RE.test(v.pass)) {
-        boxes.set(name, { pass: v.pass, ends_at: typeof v.ends_at === "string" ? v.ends_at : "" });
-      }
-    }
-    return { away: !!(kept && kept.away), boxes: boxes };
   }
 
+  // passesIn is the passes of a stored list, with anything misshapen left out. "at" is when this browser got a pass, by
+  // its own clock, and "again" marks one whose owner went offline: the gateway wants a fresh one before it counts again.
+  function passesIn(kept, again) {
+    const boxes = new Map();
+    for (const [name, v] of Object.entries(kept.boxes || {})) {
+      if (BOX_RE.test(name) && v && typeof v.pass === "string" && PASS_RE.test(v.pass)) {
+        boxes.set(name, { pass: v.pass, ends_at: typeof v.ends_at === "string" ? v.ends_at : "", at: Number(v.at) || 0, again: again || v.again === true });
+      }
+    }
+    return boxes;
+  }
+
+  // load is what this browser holds: the boxes whose owner is signed in here, whether they are offline or away by
+  // choice, and the boxes that ask to sign in again.
+  function load() {
+    const now = parsed(PASSES);
+    const kept = parsed(KEPT);
+    const on = passesIn(now, false);
+    const boxes = new Map([...passesIn(kept, true), ...on]);
+    const ended = new Set((Array.isArray(kept.ended) ? kept.ended : []).filter((name) => typeof name === "string" && BOX_RE.test(name) && !boxes.has(name)));
+    return { offline: on.size === 0 && boxes.size > 0, away: now.away === true, late: Number(kept.late) || 0, boxes: boxes, ended: ended };
+  }
+
+  // save writes the list that gains a box before the one that loses it, so another page never sees neither.
   function save(s) {
-    if (s.boxes.size === 0) {
+    const on = s.boxes.size > 0 && !s.offline;
+    const boxes = Object.fromEntries(s.boxes);
+    if (on) {
+      write(PASSES, JSON.stringify({ away: s.away, boxes: boxes }));
+    }
+    if (s.ended.size > 0 || (s.boxes.size > 0 && s.offline)) {
+      write(KEPT, JSON.stringify({ boxes: on ? {} : boxes, ended: [...s.ended], late: s.late }));
+    } else {
+      drop(KEPT);
+    }
+    if (!on) {
       drop(PASSES);
       drop(INPUT);
-      return;
     }
-    write(PASSES, JSON.stringify({ away: s.away, boxes: Object.fromEntries(s.boxes) }));
   }
 
   // quiet is how long ago the last input came, in ms. A clock set back would make it negative, and
@@ -103,10 +131,12 @@ window.CTPresence = (function () {
 
   const newPage = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   let page = newPage(); // this page's name for itself; a new one each time it says goodbye
-  let status = "off"; // off, online, away or paused
+  let status = "off"; // off, offline, online, away or paused
   let reached = true; // the gateway took this page's last word
   const seen = new Map(); // box name -> what everyone sees of its owner, "" for blank, while that is known
-  let note = ""; // what the bar says of sharing that ends or has ended
+  const tried = new Set(); // passes that the gateway gave no fresh one for
+  let leaving = false; // the owner pressed Offline or Sign out, and the answers are on their way
+  let parting = ""; // what is left to say after Sign out, until its window closes
   let idle = false; // the last look found no input for ten minutes
   let timer = 0;
   let turn = Promise.resolve(); // one renewal at a time, so an older word never lands last
@@ -135,7 +165,9 @@ window.CTPresence = (function () {
 
   // goodbye tells the gateway that this page is closing, or its owner has gone quiet. The browser
   // may cut it short, and then the gateway forgets the page by itself.
+  let left = 0; // when this page last said goodbye: its word stands a little longer
   function goodbye() {
+    left = Date.now();
     const gone = page;
     page = newPage();
     for (const v of load().boxes.values()) {
@@ -143,10 +175,45 @@ window.CTPresence = (function () {
     }
   }
 
-  // ask reads what everyone sees of this owner, for a page that has gone quiet and sends no word:
-  // another browser of theirs can still share.
+  // entry is what the browser keeps of a pass that the gateway gave.
+  const entry = (data) => ({ pass: data.pass, ends_at: String(data.ends_at || ""), at: Date.now(), again: false });
+  const gave = (r) => r.ok && !!r.data && typeof r.data.pass === "string" && PASS_RE.test(r.data.pass);
+
+  const aged = (v) => !tried.has(v.pass) && !(Math.abs(Date.now() - v.at) < DAY);
+  const due = (v) => aged(v) || (v.again && !tried.has(v.pass));
+
+  // fresh trades the pass of a box for a new one, good for 90 days from now, and returns what the store then holds: the
+  // same one when the gateway gave none, null when the owner signed out meanwhile. One page of the browser asks at a
+  // time, and the others find its answer.
+  async function fresh(name, was) {
+    const trade = async () => {
+      const before = load().boxes.get(name);
+      if (!before || before.pass !== was.pass) {
+        return before || null;
+      }
+      const r = await send("POST", "", was.pass, { box: name });
+      const s = load();
+      const now = s.boxes.get(name);
+      if (!now || now.pass !== was.pass) {
+        return now || null;
+      }
+      if (!gave(r)) {
+        if (r.status >= 400 && r.status < 500 && r.status !== 429) {
+          tried.add(was.pass);
+        }
+        return now;
+      }
+      s.boxes.set(name, entry(r.data));
+      save(s);
+      return s.boxes.get(name);
+    };
+    return navigator.locks ? navigator.locks.request("ct.presence", trade) : trade();
+  }
+
+  // ask reads what everyone sees of this owner, for a page that sends no word: another browser of theirs can still share.
   async function ask() {
-    for (const name of load().boxes.keys()) {
+    const when = status;
+    for (const [name, v] of load().boxes) {
       let card = null;
       try {
         const res = await fetch("/api/boxes/" + name, { cache: "no-store", signal: inTime() });
@@ -154,7 +221,7 @@ window.CTPresence = (function () {
       } catch (e) {
         card = null;
       }
-      if (status !== "paused") {
+      if (status !== when || leaving) {
         return;
       }
       if (card) {
@@ -162,25 +229,47 @@ window.CTPresence = (function () {
       } else {
         seen.delete(name);
       }
+      if (when === "offline" && aged(v)) { // a visit counts, whatever its status
+        await fresh(name, v);
+      }
     }
     draw();
   }
 
-  // tell renews every box's status once. A pass the gateway no longer takes leaves the store, unless
-  // another page has put a newer one in its place.
+  // tell renews every box's status once. A box whose pass the gateway no longer takes, and trades for no other, waits
+  // until its owner signs in again.
   async function tell(word) {
+    const holds = () => status === word && !load().offline; // otherwise a newer look is waiting its turn
+    const put = (v) => send("PUT", "", v.pass, { page: page, status: word });
     let all = true;
-    for (const [name, v] of load().boxes) {
-      if (status !== word) {
-        return; // a newer look is waiting its turn
+    for (const name of load().boxes.keys()) {
+      let v = load().boxes.get(name);
+      if (v && holds() && due(v)) {
+        v = await fresh(name, v);
       }
-      const r = await send("PUT", "", v.pass, { page: page, status: word });
-      if (r.status === 401) {
+      if (!holds()) {
+        return;
+      }
+      if (!v) {
+        continue;
+      }
+      let r = await put(v);
+      if (r.status === 401 && !tried.has(v.pass)) {
+        const next = await fresh(name, v);
+        if (next && next.pass !== v.pass && holds()) {
+          v = next;
+          r = await put(v);
+        }
+      }
+      if (r.status === 401 && !holds()) {
+        return;
+      }
+      if (r.status === 401 && tried.has(v.pass)) {
         const s = load();
         if (s.boxes.has(name) && s.boxes.get(name).pass === v.pass) {
           s.boxes.delete(name);
+          s.ended.add(name);
           save(s);
-          note = "Your status as the owner of " + name + " is off: the site no longer takes this browser's pass. Turn it on again on the box's Hero Profile.";
         }
       } else if (!r.ok) {
         all = false;
@@ -202,22 +291,32 @@ window.CTPresence = (function () {
     window.clearTimeout(timer);
     timer = 0;
     const s = load();
-    if (s.boxes.size === 0) {
-      status = "off";
+    if (s.boxes.size === 0 || s.offline) {
+      const now = s.offline ? "offline" : "off";
+      if (status !== now) {
+        status = now;
+        seen.clear();
+      }
+      if (s.offline) {
+        timer = window.setTimeout(look, RENEW);
+        if (!document.hidden && !leaving) {
+          ask();
+        }
+      }
       draw();
       return turn;
     }
-    note = "";
     const q = quiet();
     idle = q >= AWAY_AFTER;
-    const next = q < AWAY_AFTER ? AWAY_AFTER - q : q < PAUSE_AFTER ? PAUSE_AFTER - q : status === "paused" ? RENEW : GONE_AFTER;
+    const next = q < AWAY_AFTER ? AWAY_AFTER - q : q < PAUSE_AFTER ? PAUSE_AFTER - q : Date.now() - left > GONE_AFTER ? RENEW : GONE_AFTER + 500;
     timer = window.setTimeout(look, Math.min(RENEW, next));
+    leaving = false;
     if (q >= PAUSE_AFTER) {
       if (status !== "paused") {
         status = "paused";
         seen.clear();
         goodbye();
-      } else if (!document.hidden) {
+      } else if (!document.hidden && Date.now() - left > GONE_AFTER) {
         ask();
       }
       draw(); // each time: a page back from the browser's cache still shows the words it left with
@@ -234,11 +333,10 @@ window.CTPresence = (function () {
   }
 
   // touched notes input. A person who comes back after a quiet stretch shows as here at once, unless
-  // they had chosen away. When that input is a press on one of the bar's buttons, the look waits for its
-  // click: other words above the button can wrap to fewer lines and move it from under a finger.
+  // they had chosen away.
   let notedAt = 0;
-  function touched(ev) {
-    if (status === "off") {
+  function touched() {
+    if (status === "off" || status === "offline") {
       return; // most visitors share nothing, so their input costs no read of the store
     }
     const now = Date.now();
@@ -246,166 +344,580 @@ window.CTPresence = (function () {
     if (Math.abs(now - notedAt) < NOTE_EVERY && was < AWAY_AFTER) {
       return;
     }
-    if (load().boxes.size === 0) {
-      return; // sharing stopped in another page, whose word of it is on its way here
+    const s = load();
+    if (s.boxes.size === 0 || s.offline) {
+      return; // sharing ended in another page, whose word of it is on its way here
     }
     notedAt = now;
     write(INPUT, String(now));
-    if (was >= AWAY_AFTER && bar && ev.target instanceof Node && bar.actions.contains(ev.target)) {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(look, PRESS); // the click looks sooner
-    } else if (was >= AWAY_AFTER) {
+    if (was >= AWAY_AFTER) {
       look();
     }
   }
 
   // ---- What its owner does ----
 
-  // start turns sharing on for box with its owner key and returns send's answer. That answer is the
-  // pass alone: the status starts with the first renewal, in a browser that can also end it.
+  const UNKNOWN = "Something went wrong on our side. Try again in a minute.";
+
+  // start signs the owner of box in on this browser with its owner key and shows them as online, beside every box they
+  // signed in for. It returns {ok, words}, words for whoever pressed. The gateway's answer is the pass alone: the status
+  // starts with the first renewal, in a browser that can also end it.
   async function start(box, ownerKey) {
     const r = await send("POST", "", ownerKey, { box: box });
-    if (r.ok && r.data && PASS_RE.test(r.data.pass)) {
-      const s = load();
-      const old = s.boxes.get(box);
-      s.away = false;
-      s.boxes.set(box, { pass: r.data.pass, ends_at: String(r.data.ends_at || "") });
-      write(INPUT, String(Date.now()));
-      save(s);
-      if (old) {
-        send("DELETE", "", old.pass);
-      }
-      await look();
+    if (!gave(r)) {
+      return { ok: false, words: r.status === 0 ? "Cannot reach the server. Check the connection and try again." : window.CT.said(r.message) || UNKNOWN };
     }
-    return r;
-  }
-
-  // stop turns sharing off in this browser, for box or for every box. The passes go first, so no page
-  // renews again, whatever the gateway answers. It returns the words that say how it went.
-  async function stop(box) {
     const s = load();
-    const gone = [...s.boxes].filter(([name]) => !box || name === box);
-    for (const [name] of gone) {
-      s.boxes.delete(name);
-    }
-    save(s);
-    if (s.boxes.size === 0) {
-      status = "off"; // at once: input while the answers are on their way is no longer written down
-      note = "Turning sharing off."; // and the bar stays, with no button to press twice
-      draw();
-    }
-    const answers = await Promise.all(gone.map(([, v]) => send("DELETE", "", v.pass, null, true)));
-    let how = "Sharing is off. Your status shows as blank.";
-    if (answers.some((r) => r.status === 0 || r.status >= 500)) {
-      how = "Sharing is off in this browser. The server did not answer, so your status can show for up to 3 more minutes.";
-    } else if (answers.some((r) => r.data && statusOf(r.data.owner_status))) {
-      how = "Sharing is off in this browser. Another browser of yours still shares your status.";
-    }
-    note = how;
-    look();
-    return how;
-  }
-
-  function setAway(away) {
-    const s = load();
-    s.away = away;
+    const old = s.boxes.get(box);
+    s.boxes.set(box, entry(r.data));
+    s.ended.delete(box);
+    s.offline = false;
+    s.away = false;
+    parting = "";
     write(INPUT, String(Date.now()));
     save(s);
-    return look();
+    if (old && !old.again) {
+      send("DELETE", "", old.pass);
+    }
+    remember(box, ownerKey);
+    await look();
+    return { ok: true, words: "" };
   }
 
-  // ---- The bar at the top of each page ----
+  // remember offers the key to the browser's own password manager, which fills it into the form below next time. The
+  // browser asks its user first. One without this call may offer it by itself after the form.
+  function remember(box, ownerKey) {
+    if (typeof window.PasswordCredential !== "function" || !navigator.credentials) {
+      return;
+    }
+    try {
+      navigator.credentials.store(new window.PasswordCredential({ id: box, name: box, password: ownerKey })).catch(() => {});
+    } catch (e) {
+      // it keeps no passwords on this page
+    }
+  }
 
-  // Whoever shares sees so on every page, with the way to change it. The bar is no live region: it
-  // speaks only after a press of one of its own buttons.
-  let bar = null;
+  const unsure = (r) => r.status === 0 || r.status >= 500;
+  const LATE = "The server does not answer, so your status may show for up to 3 more minutes.";
+  const others = (word, names) => "Everyone still sees you as " + word + names + ", from another browser of yours.";
 
-  // The bar's first button offers the other choice than the one kept. A quiet stretch and the input
-  // that ends it change the status and leave the choice, so the words hold still under a press.
-  const IM_AWAY = "I'm away";
-  const IM_ONLINE = "I'm online";
+  // choose is a press on Online, Away or Offline. Offline takes the passes out of use before the gateway hears of it, so
+  // no page renews again, whatever the gateway answers. An Online right after it waits for those answers.
+  let press = 0; // the latest press; what an older one still waits for is dropped
+  async function choose(word) {
+    const s = load();
+    if (s.boxes.size === 0 || (word === "offline" && s.offline)) {
+      return;
+    }
+    const mine = ++press;
+    if (word !== "offline") {
+      s.offline = false;
+      s.away = word === "away";
+      s.late = 0;
+      write(INPUT, String(Date.now()));
+      save(s);
+      await look();
+      return;
+    }
+    const gone = [...s.boxes];
+    s.boxes = new Map(gone.map(([name, v]) => [name, Object.assign({}, v, { again: true })]));
+    s.offline = true;
+    s.late = 0;
+    save(s);
+    leaving = true;
+    status = "offline";
+    seen.clear();
+    draw();
+    const goodbyes = Promise.all(gone.map(([, v]) => send("DELETE", "", v.pass, null, true)));
+    turn = turn.then(() => goodbyes);
+    const answers = await goodbyes;
+    if (mine !== press || status !== "offline") {
+      return; // online again meanwhile, or signed out
+    }
+    leaving = false;
+    gone.forEach(([name], i) => {
+      if (answers[i].ok) {
+        seen.set(name, statusOf(answers[i].data && answers[i].data.owner_status));
+      }
+    });
+    if (answers.some(unsure)) {
+      const now = load();
+      now.late = Date.now() + LINGER;
+      save(now);
+    }
+    draw();
+    window.clearTimeout(timer);
+    timer = window.setTimeout(look, RENEW);
+  }
 
-  function button(text, onClick) {
-    const b = document.createElement("button");
+  // signOut makes this browser forget its owner. The light goes with the answers, and stays while one of them is bad news.
+  async function signOut() {
+    press++;
+    const s = load();
+    const gone = s.offline ? [] : [...s.boxes.values()];
+    s.boxes.clear();
+    s.ended.clear();
+    save(s);
+    status = "off";
+    seen.clear();
+    leaving = gone.length > 0;
+    draw();
+    const answers = await Promise.all(gone.map((v) => send("DELETE", "", v.pass, null, true)));
+    leaving = false;
+    if (load().boxes.size > 0) {
+      return; // signed in again meanwhile
+    }
+    const still = answers.map((r) => statusOf(r.data && r.data.owner_status)).filter(Boolean);
+    parting = answers.some(unsure) ? LATE : still.length > 0 ? others(still.includes("online") ? "online" : "away", "") : "";
+    draw();
+    if (parting) {
+      open();
+    } else {
+      window.CT.announce("You are signed out.");
+    }
+  }
+
+  // ---- What it says ----
+
+  const listed = (names) => names.map((name, i) => [i === 0 ? "" : i === names.length - 1 ? " and " : ", ", { box: name }]).flat();
+  const spelled = (names) => listed(names).map((p) => p.box || p).join("");
+
+  // view is what the light and its window say now: a picture, a title, a line on how things are, one on what is off, and
+  // the choice that stands. It is null for whoever is signed in nowhere here. Between browsers online stands over away,
+  // and away over a quiet one, so another browser's word can stand where this one's does not.
+  function view() {
+    const s = load();
+    const boxes = [...s.boxes.keys()];
+    if (parting) {
+      return { look: "trouble", title: "You are signed out", off: [parting] };
+    }
+    if (boxes.length === 0 && s.ended.size === 0) {
+      return leaving ? { look: "offline", title: "Signing out", say: ["Telling the server."] } : null;
+    }
+    const v = boxes.length > 0 ? stands(s, boxes) : {};
+    v.names = boxes.length > 0 ? boxes : [...s.ended];
+    v.choice = boxes.length === 0 ? "" : s.offline ? "offline" : s.away ? "away" : "online";
+    if (s.ended.size > 0) {
+      const ended = [...s.ended];
+      v.say = v.off || v.say;
+      v.look = "trouble";
+      v.title = "Please sign in again";
+      v.owner = false;
+      v.off = ["This browser can no longer show you beside " + spelled(ended) + ". Sign in once more with the owner key."];
+      v.again = ended[0];
+    }
+    return v;
+  }
+
+  function stands(s, boxes) {
+    const beside = [", beside your " + (boxes.length > 1 ? "boxes " : "box "), ...listed(boxes), "."];
+    const mine = status === "online" || status === "away" ? status : "";
+    if (leaving) {
+      return { look: "offline", title: "Going offline", say: ["Telling the server."] };
+    }
+    if (mine && !reached) {
+      return { look: "trouble", title: "Your status is on its way", off: ["The server does not answer, so you may show as offline. This page tries again every minute."] };
+    }
+    if (s.offline && Date.now() < s.late) {
+      return { look: "trouble", title: "You are offline here", off: [LATE] };
+    }
+    const word = ["online", "away"].find((w) => w !== mine && mine !== "online" && boxes.some((name) => seen.get(name) === w));
+    if (word) {
+      const at = boxes.filter((name) => seen.get(name) === word);
+      return { look: "trouble", title: "You are " + (mine || "offline") + " here", off: [(status === "paused" ? "An hour went by without a touch. " : "") +
+        others(word, at.length < boxes.length ? " beside " + spelled(at) : "") + (s.offline ? " Go offline there too." : "")] };
+    }
+    const back = s.away ? "You show as away again as soon as you use a page." : "You are back online as soon as you use a page.";
+    if (status === "paused") {
+      return { look: "offline", title: "You are offline for now", say: ["An hour went by without a touch. " + back] };
+    }
+    if (mine === "away" && !s.away) {
+      return { look: "away", title: "You are away for now", owner: true, say: ["Ten minutes went by without a touch. " + back] };
+    }
+    if (mine) {
+      return { look: mine, title: "You are " + mine, owner: true, say: ["Everyone can see that you are " + (mine === "away" ? "away" : "here"), ...beside] };
+    }
+    return { look: "offline", title: "You are offline", say: boxes.every((name) => seen.get(name) === "") ?
+      ["Others see your " + (boxes.length > 1 ? "boxes " : "box "), ...listed(boxes), " and nothing of you."] : ["This browser shares nothing now."] };
+  }
+
+  // ---- The light in the taskbar and its window ----
+
+  const PICTURES = {
+    online: "/img/icons/owner-online-24.png",
+    away: "/img/icons/owner-away-24.png",
+    offline: "/img/icons/owner-offline-24.png",
+    trouble: "/img/icons/owner-trouble-24.png",
+  };
+
+  function el(tag, cls, ...kids) {
+    const e = document.createElement(tag);
+    if (cls) {
+      e.className = cls;
+    }
+    e.append(...kids);
+    return e;
+  }
+
+  function picture(look, size) {
+    const i = new Image(size, size);
+    i.src = PICTURES[look];
+    i.alt = "";
+    return i;
+  }
+
+  function button(cls, words, onClick) {
+    const b = el("button", cls, words);
     b.type = "button";
-    b.className = "btn btn-sm";
-    b.textContent = text;
     b.addEventListener("click", onClick);
     return b;
   }
 
-  function makeBar() {
-    const el = document.createElement("div");
-    el.className = "presence-bar";
-    el.setAttribute("role", "group");
-    el.setAttribute("aria-label", "Your status");
-    const text = document.createElement("p");
-    text.className = "presence-text";
-    text.tabIndex = -1;
-    const said = document.createElement("p");
-    said.className = "visually-hidden";
-    said.setAttribute("role", "status");
-    const mode = button("", async () => {
-      await setAway(mode.textContent === IM_AWAY); // the press does what the button says
-      said.textContent = text.textContent;
-    });
-    const off = button("Stop sharing", async () => {
-      text.focus({ preventScroll: true }); // both buttons go
-      said.textContent = await stop("");
-    });
-    const actions = document.createElement("div");
-    actions.className = "presence-actions";
-    actions.append(mode, off);
-    el.append(text, actions, said);
-    const site = document.querySelector("header.window");
-    if (site) {
-      site.append(el);
-    } else {
-      document.querySelector("main .window > .titlebar").after(el); // the messenger
+  function paint(img, look) {
+    if (img.getAttribute("src") !== PICTURES[look]) {
+      img.src = PICTURES[look];
     }
-    return { el: el, text: text, actions: actions, mode: mode };
   }
 
-  const asOwner = (names) => "as the owner of " + (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
+  function setText(node, text) {
+    if (node.textContent !== text) {
+      node.textContent = text;
+    }
+  }
 
-  // words says what everyone sees. Between browsers online stands over away, and away over a quiet
-  // one, so another browser's word can stand where this one's does not.
-  function words(boxes) {
-    const said = status === "paused" ? "" : status;
-    const stands = (v) => boxes.filter((name) => v !== said && seen.get(name) === v);
-    const others = ["online", "away"].filter((v) => stands(v).length > 0)
-      .map((v) => "Everyone still sees you as " + v + ", " + asOwner(stands(v)) + ", from another page or browser of yours.");
-    if (status === "paused") {
-      return ["This browser shares nothing after an hour without input. It shares again when you are back."].concat(
-        others, boxes.every((name) => seen.get(name) === "") ? "Your status shows as blank." : []).join(" ");
+  // line writes a line whose boxes are links to their Hero Profiles, and hides one that has nothing to say.
+  function line(node, parts) {
+    node.hidden = !parts;
+    const now = JSON.stringify(parts || []);
+    if (node.said === now) {
+      return; // a refresh leaves the focus and a selection alone
     }
-    if (!reached) {
-      return "The server did not take your status, so it may show as blank. This page keeps trying.";
+    node.said = now;
+    node.replaceChildren(...(parts || []).map((p) => {
+      if (!p.box) {
+        return p;
+      }
+      const a = el("a", "", p.box);
+      a.href = "/hero/" + p.box;
+      return a;
+    }));
+  }
+
+  // titled is the title bar of a window that opens over the page, with Close alone.
+  function titled(id, onClose) {
+    const name = el("h2");
+    name.id = id;
+    const close = button("tb-close", el("span"), onClose);
+    const bar = el("div", "bar", picture("online", 24), name, el("span", "title-buttons", close));
+    return { bar: bar, img: bar.firstChild, call: (title) => {
+      setText(name, title);
+      close.setAttribute("aria-label", "Close " + title);
+    } };
+  }
+
+  let ui = null; // the light, its tip and its window, made for whoever is signed in
+
+  function makeLight() {
+    const clock = document.getElementById("clock");
+    const light = button("own-light", picture("online", 24), () => {});
+    light.setAttribute("popovertarget", "own-status");
+    light.setAttribute("aria-haspopup", "dialog");
+    clock.before(light);
+
+    const tip = el("div", "own-tip");
+    tip.setAttribute("role", "tooltip");
+    tip.hidden = true;
+    const win = el("div", "win");
+    win.id = "own-status";
+    win.setAttribute("popover", "");
+    win.setAttribute("role", "dialog");
+    win.setAttribute("aria-labelledby", "own-status-title");
+    const head = titled("own-status-title", () => win.hidePopover());
+    const say = el("p");
+    const off = el("p", "own-off");
+    const said = el("p", "visually-hidden"); // speaks after a press in this window, and at no other time
+    said.setAttribute("role", "status");
+    const rows = el("ul", "rows");
+    rows.setAttribute("role", "list");
+    rows.setAttribute("aria-label", "Your status");
+    for (const [word, name] of [["online", "Online"], ["away", "Away"], ["offline", "Offline"]]) {
+      const row = button("row", picture(word, 24), async () => {
+        setText(said, "");
+        await choose(word);
+        setText(said, [head.bar.textContent, say.hidden ? "" : say.textContent, off.hidden ? "" : off.textContent].filter(Boolean).join(". "));
+      });
+      row.append(el("span", "", name));
+      row.dataset.status = word;
+      rows.append(el("li", "", row));
     }
-    const mine = boxes.filter((name) => !seen.get(name) || seen.get(name) === said);
-    return (others.length > 0 ? ["You are " + status + " in this browser."] : []).concat(
-      others, mine.length > 0 ? "Everyone can see that you are " + status + ", " + asOwner(mine) + "." : []).join(" ");
+    const again = button("btn default", "Sign in again", () => signIn({ box: (view() || {}).again }));
+    const more = button("btn sm", "Add a box", () => signIn({ more: true }));
+    const out = button("btn sm", "Sign out", () => {
+      win.hidePopover();
+      signOut();
+    });
+    const foot = el("div", "own-foot", again, more, out);
+    win.append(head.bar, el("div", "own-in", say, off, rows, foot, said));
+    document.body.append(tip, win);
+
+    // The tip says what the picture means, to a pointer and to the Tab key, and Escape puts it away.
+    const hide = () => {
+      tip.hidden = true;
+    };
+    const show = () => {
+      tip.hidden = win.matches(":popover-open");
+    };
+    light.addEventListener("pointerenter", (ev) => {
+      if (ev.pointerType !== "touch") {
+        show();
+      }
+    });
+    light.addEventListener("focus", () => {
+      if (light.matches(":focus-visible")) {
+        show();
+      }
+    });
+    light.addEventListener("pointerleave", hide);
+    light.addEventListener("blur", hide);
+    light.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        hide();
+      }
+    });
+    win.addEventListener("beforetoggle", (ev) => {
+      if (ev.newState === "open") {
+        hide();
+        setText(said, "");
+      }
+    });
+    win.addEventListener("toggle", (ev) => {
+      if (ev.newState === "closed" && parting) {
+        parting = "";
+        draw();
+      }
+    });
+    return { light: light, tip: tip, win: win, head: head, say: say, off: off, rows: rows, foot: foot, again: again, more: more, out: out };
   }
 
   function draw() {
-    const s = load();
-    const boxes = [...s.boxes.keys()];
-    if (boxes.length > 0 || note) {
-      bar = bar || makeBar();
-      const text = [boxes.length > 0 ? words(boxes) : "", note].filter(Boolean).join(" ");
-      if (bar.text.textContent !== text) {
-        bar.text.textContent = text;
+    const v = view();
+    if (v && !ui && document.getElementById("clock")) {
+      ui = makeLight();
+    }
+    if (ui) {
+      const task = ui.light.closest(".task");
+      const held = v ? null : [ui.light, ui.win].find((e) => e.contains(document.activeElement));
+      ui.light.hidden = !v;
+      task.classList.toggle("with-light", !!v);
+      if (v) {
+        const name = v.title + (v.owner ? ", as the owner of " + spelled(v.names) : "");
+        ui.light.setAttribute("aria-label", "Your status: " + name);
+        paint(ui.light.firstChild, v.look);
+        setText(ui.tip, name);
+        paint(ui.head.img, v.look);
+        ui.head.call(v.title);
+        line(ui.say, v.say);
+        line(ui.off, v.off);
+        ui.rows.hidden = !v.choice;
+        for (const row of ui.rows.querySelectorAll(".row")) {
+          row.setAttribute("aria-pressed", String(row.dataset.status === v.choice));
+          row.autofocus = row.dataset.status === v.choice; // where the focus goes as the window opens
+        }
+        ui.foot.hidden = !v.names;
+        ui.again.hidden = !v.again;
+        ui.again.autofocus = !v.choice;
+        ui.more.hidden = !v.choice || !!v.again;
+      } else {
+        ui.tip.hidden = true;
+        if (ui.win.matches(":popover-open")) {
+          ui.win.hidePopover();
+        }
+        if (held) {
+          task.querySelector(".start").focus({ preventScroll: true });
+        }
       }
-      bar.mode.textContent = s.away ? IM_ONLINE : IM_AWAY;
-      bar.actions.hidden = boxes.length === 0;
-      bar.el.dataset.status = status;
     }
-    if (bar) {
-      bar.el.hidden = boxes.length === 0 && !note;
-    }
+    drawWayIn(v);
     for (const fn of watchers) {
       fn();
     }
+  }
+
+  function open() {
+    if (ui && !ui.light.hidden && !ui.win.matches(":popover-open")) {
+      ui.win.showPopover();
+    }
+  }
+
+  // offer wires a line of a page, class here-line, that holds words and one button to go online. how() is the box in
+  // question, its owner key when the page has it, say, which writes what went wrong, and opens when the window of the
+  // light is to show itself. With a key one press is enough;
+  // without one the form opens. Once the owner is signed in for that box the line says where the status changes: the
+  // picture, and the words for a taskbar with a clock and for that of a phone. It returns the function that draws it.
+  function offer(row, how) {
+    const first = [...row.childNodes];
+    const go = row.querySelector("button");
+    let drawn = "";
+    const drawRow = () => {
+      const { box } = how();
+      const v = box && load().boxes.has(box) ? view() : null;
+      const now = v ? v.look + " " + v.title : "";
+      if (now === drawn) {
+        return;
+      }
+      drawn = now;
+      const held = row.contains(document.activeElement);
+      row.replaceChildren(...(v ? [picture(v.look, 24), el("span", "", v.title + ". To change it, press this picture ",
+        el("span", "by-clock", "beside the clock."), el("span", "by-foot", "at the foot of the screen."))] : first));
+      if (held) {
+        row.focus({ preventScroll: true });
+      }
+    };
+    row.tabIndex = -1;
+    go.addEventListener("click", async () => {
+      const { box, key, say, opens } = how();
+      if (!key) {
+        signIn({ box: box });
+        return;
+      }
+      go.disabled = true;
+      say("Going online.");
+      row.focus({ preventScroll: true }); // the button waits, and goes
+      const r = await start(box, key);
+      go.disabled = false;
+      say(r.words, !r.ok);
+      if (r.ok && opens) {
+        open();
+      } else if (!r.ok && document.activeElement === row) {
+        go.focus({ preventScroll: true });
+      }
+    });
+    watchers.push(drawRow);
+    return drawRow;
+  }
+
+  // ---- The way in ----
+
+  // The last line of the Start menu goes online, and once somebody is it says so and opens the window of the light. A
+  // box's own address has no such line.
+  const wayIn = document.getElementById("way-in");
+  function drawWayIn(v) {
+    if (wayIn) {
+      paint(wayIn.querySelector("img"), v ? v.look : "online");
+      setText(wayIn.querySelector("b"), v ? v.title : "Go online");
+      setText(wayIn.querySelector("small"), v && v.names ? "Owner of " + spelled(v.names) : "For owners of a box");
+    }
+  }
+  if (wayIn) {
+    wayIn.addEventListener("click", () => {
+      document.getElementById("menu").hidePopover();
+      if (view()) {
+        open();
+      } else {
+        signIn({});
+      }
+    });
+  }
+
+  // boxOf is the name of a box in what somebody typed: the name, or the address that joining gave them.
+  const boxOf = (typed) => typed.trim().toLowerCase().replace(/^https?:\/\//, "").split(/[./]/)[0];
+
+  // The form is one that a browser's password manager knows: the box is the user's name and the owner key the password.
+  let form = null;
+  function makeForm() {
+    const dialog = el("dialog", "win on-top");
+    dialog.id = "go-online";
+    dialog.setAttribute("aria-labelledby", "go-online-title");
+    const head = titled("go-online-title", () => dialog.close());
+    const field = (id, label, type, name, fills, hint) => {
+      const input = el("input");
+      Object.assign(input, { id: id, type: type, name: name, autocomplete: fills, autocapitalize: "none", spellcheck: false });
+      const words = el("label", "", label);
+      words.htmlFor = id;
+      const wrap = el("div", "field", words, input);
+      if (hint) {
+        const p = el("p", "hint", hint);
+        p.id = id + "-hint";
+        input.setAttribute("aria-describedby", p.id);
+        wrap.append(p);
+      }
+      return { wrap: wrap, input: input };
+    };
+    const box = field("go-online-box", "Name of your box", "text", "username", "username", "");
+    const key = field("go-online-key", "Owner key", "password", "password", "current-password", "You received it when your computer joined.");
+    const go = el("button", "btn default", "Go online");
+    go.type = "submit";
+    const lost = el("a", "", "Lost the key? Message the Sysop");
+    lost.href = "/sysop";
+    lost.target = "_blank"; // this page may show an owner key once
+    lost.rel = "noopener";
+    const result = el("p", "message");
+    result.setAttribute("role", "status");
+    const what = el("p");
+    const house = new Image(32, 32);
+    house.src = "/img/owner-online.svg";
+    house.alt = "";
+    const body = el("form", "own-in", el("div", "own-lead", house, what), box.wrap, key.wrap, result, el("div", "acts", go, lost),
+      el("details", "", el("summary", "", "When does it end?"), el("p", "", "By itself. You show as away after ten quiet minutes, and as offline after an hour or once you close the last page. " +
+        "We keep no history of it. This browser remembers you for 90 days after your last visit, and you can sign out at any time.")));
+    body.noValidate = true;
+    body.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (go.disabled) {
+        return;
+      }
+      const name = boxOf(box.input.value);
+      const secret = key.input.value.trim();
+      if (!BOX_RE.test(name)) {
+        say(name ? "We found no computer with this name. Check the name and try again." : "Type the name of your box first.", box.input);
+        return;
+      }
+      if (!secret) {
+        say("Paste the owner key first.", key.input);
+        return;
+      }
+      go.disabled = true;
+      say("Going online.");
+      const r = await start(name, secret);
+      go.disabled = false;
+      if (r.ok) {
+        dialog.close();
+        open();
+        return;
+      }
+      say(r.words, key.input);
+    });
+    function say(words, at) {
+      window.CT.say(result, words, !!at);
+      if (at) {
+        at.focus();
+      }
+    }
+    dialog.addEventListener("close", () => {
+      key.input.value = "";
+    });
+    dialog.append(head.bar, body);
+    document.body.append(dialog);
+    return { dialog: dialog, head: head, what: what, box: box.input, key: key.input, say: say };
+  }
+
+  // signIn opens the form: for the box named, for one more, or for whoever types its name.
+  function signIn(how) {
+    form = form || makeForm();
+    if (ui && ui.win.matches(":popover-open")) {
+      ui.win.hidePopover();
+    }
+    form.head.call(how.more ? "Add a box" : "Go online");
+    if (how.more) {
+      form.what.replaceChildren("Show that you are here beside another box of yours too.");
+    } else {
+      form.what.replaceChildren("Show that you are here, beside your box. ", el("strong", "", "Everyone can see it."));
+    }
+    form.box.value = how.box || "";
+    form.key.value = "";
+    form.say("");
+    form.dialog.showModal();
+    (how.box ? form.key : form.box).focus();
   }
 
   // ---- Start ----
@@ -413,16 +925,19 @@ window.CTPresence = (function () {
   for (const type of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "touchmove"]) {
     window.addEventListener(type, touched, { passive: true, capture: true });
   }
+  let heard = 0;
   window.addEventListener("storage", (ev) => {
-    // Sharing changed in another page (a null key is a cleared store), or someone came back in one.
-    if (ev.key === PASSES || ev.key === null || (ev.key === INPUT && (idle || quiet() >= AWAY_AFTER))) {
-      look();
+    // Something changed in another page (a null key is a cleared store), or someone came back in one.
+    if (ev.key === PASSES || ev.key === KEPT || ev.key === null || (ev.key === INPUT && (idle || quiet() >= AWAY_AFTER))) {
+      window.clearTimeout(heard);
+      heard = window.setTimeout(look, 30); // one press there writes more than one thing
     }
   });
   window.addEventListener("pagehide", () => {
     if (status === "online" || status === "away") {
       goodbye();
       status = "paused"; // a renewal still in line stays unsent
+      seen.clear();
     }
   });
   window.addEventListener("pageshow", (ev) => {
@@ -440,9 +955,9 @@ window.CTPresence = (function () {
   return {
     statusOf: statusOf,
     start: start,
-    stop: stop,
     boxes: () => load().boxes,
     status: () => status,
     onChange: (fn) => watchers.push(fn),
+    offer: offer,
   };
 })();

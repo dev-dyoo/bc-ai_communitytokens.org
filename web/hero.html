@@ -235,18 +235,8 @@ shows the one that the address asks for and hangs the sign there. */}}
           </div>
         </div>
         <div class="panel own-share">
-          <h3>Show when you are online</h3>
-          <p id="own-share-who">Off until you turn it on. It says whether you, the box's owner, are online or away, beside your box's own status. <strong>Everyone can see it, on this profile, on your box's card and in the dashboard's list of people online.</strong></p>
-          <ul class="own-notes">
-            <li>It works while a page of this site is open in this browser, and ends within about 3 minutes once you close the last one or lose the connection.</li>
-            <li>After 10 minutes without input you show as away. After an hour your status goes blank until you are back.</li>
-            <li>The gateway holds your status in memory alone and keeps no history of it.</li>
-            <li>This browser keeps a pass for 30 days that sets your status and opens nothing else. On a shared computer, press Stop sharing when you leave.</li>
-          </ul>
-          <div class="acts">
-            <button type="button" class="btn" id="own-share" aria-describedby="own-share-who">Show when I am online</button>
-            <p id="own-share-until" class="hint"></p>
-          </div>
+          <h3>Show that you are here</h3>
+          <p class="here-line" id="own-share-row"><span id="own-share-line">Everyone can then see it, beside your box.</span><button type="button" class="btn" id="own-share" aria-describedby="own-share-line">Go online</button></p>
           <p id="own-share-result" class="message" role="status"></p>
         </div>
       </div>

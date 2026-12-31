@@ -436,7 +436,7 @@ func TestControlRoomPause(t *testing.T) {
 }
 
 // TestControlRoomCards: each card has its box's own computer, awake while the box is online, and whoever stands
-// beside it. An owner's status in the head leaves the live windows above the taskbar.
+// beside it.
 func TestControlRoomCards(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startControlRoom(t)
@@ -453,22 +453,6 @@ func TestControlRoomCards(t *testing.T) {
 					t.Errorf("%s stands on its card as %q, want %q", box, got, want)
 				}
 			}
-			eval[bool](p, "an owner's status", `(() => {
-				const bar = document.createElement("div"), text = document.createElement("p"), b = document.createElement("button");
-				bar.className = "presence-bar";
-				text.className = "presence-text";
-				text.textContent = "Everyone can see that you are online, as the owner of sev.";
-				b.className = "btn btn-sm";
-				b.textContent = "Stop sharing";
-				bar.append(text, b);
-				document.querySelector("header.window").append(bar);
-				dispatchEvent(new Event("resize"));
-				return true;
-			})()`)
-			if got := eval[float64](p, "the foot of the live windows", `document.querySelector(".consoles").getBoundingClientRect().bottom - document.querySelector("nav.task").getBoundingClientRect().top`); got > 0 {
-				t.Errorf("with an owner's status the live windows run %.0f px under the taskbar", got)
-			}
-			p.snap("owner", "")
 			p.finish(&site{port: f.port})
 		})
 	}

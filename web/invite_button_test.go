@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestInviteButton (ADR 0086): an owner invites a friend at YourBox.exe, above the switch for their own
-// status. Invite a friend on the hero profile and on a box's card in the dashboard leads there, and
+// TestInviteButton (ADR 0086): an owner invites a friend at YourBox.exe, above the way online
+// for themselves. Invite a friend on the hero profile and on a box's card in the dashboard leads there, and
 // neither page has a second way that copies a link without an invite. The page states the days and the
 // places once the gateway gave them.
 func TestInviteButton(t *testing.T) {
@@ -25,7 +25,7 @@ func TestInviteButton(t *testing.T) {
 		}
 	}
 	if invite, share := strings.Index(hero, `id="invite-a-friend"`), strings.Index(hero, "panel own-share"); invite < 0 || invite > share {
-		t.Errorf("the invite stands at %d and the switch for the owner's status at %d, want the invite first", invite, share)
+		t.Errorf("the invite stands at %d and the way online at %d, want the invite first", invite, share)
 	}
 	_, panel, _ := strings.Cut(hero, `id="invite-a-friend"`)
 	panel, _, _ = strings.Cut(panel, "panel own-share")
