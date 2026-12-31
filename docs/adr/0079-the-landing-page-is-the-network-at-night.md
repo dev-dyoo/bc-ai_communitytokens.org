@@ -90,8 +90,8 @@ three mock-ups on 28 December 2026. The design is
 - **The menu folds below 1160 px,** where its eleven words lack the room for one row.
 - **Our own files go out packed.** `web.Handler` sends the site's style sheets, scripts
   and fonts with gzip to a browser that takes it, on every page. Each is packed once,
-  when it is first asked for, and has a weak ETag. Pictures and the vendored engine go
-  out as they are.
+  when it is first asked for, and has a weak ETag. Pictures go out as they are, and so
+  did the vendored engine until ADR 0109.
 - **A limit on the weight.** The first screen may weigh 900 KB on a laptop and 700 KB on
   a phone. `TestHomeWeight` measures both.
 - **Two pictures moved.** The banner and the picture of the relay were on this page and
@@ -103,7 +103,8 @@ three mock-ups on 28 December 2026. The design is
 - On 28 December 2026 the first screen weighed 587 KB at 1440x900 and 494 KB at 390x844,
   and without gzip the page would have been over both limits. `TestHomeWeight` counts the
   page itself as it is, 56 KB, and the gateway packs that too, so a visitor fetches less.
-- `/api/boxes`, the page's main cost while it stays open, still goes out as it is (#288).
+- `/api/boxes`, the page's main cost while it stays open, went out as it is until ADR 0109
+  (#288).
 - Two pages share the shelf's templates and `showcase.css`, so a change to a box shows on
   both.
 - A visitor on a phone scrolls to find Join the Community, which ADR 0071 had on the

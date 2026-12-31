@@ -305,6 +305,16 @@ func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, erro
 	return p.window.allow(id, now, perMin, perDay), nil
 }
 
+// preflightMaxAge is for how many seconds a browser may keep the answer to its question before a call (ADR 0109). A
+// chat then asks once in ten minutes, and a change to who may call reaches every open page within as long.
+const preflightMaxAge = "600"
+
+// answerPreflight ends a browser's question before a call, whose CORS headers are set.
+func answerPreflight(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Max-Age", preflightMaxAge)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // cors lets the site's own pages call a box from its host.
 func (p *Proxy) cors(hd http.Header) {
 	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
@@ -320,7 +330,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.cors(hd)
 	hd.Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
+		answerPreflight(w)
 		return
 	}
 	box := p.boxName(r)
