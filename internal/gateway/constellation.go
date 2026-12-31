@@ -621,7 +621,7 @@ func (g *Gateway) selfConstellationView(ctx context.Context, now time.Time) (Con
 	for m := range modelSet {
 		models = append(models, m)
 	}
-	totals, err := g.st.LedgerTotalsSince(ctx, now.Add(-24*time.Hour), false)
+	totals, err := g.dayTotals(ctx, now)
 	if err != nil {
 		return ConstellationGatewayView{}, err
 	}

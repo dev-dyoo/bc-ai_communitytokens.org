@@ -353,7 +353,7 @@ func (g *Gateway) createRoom(w http.ResponseWriter, r *http.Request) {
 // allowRoomRead spends one of the client address's room reads, whatever code it asks for. It
 // answers 429 and reports false when the address has none left this minute.
 func (g *Gateway) allowRoomRead(w http.ResponseWriter, r *http.Request) bool {
-	if g.roomReadIP.allow(clientIP(r), g.now(), roomReadsIPPerMinute, 0) {
+	if g.roomReadIP.allow(g.clientNetwork(r), g.now(), roomReadsIPPerMinute, 0) {
 		return true
 	}
 	w.Header().Set("Retry-After", "60")
@@ -518,7 +518,7 @@ func (g *Gateway) streamRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := g.now().UTC()
-	addr := clientIP(r)
+	addr := g.clientNetwork(r)
 	ch := make(chan roomMessage, 16)
 
 	g.rooms.mu.Lock()

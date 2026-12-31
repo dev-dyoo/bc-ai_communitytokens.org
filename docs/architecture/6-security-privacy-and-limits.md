@@ -304,6 +304,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Heartbeat | a box's: a ping every 15 s; the connection closes after 45 s of silence | `serveBrowserAgent`, `internal/gateway/browser_node.go`; `internal/gateway/wsconn.go:247-278` |
 | The tab's key and vouch | read again for each call. A disabled or expired key or a revoked vouch disconnects the tab and the caller gets 503. A database error during the read is 500 `internal error`, and the tab stays. | `recheckBrowserNode`, `internal/gateway/browser_node.go` |
 | `max_tokens` | 256 when absent or below 1, and at most 1024: a higher figure is set to 1024. The page's CPU engine writes about 160 at most. | `browserMaxTokensCap`, `internal/gateway/browser_node.go`; `web/browser-node.js` |
+| A tab's first frame, before the gateway knows it | 16 KiB, within 10 s | `browserHelloLimit`, `internal/gateway/browser_node.go` |
 | Each frame written to a tab | 10 s, whether or not the caller is still there | `sendJSON`, `internal/gateway/browser_node.go` |
 | Write to the consumer | the proxy's: 30 s for each write and flush; past it the call ends as a departure (status 499) | `consumerWriter`, `internal/gateway/proxy.go` |
 | Answer held for a slow consumer | 8 MiB, each waiting frame counted as its text and 128 bytes; past it the call fails with 502 "consumer too slow" | `deliver`, `internal/gateway/browser_node.go` |
@@ -379,19 +380,32 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Ledger and totals | rows and totals of a disabled box are left out | `internal/store/store.go:1199-1201`, `:1237-1241` |
 | `/api/stats` | computed at most once every 2 s | `internal/gateway/api.go:45` |
 | Card totals | read at most once every 2 s | `internal/gateway/api.go:46` |
+| Calls of a network address, all hosts together | 6,000 a minute, and a minute's worth when it comes back; the next gets 429 `rate limit exceeded` with `Retry-After`. A file of the site's pages and an answer out of memory cost a tenth of a call, the list of boxes and the latest events half a call, a program (`/dl/*` and the model runner of a shared tab) 20, and the question a browser asks before another site's call nothing. `admin ip-rate` sets it live, 10 to 60,000 (ADR 0102) | `internal/gateway/hardening.go`, `internal/gateway/admin.go` |
+| Requests that a network address has open | an eighth of the places that are free, 1,024 at most, agents, shared tabs, room streams and answers included; the next gets 429 with `Retry-After: 10`. The places are `--max-conns` less a sixteenth | `openRequests`, `internal/gateway/hardening.go` |
+| Bodies and showcase pages in memory | 384 MiB together, and for a network address as much as is free; the next gets 429 with `Retry-After: 10`. All readers of a page share one copy, and reading it from the database costs a call for each MiB | `heldBytes`, `internal/gateway/hardening.go`; `internal/gateway/shared_pages.go` |
+| A piece of a file or a showcase page | 2 minutes for 64 KiB at most; then the connection ends | `pieceWait`, `internal/gateway/shared_pages.go` |
+| Sums over the whole ledger for `/api/ledger`, `/api/constellation` and MCP | read at most once every 2 s | `ledgerSums`, `internal/gateway/api.go` |
+| What counts as one address | an IPv4 address, or an IPv6 network of 64 bits, for every limit per client address | `clientNetwork`, `internal/gateway/hardening.go` |
+| Addresses remembered | 16,384; the one that has been away longest makes room | `internal/gateway/hardening.go` |
 
 ### The gateway's web server and host
 
 | Limit | Value | Where in the code |
 |---|---|---|
-| Request header read | 10 s | `cmd/ct-gateway/main.go:211` |
-| Idle connection | 120 s | `cmd/ct-gateway/main.go:211` |
-| Write timeout | unset on the server, so a relayed answer can stream for the full 10-minute call limit; the relay sets a 30 s deadline for each write itself | `cmd/ct-gateway/main.go:209-211`; `internal/gateway/proxy.go:563-585` |
-| Shutdown | agent connections close first, so calls still relaying end with "box went offline" and the ledger records 503; the listeners then wait up to 15 s for handlers to return and write their ledger rows; systemd stops the unit after 20 s | `cmd/ct-gateway/main.go:27`, `:189-201`; `internal/gateway/hub.go:121-129`, `internal/gateway/wsconn.go:92-108`; `internal/gateway/proxy.go:213-214`; `deploy/ct-gateway.service:18-19` |
-| Open ports | TCP 80 and 443 to every address; TCP 22 to the operator's address | `deploy/aws/create-infra.sh:218-220` |
-| HTTP versions at Caddy | HTTP/1.1 and HTTP/2 | `deploy/Caddyfile:16-19` |
-| Box certificates | issued for names the internal listener approves; Let's Encrypt's limits count per registered domain, which every city's gateway shares | `deploy/Caddyfile:10-14`; `internal/gateway/api.go:332-358` |
-| Gateway network | loopback alone; binds TCP 8080 and 8081 | `deploy/ct-gateway.service:58-63` |
+| Request header read | 30 s at Caddy, the TLS handshake and a new box's certificate included; 10 s at `ct-gateway` | `deploy/Caddyfile`; `cmd/ct-gateway/main.go` |
+| Request body | a minute to arrive, and a second more for each 8 KiB that came; then 408, or 400 on a call to a box. A showcase entry has a minute | `pacedBody`, `internal/gateway/hardening.go` |
+| Request header size | 64 KiB (`max_header_size 64KiB` at Caddy, `MaxHeaderBytes` 64 KiB at `ct-gateway`) | `deploy/Caddyfile`; `cmd/ct-gateway/main.go` |
+| Idle connection | 120 s at both Caddy and `ct-gateway`; 11 minutes on the listener for a proxy in front | `deploy/Caddyfile`; `cmd/ct-gateway/main.go` |
+| Connections from Caddy to `ct-gateway` | 8,192 (`--max-conns`, `0` for as many as come); the next is closed at once, and Caddy answers 502 | `cmd/ct-gateway/main.go` |
+| Trusted proxies in front of Caddy | none by default; `--trusted-proxies`, or `CT_TRUSTED_PROXIES` from the optional `/etc/ct/gateway.env`. The first `X-Forwarded-For` entry from the right that is no trusted proxy is the caller | `cmd/ct-gateway/main.go`; `clientIP`, `internal/gateway/hardening.go` |
+| Write timeout | unset on the server, so a relayed answer can stream for the full 10-minute call limit; the relay sets a 30 s deadline for each write itself | `cmd/ct-gateway/main.go`; `internal/gateway/proxy.go:563-585` |
+| Shutdown | agent connections close first, so calls still relaying end with "box went offline" and the ledger records 503; the listeners then wait up to 15 s for handlers to return and write their ledger rows; systemd stops the unit after 20 s | `cmd/ct-gateway/main.go`; `internal/gateway/hub.go:121-129`, `internal/gateway/wsconn.go:92-108`; `internal/gateway/proxy.go:213-214`; `deploy/ct-gateway.service` |
+| Kernel settings | SYN cookies, SYN and listen queues of 4096, `tcp_synack_retries=2`, `tcp_fin_timeout=15`, `tcp_rfc1337=1`, redirects and source routes off | `deploy/ct-hardening.sysctl`; `deploy/remote.sh` |
+| Open ports | TCP 80 and 443 to every address (or restricted to the ALB security group when optional AWS WAF origin lockdown is active); TCP 22 to the operator's address | `deploy/aws/create-infra.sh:218-220`; `deploy/aws/create-waf.sh` |
+| Optional AWS WAF | a regional load balancer with a WebACL: 60,000 requests in 5 minutes for each IP address, IP reputation, bad inputs and the common rule set. The rules on bodies and on a missing User-Agent count and block nothing, and `SampledRequestsEnabled=false` keeps keys and headers out of AWS logs (ADR 0102) | `deploy/aws/create-waf.sh` |
+| HTTP versions at Caddy | HTTP/1.1 and HTTP/2 | `deploy/Caddyfile` |
+| Box certificates | issued for names the internal listener approves; Let's Encrypt's limits count per registered domain, which every city's gateway shares | `deploy/Caddyfile`; `internal/gateway/api.go` |
+| Gateway network | loopback alone; binds TCP 8080 and 8081 | `deploy/ct-gateway.service` |
 
 ### ct-agent on the producer's computer
 
@@ -486,6 +500,8 @@ Each row states what the code does today, with its location.
 - `internal/gateway/entry_cover.go`
 - `internal/gateway/vouch.go`
 - `internal/gateway/rooms.go`
+- `internal/gateway/hardening.go`
+- `internal/gateway/shared_pages.go`
 - `internal/store/store.go`
 - `internal/store/entries.go`
 - `internal/store/vouches.go`
@@ -497,11 +513,13 @@ Each row states what the code does today, with its location.
 - `deploy/Caddyfile`
 - `deploy/ct-gateway.service`
 - `deploy/caddy.service`
+- `deploy/ct-hardening.sysctl`
 - `deploy/remote.sh`
 - `deploy/deploy.sh`
 - `deploy/admin.sh`
 - `deploy/install.sh`
 - `deploy/aws/create-infra.sh`
+- `deploy/aws/create-waf.sh`
 - `deploy/aws/known_hosts`
 - `check.sh`
 - `.github/workflows/nightly.yml`

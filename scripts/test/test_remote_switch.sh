@@ -212,8 +212,13 @@ DB=${STATE}/ct.db
 BACKUPS=${STATE}/backups
 BEACON_STATE=${host}/var/lib/ct-beacon
 ALERT_STATE=${host}/var/lib/ct-alert
+SYSCTL_D=${host}/etc/sysctl.d
 uname() { echo "${HOST_ARCH:-aarch64}"; }
 sqlite3() { :; }
+sysctl() {
+	printf 'sysctl %s\n' "$*" >>"${host}/calls"
+	[[ -z "${FAIL_SYSCTL:-}" ]]
+}
 runuser() { printf 'runuser %s\n' "$*" >>"${host}/calls"; }
 ensure_user() { :; }
 install_caddy() { caddy_changed=0; }
@@ -713,6 +718,70 @@ if [[ "${got}" != 0 ]] && grep -Fq "s390x" "${h}/out"; then
 	pass "an unsupported architecture is refused"
 else
 	fail "an unsupported architecture is refused"
+fi
+
+# Kernel sysctl hardening: installed and applied after a healthy deploy, warns without failing the
+# release if sysctl fails, and restored from the previous release's config/ on rollback.
+h=${work}/host-sysctl
+new_host "${h}"
+upload "${h}" 20261229T000001Z-aaaaaaa aaaaaaa
+printf 'net.ipv4.tcp_syncookies = 1\n# rev aaaaaaa\n' >"${h}/jobs/20261229T000001Z-aaaaaaa/ct-hardening.sysctl"
+on_host "${h}" "" job 20261229T000001Z-aaaaaaa deploy aaaaaaa || true
+if [[ -f "${h}/etc/sysctl.d/99-ct-hardening.conf" ]] && grep -Fq "rev aaaaaaa" "${h}/etc/sysctl.d/99-ct-hardening.conf" &&
+	grep -Fq "sysctl -e -p ${h}/etc/sysctl.d/99-ct-hardening.conf" "${h}/calls"; then
+	pass "a healthy deploy installs and applies ct-hardening.sysctl"
+else
+	fail "a healthy deploy installs and applies ct-hardening.sysctl"
+fi
+
+upload "${h}" 20261229T000002Z-bbbbbbb bbbbbbb
+printf 'net.ipv4.tcp_syncookies = 1\n# rev bbbbbbb\n' >"${h}/jobs/20261229T000002Z-bbbbbbb/ct-hardening.sysctl"
+FAIL_SYSCTL=1 on_host "${h}" "" job 20261229T000002Z-bbbbbbb deploy bbbbbbb || true
+got=$(verdict "${h}" 20261229T000002Z-bbbbbbb)
+if [[ "${got}" = 0 ]] && grep -Fq "WARNING: the kernel settings" "${h}/out"; then
+	pass "a sysctl failure warns and keeps the healthy release live"
+else
+	fail "a sysctl failure warns and keeps the healthy release live"
+fi
+
+live=$(readlink "${h}/opt/ct")
+mkdir -p "${h}/jobs/20261229T000003Z-rollback"
+on_host "${h}" "" job 20261229T000003Z-rollback rollback "${live}" || true
+if grep -Fq "rev aaaaaaa" "${h}/etc/sysctl.d/99-ct-hardening.conf"; then
+	pass "a rollback restores the previous release's ct-hardening.sysctl"
+else
+	fail "a rollback restores the previous release's ct-hardening.sysctl"
+fi
+
+# A release from before the kernel settings knows none, so a rollback to it takes the file away and says that what is
+# set already stays until the computer restarts.
+h=${work}/host-sysctl-first
+new_host "${h}"
+upload "${h}" 20261229T000004Z-ccccccc ccccccc
+on_host "${h}" "" job 20261229T000004Z-ccccccc deploy ccccccc || true
+upload "${h}" 20261229T000005Z-ddddddd ddddddd
+printf 'net.ipv4.tcp_syncookies = 1\n' >"${h}/jobs/20261229T000005Z-ddddddd/ct-hardening.sysctl"
+on_host "${h}" "" job 20261229T000005Z-ddddddd deploy ddddddd || true
+live=$(readlink "${h}/opt/ct")
+
+# Such a release knows no proxy in front either, so with one in front the site would be gone.
+printf 'http://:8088 {\n}\n' >"${h}/etc/caddy/edge-proxy.conf"
+mkdir -p "${h}/jobs/20261229T000007Z-rollback"
+on_host "${h}" "" job 20261229T000007Z-rollback rollback "${live}" || true
+after=$(readlink "${h}/opt/ct")
+if [[ "${after}" = "${live}" ]] && grep -Fq "knows no proxy in front of Caddy" "${h}/out"; then
+	pass "a rollback to a release that knows no proxy in front stops while there is one"
+else
+	fail "a rollback to a release that knows no proxy in front stops while there is one"
+fi
+rm "${h}/etc/caddy/edge-proxy.conf"
+
+mkdir -p "${h}/jobs/20261229T000006Z-rollback"
+on_host "${h}" "" job 20261229T000006Z-rollback rollback "${live}" || true
+if [[ ! -e "${h}/etc/sysctl.d/99-ct-hardening.conf" ]] && grep -Fq "until the computer restarts" "${h}/out"; then
+	pass "a rollback to a release without ct-hardening.sysctl takes it away and says what stays"
+else
+	fail "a rollback to a release without ct-hardening.sysctl takes it away and says what stays"
 fi
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -15,7 +14,7 @@ import (
 )
 
 const (
-	maxShowcaseHTML    = 25 << 20 // one page with its pictures, video and sound; the server holds a page in memory for each viewer (ADR 0064)
+	maxShowcaseHTML    = 25 << 20 // one page with its pictures, video and sound; its readers share one copy in memory (ADR 0064, ADR 0102)
 	maxShowcaseBody    = 30 << 20 // JSON envelope around HTML
 	showcaseMinGap     = 5 * time.Second
 	maxShowcaseTitle   = 80
@@ -287,42 +286,43 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, showcaseMetaOf(sc))
 }
 
-func (g *Gateway) findShowcase(ctx context.Context, id string) (store.Showcase, bool) {
-	if !validShowcaseSlug(id) {
-		return store.Showcase{}, false
+// findShowcase returns the page that r asks for, and what to call when it is sent, or answers and reports false.
+func (g *Gateway) findShowcase(w http.ResponseWriter, r *http.Request) (store.Showcase, func(), bool) {
+	sc, done, err := g.openPage(context.WithoutCancel(r.Context()), r, r.PathValue("id"))
+	switch {
+	case errors.Is(err, errHeldFull):
+		heldFull(w)
+	case err != nil:
+		writeError(w, http.StatusNotFound, "unknown showcase")
+	default:
+		return sc, done, true
 	}
-	sc, err := g.st.GetShowcase(ctx, id)
-	if err != nil {
-		return store.Showcase{}, false
-	}
-	return sc, true
+	return sc, nil, false
 }
 
 // previewShowcase serves a published portfolio's HTML inside a strict non-script browser sandbox.
 func (g *Gateway) previewShowcase(w http.ResponseWriter, r *http.Request) {
-	sctx := context.WithoutCancel(r.Context())
-	sc, ok := g.findShowcase(sctx, r.PathValue("id"))
+	sc, done, ok := g.findShowcase(w, r)
 	if !ok {
-		writeError(w, http.StatusNotFound, "unknown showcase")
 		return
 	}
+	defer done()
 	hd := w.Header()
 	hd.Set("Content-Security-Policy", showcasePreviewCSP)
 	hd.Set("Content-Type", "text/html; charset=utf-8")
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, sc.HTML) // no second copy of a large page
+	sendPage(g.steady(w), sc.HTML)
 }
 
 // downloadShowcase serves a published portfolio's self-contained HTML file as a download attachment.
 func (g *Gateway) downloadShowcase(w http.ResponseWriter, r *http.Request) {
-	sctx := context.WithoutCancel(r.Context())
-	sc, ok := g.findShowcase(sctx, r.PathValue("id"))
+	sc, done, ok := g.findShowcase(w, r)
 	if !ok {
-		writeError(w, http.StatusNotFound, "unknown showcase")
 		return
 	}
+	defer done()
 	hd := w.Header()
 	hd.Set("Content-Security-Policy", showcasePreviewCSP)
 	hd.Set("Content-Type", "text/html; charset=utf-8")
@@ -330,5 +330,5 @@ func (g *Gateway) downloadShowcase(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, sc.HTML) // no second copy of a large page
+	sendPage(g.steady(w), sc.HTML)
 }

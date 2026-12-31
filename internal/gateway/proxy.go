@@ -252,14 +252,19 @@ func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, erro
 	return p.window.allow(id, now, perMin, perDay), nil
 }
 
+// cors lets the site's own pages call a box from its host.
+func (p *Proxy) cors(hd http.Header) {
+	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
+	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	hd.Set("Access-Control-Expose-Headers", "X-CT-Box, X-CT-Model, Retry-After")
+}
+
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Proxy.st)
 	start := p.now()
 	hd := w.Header()
-	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
-	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	hd.Set("Access-Control-Expose-Headers", "X-CT-Box, X-CT-Model")
+	p.cors(hd)
 	hd.Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -353,7 +358,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body, err = io.ReadAll(io.LimitReader(r.Body, limit+1))
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "could not read the request body")
+			bodyFailed(w, err)
 			return
 		}
 	}

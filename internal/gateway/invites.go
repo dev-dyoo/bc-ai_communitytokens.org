@@ -7,7 +7,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +21,7 @@ import (
 const (
 	invitesPerMinute     = 10 // invites asked for with one owner key, the refused ones included
 	invitesPerDay        = 30
-	inviteAddressMinute  = 20 // and from one client address (inviteAddress)
+	inviteAddressMinute  = 20 // and from one client address (clientNetwork)
 	inviteAddressPerDay  = 100
 	inviteReadsPerMinute = 30 // lists and takings back with one owner key: each reads the box's calls
 	inviteStartsMinute   = 10 // enrollments started with one owner's invite: each is a row in the database
@@ -34,18 +33,6 @@ const (
 	errMsgInviteReads    = "too many requests about this box's invites: try again in a minute"
 	errMsgInviteStarts   = "too many tries with this invite: try again later"
 )
-
-// inviteAddress is the client address as the invite limits count it. A network hands a customer a whole
-// IPv6 /64, so its addresses count as one.
-func inviteAddress(r *http.Request) string {
-	ip := clientIP(r)
-	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() {
-		if p, err := a.WithZone("").Prefix(64); err == nil {
-			return p.String()
-		}
-	}
-	return ip
-}
 
 // tooMany answers 429 when a rate window makes the caller wait, and says for how long.
 func tooMany(w http.ResponseWriter, wait time.Duration, msg string) bool {
@@ -122,7 +109,7 @@ func (g *Gateway) makeInvite(w http.ResponseWriter, r *http.Request) {
 	now := g.now()
 	// The key first: what an owner asks past their own limit counts against nobody else at the address.
 	if tooMany(w, g.inviteRate.wait("key "+b.OwnerKeyID, now, invitesPerMinute, invitesPerDay), errMsgInvitesTooMany) ||
-		tooMany(w, g.inviteRate.wait("address "+inviteAddress(r), now, inviteAddressMinute, inviteAddressPerDay), errMsgInvitesTooMany) {
+		tooMany(w, g.inviteRate.wait("address "+g.clientNetwork(r), now, inviteAddressMinute, inviteAddressPerDay), errMsgInvitesTooMany) {
 		return
 	}
 	code := newSecret(prefixInvite)

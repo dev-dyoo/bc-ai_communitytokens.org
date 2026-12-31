@@ -120,7 +120,7 @@ render_config() {
 		return 0
 	fi
 	mkdir -p "${out}/aws"
-	for f in caddy.service ct-beacon.service ct-backup.sh ct-backup.service ct-backup.timer; do
+	for f in caddy.service ct-beacon.service ct-hardening.sysctl ct-backup.sh ct-backup.service ct-backup.timer; do
 		if [[ -f "${here}/${f}" ]]; then cp "${here}/${f}" "${out}/${f}"; fi
 	done
 	if [[ -f "${target_backup}" ]]; then cp "${target_backup}" "${out}/aws/backup.env"; fi
@@ -357,7 +357,7 @@ upload_files() { # the files a deploy uploads, into files
 	local f
 	files=()
 	for f in ${GATEWAYS} ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
-	for f in remote.sh Caddyfile ct-gateway.service caddy.service; do files+=("${config}/${f}"); done
+	for f in remote.sh Caddyfile ct-gateway.service caddy.service ct-hardening.sysctl; do files+=("${config}/${f}"); done
 	# The nightly copy to S3 (ADR 0061). A missing part leaves the deploy to go on, and the host warns.
 	for f in ct-backup.sh ct-backup.service ct-backup.timer aws/backup.env; do
 		if [[ -f "${config}/${f}" ]]; then files+=("${config}/${f}"); else say "WARNING: deploy/${f} is missing"; fi

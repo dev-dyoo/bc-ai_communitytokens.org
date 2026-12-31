@@ -14,6 +14,8 @@ StartLimitIntervalSec=0
 Type=exec
 User=ct
 Group=ct
+# Optional host settings such as CT_TRUSTED_PROXIES when an edge proxy or AWS ALB/WAF sits in front.
+EnvironmentFile=-/etc/ct/gateway.env
 ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --showcase-entries --alert-dir /var/lib/ct-alert --alias vancouver.communitytokens.org
 Restart=always
 RestartSec=2

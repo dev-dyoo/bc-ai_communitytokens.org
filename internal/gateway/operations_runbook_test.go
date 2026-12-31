@@ -91,6 +91,11 @@ func TestOperationsRunbooks(t *testing.T) {
 			"one week", "Going back", "80 and 443", "dynamic DNS", "Power or network cut", "another building",
 			"BACKUP_ENDPOINT", "ALERT_SMTP_URL", "ADR 0097",
 		},
+		"DDoS protection and AWS WAF": {
+			"deploy/admin.sh ip-rate", "deploy/aws/create-waf.sh --dry-run", "deploy/aws/create-waf.sh --cutover",
+			"deploy/aws/create-waf.sh --lock-origin", "deploy/aws/create-waf.sh --direct", "deploy/aws/create-waf.sh --status",
+			"/etc/caddy/trusted-proxies.conf", "/etc/caddy/edge-proxy.conf", "/etc/ct/gateway.env", "ADR 0102",
+		},
 	} {
 		section := runbookSection(string(raw), heading)
 		if section == "" {

@@ -99,6 +99,53 @@ sys.exit(0 if d.get("encoder", {}).get("format") == "filter" and not d.get("incl
 }
 expect "the default log uses the filter and includes every logger" default_log
 
+server_limits() {
+	python3 -I -c 'import json, sys
+servers = list(json.load(sys.stdin)["apps"]["http"]["servers"].values())
+assert servers, "no http servers"
+for s in servers:
+    assert s.get("read_header_timeout") == 30_000_000_000, s
+    assert s.get("idle_timeout") == 120_000_000_000, s
+    assert s.get("max_header_bytes") == 65536, s
+    assert s.get("protocols") == ["h1", "h2"], s
+' <<<"${adapted}"
+}
+expect "deploy/Caddyfile sets read_header 30s, idle 120s and max_header_size 64KiB" server_limits
+
+# Optional trusted-proxies and edge-proxy drop-ins adapt cleanly with the hardened servers block.
+edge_dropin() {
+	local dir=${work}/edge-dropin out
+	mkdir -p "${dir}"
+	printf 'trusted_proxies static 172.31.0.0/16\n' >"${dir}/trusted-proxies.conf"
+	cat >"${dir}/edge-proxy.conf" <<'EOF'
+http://:8088 {
+	@www host www.communitytokens.org
+	redir @www https://communitytokens.org{uri} permanent
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+}
+EOF
+	# Copies that an editor or a careful person leaves beside a file are not read.
+	printf 'trusted_proxies static 10.0.0.0/8\n' >"${dir}/trusted-proxies.conf.old"
+	cp "${dir}/edge-proxy.conf" "${dir}/edge-proxy.conf.bak"
+	sed -e "s|/etc/caddy/|${dir}/|" "${root}/deploy/Caddyfile" >"${dir}/Caddyfile"
+	out=$("${caddy}" adapt --config "${dir}/Caddyfile" --adapter caddyfile 2>/dev/null) || return 1
+	python3 -I -c 'import json, sys
+servers = json.load(sys.stdin)["apps"]["http"]["servers"].values()
+edge = [s for s in servers if ":8088" in s.get("listen", [])]
+assert len(edge) == 1, edge
+assert edge[0].get("trusted_proxies", {}).get("ranges") == ["172.31.0.0/16"], edge[0]
+assert edge[0].get("max_header_bytes") == 65536, edge[0]
+assert edge[0].get("read_header_timeout") == 30_000_000_000, edge[0]
+# Longer than the 600 s for which the load balancer keeps a connection that waits.
+assert edge[0].get("idle_timeout") == 660_000_000_000, edge[0]
+public = [s for s in servers if ":443" in s.get("listen", [])]
+assert public and all(s.get("trusted_proxies", {}).get("ranges") == ["172.31.0.0/16"] for s in public), public
+' <<<"${out}"
+}
+expect "optional trusted-proxies and edge-proxy drop-ins inherit the server's limits, and leftover copies beside them are not read" edge_dropin
+
 # The global log block, as deploy/Caddyfile writes it: from "\tlog {" to the next "\t}".
 block=$(awk '/^\tlog \{$/ { on = 1 } on { print } on && /^\t\}$/ { exit }' "${root}/deploy/Caddyfile")
 expect "deploy/Caddyfile has a global log block" test -n "${block}"

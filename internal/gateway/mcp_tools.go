@@ -240,7 +240,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 				if err != nil {
 					return nil, errMCPInternal
 				}
-				totals, err := g.st.LedgerTotals(ctx, false)
+				totals, err := g.ledgerTotals(ctx, false)
 				if err != nil {
 					return nil, errMCPInternal
 				}

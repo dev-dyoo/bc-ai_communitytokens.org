@@ -44,7 +44,7 @@ import (
 // Confirm accepts it only for that same box. The card proves nothing: every value in it is
 // reported by the agent and most are public.
 
-var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true}
+var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true, "ssh": true}
 
 // reservedName reports whether no box can take name: reservedNames and the gateways' own cityNames.
 func reservedName(name string) bool { return reservedNames[name] || cityNames[name] }
@@ -347,7 +347,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !taken {
-			if !g.enrollUninvitedIP.allow(clientIP(r), g.now(), enrollUninvitedIPPerMinute, 0) {
+			if !g.enrollUninvitedIP.allow(g.clientNetwork(r), g.now(), enrollUninvitedIPPerMinute, 0) {
 				w.Header().Set("Retry-After", "60")
 				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 				return
@@ -361,7 +361,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !ok {
-			if !g.enrollUninvitedIP.allow(clientIP(r), g.now(), enrollUninvitedIPPerMinute, 0) {
+			if !g.enrollUninvitedIP.allow(g.clientNetwork(r), g.now(), enrollUninvitedIPPerMinute, 0) {
 				w.Header().Set("Retry-After", "60")
 				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 				return
@@ -370,7 +370,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if b.Disabled {
-			if !g.enrollUninvitedIP.allow(clientIP(r), g.now(), enrollUninvitedIPPerMinute, 0) {
+			if !g.enrollUninvitedIP.allow(g.clientNetwork(r), g.now(), enrollUninvitedIPPerMinute, 0) {
 				w.Header().Set("Retry-After", "60")
 				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 				return
@@ -616,7 +616,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	now := g.now()
 	key := newKey()
-	owner := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r)}
+	owner := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: g.clientNetwork(r)}
 	ownerID, issued, err := g.st.ConfirmEnrollment(sctx, store.Confirm{Code: e.Code, MachineID: machineID(c), OwnerKey: owner,
 		TokenUntil: now.Add(enrollTTL), Now: now})
 	msg, refused := refusedInvite(err)

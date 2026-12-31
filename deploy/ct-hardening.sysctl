@@ -1,0 +1,27 @@
+# Kernel TCP and network hardening for a Community Tokens gateway host (ADR 0102).
+# Installed by deploy/remote.sh as /etc/sysctl.d/99-ct-hardening.conf on both AWS and non-AWS hosts.
+
+# SYN-flood resilience and deeper accept queues.
+net.ipv4.tcp_syncookies = 1
+net.ipv4.tcp_max_syn_backlog = 4096
+net.core.somaxconn = 4096
+net.core.netdev_max_backlog = 4096
+net.ipv4.tcp_synack_retries = 2
+
+# Take no source routes and no ICMP redirects. Reverse-path filtering stays as the host has it.
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+
+# Free closed connections sooner when many come and go.
+net.ipv4.tcp_fin_timeout = 15
+net.ipv4.tcp_rfc1337 = 1

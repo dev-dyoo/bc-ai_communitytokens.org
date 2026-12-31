@@ -72,7 +72,7 @@ const wrongLeaveSecrets = "the owner key and the box token must both belong to t
 // refuseLeave answers a leave with 403 and msg, and counts it against the client's address in the
 // limiter that failed uninvited enrollments use.
 func (g *Gateway) refuseLeave(w http.ResponseWriter, r *http.Request, msg string) {
-	if !g.enrollUninvitedIP.allow(clientIP(r), g.now(), enrollUninvitedIPPerMinute, 0) {
+	if !g.enrollUninvitedIP.allow(g.clientNetwork(r), g.now(), enrollUninvitedIPPerMinute, 0) {
 		w.Header().Set("Retry-After", "60")
 		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 		return

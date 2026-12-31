@@ -26,7 +26,7 @@ const inviteRequestsPath = "/api/invite-requests"
 // Every limit on the requests stands here. They count apart from the Showcase's mails, so a flood of requests
 // holds none of those back.
 const (
-	inviteRequestsAddress = 3               // in 24 hours from a network address (inviteAddress)
+	inviteRequestsAddress = 3               // in 24 hours from a network address (clientNetwork)
 	inviteRequestsDay     = 20              // in 24 hours from everybody together
 	inviteRequestLeast    = 3 * time.Second // between opening the form and sending it: the page waits for the rest of it
 	maxInviteRequest      = 16 << 10        // the JSON
@@ -172,7 +172,7 @@ func (g *Gateway) requestInvite(w http.ResponseWriter, r *http.Request) {
 			tooMany(w, q.all.wait(everybody, now, inviteRequestsDay, inviteRequestsDay), "enough requests for an invite came today: write to "+web.ComputeInbox)
 			return
 		}
-		from := inviteAddress(r)
+		from := g.clientNetwork(r)
 		if tooMany(w, q.from.wait(from, now, inviteRequestsAddress, inviteRequestsAddress), "enough requests for an invite came from your network today: write to "+web.ComputeInbox) {
 			return
 		}

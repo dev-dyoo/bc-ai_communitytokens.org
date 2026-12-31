@@ -98,6 +98,13 @@ FROM showcases ORDER BY updated_at DESC`)
 	return out, err
 }
 
+// ShowcaseVersion says when the showcase id was published last, in nanoseconds, and how many bytes its page has, or
+// ErrNoRows. octet_length reads the row's head alone.
+func (s *Store) ShowcaseVersion(ctx context.Context, id string) (updatedAt, size int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT updated_at, octet_length(html) FROM showcases WHERE id=?`, id).Scan(&updatedAt, &size)
+	return updatedAt, size, err
+}
+
 // GetShowcase returns one persisted showcase including its HTML payload, or ErrNoRows.
 func (s *Store) GetShowcase(ctx context.Context, id string) (Showcase, error) {
 	var sc Showcase

@@ -223,8 +223,11 @@ func (g *Gateway) sendEntry(w http.ResponseWriter, r *http.Request) {
 	// answer, since the server reads on after a refusal and after the JSON, and the server sets its own
 	// for the next request. An error means a connection that is gone, which the read reports, or a
 	// test's recorder.
+	if b, ok := r.Body.(*pacedBody); ok {
+		r.Body = b.ReadCloser // whose deadline moves on as bytes come
+	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(g.entryBodyTime))
-	ip, now := clientIP(r), g.now()
+	ip, now := g.clientNetwork(r), g.now()
 	if !g.entryTries.allow("key "+k.ID, now, entryTriesPerMinute, 0) || !g.entryTries.allow("address "+ip, now, entryTriesPerMinute, 0) {
 		w.Header().Set("Retry-After", "60")
 		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("slow down: %d tries a minute, so wait a minute", entryTriesPerMinute))

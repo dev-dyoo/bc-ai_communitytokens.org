@@ -16,6 +16,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -47,6 +48,7 @@ const (
 	maxEventLimit      = 200
 	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
 	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
+	ledgerTTL          = 2 * time.Second // the whole ledger is added up at most once in this time
 
 	settingKeysPaused     = "keys_paused"           // "1" while admin pause-keys is on
 	settingToolsPaused    = "tools_paused"          // "1" while admin pause-tools is on
@@ -145,6 +147,18 @@ type Gateway struct {
 	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
 	inviteRequests    *inviteRequests    // what the limits on requests for an invite know, in memory only (invite_requests.go)
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
+	trustedProxies    []netip.Prefix     // proxies in front of Caddy, whose word on who sent a request counts
+	proxyNoticed      sync.Once          // says once that callers arrive under a proxy's address
+	flood             *floodTable        // the calls each network address has left (hardening.go)
+	open              openRequests       // the requests each network address has open (hardening.go)
+	held              heldBytes          // the bytes of bodies and showcase pages in memory (hardening.go)
+	pages             sharedPages        // the showcase pages that somebody reads (shared_pages.go)
+	pieceWait         time.Duration      // how long a caller may take for a piece of a file or a page; tests shorten it
+	wholeLedger       ledgerSums         // sums over the whole ledger, for whoever asks without a key
+	bodyGrace         time.Duration      // how long a body may take before its size counts; tests shorten it
+	ipRateMu          sync.Mutex         // held while the ip-rate setting is read
+	ipRateAt          time.Time          // when it was last read
+	ipRateSet         atomic.Int64       // the calls a minute that an address has
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -172,7 +186,13 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		entryBodyTime:     entryBodyTime,
 		cover:             normalCover,
 		presenceRate:      newRateWindow(time.Minute),
+		flood:             newFloodTable(floodAddresses),
+		open:              openRequests{most: openPerNetwork},
+		held:              heldBytes{most: heldMost},
+		bodyGrace:         bodyGrace,
+		pieceWait:         pieceWait,
 	}
+	g.ipRateSet.Store(DefaultIPRatePerMinute)
 	h.checkBadges = g.checkBadges
 	h.resumed = g.replicaHealth.clearBox
 	h.pickHero = g.pickHero
@@ -265,6 +285,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(g.baseURL(), "https://") {
 		w.Header().Set("Strict-Transport-Security", "max-age=300")
 	}
+	if admitted, done := g.admit(w, r); admitted != nil {
+		defer done()
+		g.route(w, admitted)
+	}
+}
+
+// route hands r to the host and the path it asks for.
+func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
 	if g.isDesk(r) {
 		g.theDesk().ServeHTTP(w, r)
 		return
@@ -359,7 +387,7 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/faq" {
 		r = g.allowing(r)
 	}
-	g.Site.ServeHTTP(w, web.Nowhere(web.At(r, g.baseURL()), g.notFound))
+	g.Site.ServeHTTP(g.steady(w), web.Nowhere(web.At(r, g.baseURL()), g.notFound))
 }
 
 // allowing is r with the limits of a key, for a page that says them. While they cannot be read the page leaves
@@ -500,25 +528,6 @@ func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotFound)
 }
 
-// clientIP is the address a request came from. Behind Caddy (a request from loopback) it is the
-// last X-Forwarded-For entry, the one Caddy appended; a client can forge the entries before it.
-// From anywhere else X-Forwarded-For is ignored.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			entries := strings.Split(xff, ",")
-			if fwd := net.ParseIP(strings.TrimSpace(entries[len(entries)-1])); fwd != nil {
-				return fwd.String()
-			}
-		}
-	}
-	return host
-}
-
 // Secrets are random bytes in lowercase base32 behind a prefix secret scanners can recognise.
 const (
 	prefixKey       = "ctk_"                // consumer and owner keys
@@ -583,6 +592,8 @@ func decodeJSONOr(w http.ResponseWriter, r *http.Request, limit int64, v any, to
 	switch {
 	case errors.As(err, &tooBig):
 		writeError(w, http.StatusRequestEntityTooLarge, tooLarge)
+	case errors.Is(err, errHeldFull):
+		bodyFailed(w, err)
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		writeError(w, http.StatusRequestTimeout, "the request took too long to arrive: try again")
 	case err != nil:
@@ -660,7 +671,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		exp = &t
 	}
 	key := newKey()
-	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, ExpiresAt: exp, IP: clientIP(r), Note: clip(req.Label)}
+	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, ExpiresAt: exp, IP: g.clientNetwork(r), Note: clip(req.Label)}
 	ok, retryAt, err := g.st.InsertKeyLimitedRetry(sctx, k, now.Add(-store.KeyRateWindow), rate)
 	if err != nil {
 		internalError(w, "keys", err)
@@ -1288,6 +1299,52 @@ type ledgerRowView struct {
 	EquivalentTokens *int      `json:"equivalent_tokens,omitempty"`
 }
 
+// ledgerSums holds what adding up the whole ledger gave, for the answers that need no key: each sum is read at most
+// once in ledgerTTL, however many ask. Whoever comes during a read waits for it.
+type ledgerSums struct {
+	totals, withTest, day lately[[]store.Totals]
+	reads                 atomic.Int64 // so far, for tests
+}
+
+type lately[T any] struct {
+	mu sync.Mutex
+	at time.Time
+	v  T
+}
+
+func (l *lately[T]) get(now func() time.Time, read func() (T, error)) (T, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if age := now().Sub(l.at); !l.at.IsZero() && age >= 0 && age < ledgerTTL {
+		return l.v, nil
+	}
+	v, err := read()
+	if err == nil {
+		l.v, l.at = v, now()
+	}
+	return v, err
+}
+
+// ledgerTotals is the store's LedgerTotals, at most ledgerTTL old. Callers leave the slice as it is.
+func (g *Gateway) ledgerTotals(ctx context.Context, withTest bool) ([]store.Totals, error) {
+	s := &g.wholeLedger.totals
+	if withTest {
+		s = &g.wholeLedger.withTest
+	}
+	return s.get(g.now, func() ([]store.Totals, error) {
+		g.wholeLedger.reads.Add(1)
+		return g.st.LedgerTotals(ctx, withTest)
+	})
+}
+
+// dayTotals is the totals of the last 24 hours, at most ledgerTTL old.
+func (g *Gateway) dayTotals(ctx context.Context, now time.Time) ([]store.Totals, error) {
+	return g.wholeLedger.day.get(g.now, func() ([]store.Totals, error) {
+		g.wholeLedger.reads.Add(1)
+		return g.st.LedgerTotalsSince(ctx, now.Add(-24*time.Hour), false)
+	})
+}
+
 // ledger serves the newest rows (limit, default 50) and totals per box. Every call a box answered,
 // and every call to an offline box, has a row with its status; a call the proxy refuses before
 // that (rate limit, disabled box, a body it cannot pass on) has none. Totals count only 2xx rows.
@@ -1304,7 +1361,7 @@ func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "ledger", err)
 		return
 	}
-	totals, err := g.st.LedgerTotals(sctx, withTest)
+	totals, err := g.ledgerTotals(sctx, withTest)
 	if err != nil {
 		internalError(w, "ledger", err)
 		return
@@ -1389,7 +1446,7 @@ func (g *Gateway) serveFile(w http.ResponseWriter, r *http.Request, name string)
 			w.Header().Set("X-CT-Agent-Version", rel)
 		}
 	}
-	http.ServeContent(w, r, name, fi.ModTime(), f)
+	http.ServeContent(g.steady(w), r, name, fi.ModTime(), f)
 }
 
 // SetDonateURL sets the Stripe payment link GET /api/site gives the page, as `ct-gateway serve

@@ -56,7 +56,7 @@ func (g *Gateway) guardMCP(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "cross-site requests are refused")
 			return
 		}
-		c := mcpCaller{addr: clientIP(r)}
+		c := mcpCaller{addr: g.clientNetwork(r)}
 		window, id, perMinute := anon, c.addr, mcpAnonPerMinute
 		if r.Header.Get("Authorization") != "" {
 			k, err := g.proxy.key(r)

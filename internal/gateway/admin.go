@@ -42,6 +42,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default: by each box's speed and context); off raises no limit
   rate-limit PER_MIN PER_DAY  allow PER_MIN calls/min (1 to 10000) and PER_DAY calls/day (PER_MIN to 1000000) per key (default 120/2000)
   rate-limit --clear       return to the default per-key rate limits (120/min and 2000/day)
+  ip-rate PER_MIN          give each network address PER_MIN calls a minute, 10 to 60000 (default 6000); a page's file costs a tenth, a download 20
+  ip-rate --clear          return to the default (6000)
   donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...
   donate-url --clear       remove the setting, so the --donate-url flag's value (none if unset) applies
   analytics-id G-XXXXXXXXXX  count the visits to this gateway's pages in Google Analytics, under the Measurement ID of its web stream
@@ -422,6 +424,25 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("%d/min and %d/day per key\n", perMin, perDay)
+	case "ip-rate":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		if a == "--clear" {
+			if err := st.SetSetting(ctx, settingIPRate, ""); err != nil {
+				return err
+			}
+			return done("ip-rate cleared: %d calls a minute for each network address, the default\n", DefaultIPRatePerMinute)
+		}
+		n, err := strconv.Atoi(a)
+		if err != nil || n < minIPRatePerMinute || n > maxIPRatePerMinute {
+			return fmt.Errorf("ip-rate takes a whole number from %d to %d (or --clear)\n%s", minIPRatePerMinute, maxIPRatePerMinute, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingIPRate, strconv.Itoa(n)); err != nil {
+			return err
+		}
+		return done("%d calls a minute for each network address\n", n)
 	case "donate-url":
 		a, err := arg()
 		if err != nil {
