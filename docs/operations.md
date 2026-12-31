@@ -1099,6 +1099,69 @@ operator alone (ADR 0056).
 The command reads the whole ledger in its own process, about a second for
 300,000 calls, and the gateway goes on serving.
 
+## Testing the pool's order
+
+`deploy/admin.sh pool-trial` compares two ways to order the boxes for `auto`
+chats on live calls (ADR 0106). A is today's order. B ranks a box by how long
+its callers wait for a whole answer, with the callers who gave up counted in.
+The gateway switches between them in random blocks of ten minutes. With no
+test running, the pool goes by A alone.
+
+```
+deploy/admin.sh pool-trial start aa 3
+deploy/admin.sh pool-trial status
+deploy/admin.sh pool-trial report
+deploy/admin.sh pool-trial start ab 14
+deploy/admin.sh pool-trial stop WHY
+```
+
+1. **A against A first, for 3 days.** Both arms use today's order, so the test
+   itself is on trial: `report` should show 0 marks that differ from the plan and
+   three differences inside their ranges. One in 20 falls outside by chance.
+   Then look for a fault and run it again.
+2. **Read the spread.** Above 3.5 points on calls answered over 3 days, 14 days
+   cannot show a gain of 4 points. Decide on the length before the next step.
+3. **Save the report.** The setting holds one test, so the next `start` takes its
+   place.
+4. **A against B, for 14 days.** `start ab` refuses until an A/A has run to its
+   end. `status` tells the days gone and the calls in each arm, and leaves out
+   how the test stands, so nobody stops on a good day.
+5. **Read the verdict.** `report` waits until 15 minutes after the end, when the
+   last calls have ended.
+
+A test begins at the next pair of blocks, within 21 minutes. `stop` brings
+today's order back within 15 seconds, and so does `health-order off`, under
+which no call belongs to a test. Each gateway has its own test.
+
+B passes when all three hold, and otherwise today's order stays:
+
+- it answers at least 3 points more of its calls, and the 95% range lies above 0;
+- its worth per call is no lower: 100 for an answer of a model from about 30B up,
+  less for a smaller one, and 0 for no answer;
+- it wastes no more of the boxes' seconds per call on calls with no answer.
+
+The rail looks once in each block. When arm b answers clearly fewer calls, it
+ends the test, and the gateway's log says `pool-trial: the rail ended the test`.
+It needs 300 counted calls in each arm and 24 pairs of blocks with calls, so it
+acts after 8 hours at the earliest. For a quicker way out use `stop`.
+
+In the report:
+
+- Counted calls ended in an answer, a caller who left (499), a full queue (429)
+  or a 5xx. The other 4xx are left out.
+- `chats with no mark` are those that name a model or go to a box's own address.
+  The ledger cannot tell them from an `auto` chat that missed its mark after a
+  restart, before the gateway's first read.
+- `BOX S` is a box's own seconds, from the slot on. A failed try that another
+  box covered has no slot time on its row, so its seconds are missing in both
+  arms.
+- `SHARE` is a model's part of the arm's answers. Read it beside the models'
+  known test scores: the gateway keeps no answer, so it cannot judge one.
+- The boxes' lines are for the operator alone.
+
+A new A/B may follow an earlier one without another A/A. After a repair,
+`box-health-reset` starts a box's record afresh for both arms.
+
 ## Nightly backups
 
 Each night at 09:20 UTC, or up to 20 minutes later, `ct-backup.service` on the
