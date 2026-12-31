@@ -123,7 +123,7 @@ func newFile(body []byte, ctype string) file {
 	return file{body: body, ctype: ctype, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, cache: "no-cache"}
 }
 
-// pack lets a browser that takes gzip have the file packed: a style sheet, a script or a font of ours goes
+// pack lets a browser that takes gzip have the file packed: a style sheet, a script or a font goes
 // out at a quarter to a half of its size. The file is packed once, when somebody first asks for it.
 func (f file) pack() file {
 	f.etag = "W/" + f.etag // weak: the file is the same one, packed or not
@@ -158,8 +158,8 @@ func pagePath(file string) string { return "/" + strings.TrimSuffix(file, ".html
 // /showcase and the colours of its boxes at /entries.css, the menu of BBS.EXE as text at /bbs.txt, and each other embedded file at its own path;
 // every other path is 404, by the handler that Nowhere gave the request. The gateway answers / and /showcase itself, with the boxes of other makers too.
 // Each page carries the tags of its preview, under the address that At or As gave the request. Each file
-// carries an ETag, so a reload revalidates without downloading again, and our pages, style sheets, scripts and
-// fonts go out packed to a browser that takes gzip.
+// carries an ETag, so a reload revalidates without downloading again, and pages, style sheets, scripts and
+// fonts go out packed to a browser that takes gzip, the program that runs a model in a tab included (ADR 0109).
 func Handler() http.Handler {
 	byPath, pages := map[string]file{}, map[string]file{}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
@@ -177,7 +177,8 @@ func Handler() http.Handler {
 		case strings.HasPrefix(name, "fonts/"), strings.HasPrefix(name, "img/"):
 			f.cache = dayCache
 		}
-		if ext := path.Ext(name); (ext == ".css" || ext == ".js" || ext == ".ttf") && !strings.HasPrefix(name, "vendor/") {
+		switch path.Ext(name) {
+		case ".css", ".js", ".ttf":
 			f = f.pack()
 		}
 		if path.Ext(name) == ".html" {

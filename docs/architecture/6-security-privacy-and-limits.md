@@ -386,6 +386,8 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Bodies and showcase pages in memory | 384 MiB together, and for a network address as much as is free; the next gets 429 with `Retry-After: 10`. All readers of a page share one copy, and reading it from the database costs a call for each MiB | `heldBytes`, `internal/gateway/hardening.go`; `internal/gateway/shared_pages.go` |
 | A piece of a file or a showcase page | 2 minutes for 64 KiB at most; then the connection ends | `pieceWait`, `internal/gateway/shared_pages.go` |
 | Sums over the whole ledger for `/api/ledger`, `/api/constellation` and MCP | read at most once every 2 s | `ledgerSums`, `internal/gateway/api.go` |
+| Preflight kept by a browser | 600 s (`Access-Control-Max-Age`), on a box's address and on the pool's `/v1` (ADR 0109) | `answerPreflight`, `internal/gateway/proxy.go` |
+| Answers under gzip | the public answers on a list of routes, from 1,400 bytes on, for a client that asks for gzip; the last 32 are remembered, so the same answer is packed once. An answer that holds a secret or takes a key, a stream and a download go out as they are (ADR 0109) | `packs` and `packedShelf`, `internal/gateway/packed_answers.go`; the routes in `internal/gateway/api.go` |
 | What counts as one address | an IPv4 address, or an IPv6 network of 64 bits, for every limit per client address | `clientNetwork`, `internal/gateway/hardening.go` |
 | Addresses remembered | 16,384; the one that has been away longest makes room | `internal/gateway/hardening.go` |
 
