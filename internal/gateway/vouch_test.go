@@ -748,28 +748,35 @@ const (
 	vouchTabModel       = "stories15M-wasm" // the model of the shared tab in the tests of require-vouch
 )
 
-// vouchSwitch is a gateway for the tests of admin require-vouch: alice's open box, which chats and
-// makes videos, a browser tab that alice shares, and four keys by the name of their holder. bob's
-// box is enrolled and stays offline.
+// vouchSwitch is a gateway for the tests of admin require-vouch: alice's open box, which serves
+// every kind of work, a browser tab that alice shares, and four keys by the name of their holder.
+// bob's box is enrolled and stays offline.
 type vouchSwitch struct {
 	*gwEnv
-	tab  string
-	keys map[string]string
+	alice    *fakeAgent
+	tab      string
+	keys     map[string]string
+	clipType string // the content type of clip
+	clip     []byte // a transcription request
 }
 
 func newVouchSwitch(t *testing.T) *vouchSwitch {
 	t.Helper()
 	e := newGatewayEnv(t, newFakeClock(), func(g *Gateway) { g.Chat = echoChat })
-	card := unifiedCard("alice-host", []string{"qwen3:8b", "ltx-video"}, []string{"chat", "videos"})
+	card := unifiedCard("alice-host", []string{"qwen3:8b", "ltx-video", "flux-schnell", "kokoro", "whisper-1"},
+		[]string{"chat", "videos", "images", "speech", "transcriptions"})
 	alice, bob := e.enroll("alice", card, "Alice Rig"), e.enroll("bob", testCard("bob-host"), "Bob Rig")
 	var jobs atomic.Int64
-	serveFakeAgent(t, e.connectCard("alice", alice.token, true, &card), func(f proto.Frame) (int, map[string]string, [][]byte) {
+	agent := e.connectCard("alice", alice.token, true, &card)
+	serveFakeAgent(t, agent, func(f proto.Frame) (int, map[string]string, [][]byte) {
 		switch {
 		case f.Method == http.MethodPost && f.Path == pathVideos:
 			return 200, map[string]string{"Content-Type": "application/json"},
 				[][]byte{fmt.Appendf(nil, `{"id":"vid_%d","status":"queued"}`, jobs.Add(1))}
 		case strings.HasSuffix(f.Path, "/content"):
 			return 200, map[string]string{"Content-Type": "video/mp4"}, [][]byte{[]byte("ftypmp42fake")}
+		case f.Path == pathAudioSpeech:
+			return 200, map[string]string{"Content-Type": "audio/mpeg"}, [][]byte{[]byte("ID3fake")}
 		}
 		return 200, map[string]string{"Content-Type": "application/json"},
 			[][]byte{[]byte(`{"id":"vid_1","status":"completed","choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`)}
@@ -782,8 +789,10 @@ func newVouchSwitch(t *testing.T) *vouchSwitch {
 		}
 	}
 	e.mustAdmin("vouch", "key", "key_friend")
-	return &vouchSwitch{e, tab, map[string]string{"stranger": "ctk_key_stranger", "friend": "ctk_key_friend",
-		"the box's owner": alice.ownerKey, "another box's owner": bob.ownerKey}}
+	clipType, clip := multipartUpload(t, "whisper-1")
+	return &vouchSwitch{gwEnv: e, alice: agent, tab: tab, clipType: clipType, clip: clip,
+		keys: map[string]string{"stranger": "ctk_key_stranger", "friend": "ctk_key_friend",
+			"the box's owner": alice.ownerKey, "another box's owner": bob.ownerKey}}
 }
 
 // set turns admin require-vouch on or off and waits until the gateway has read it.
@@ -797,6 +806,9 @@ func (v *vouchSwitch) call(holder, method, host, path, nodeKind string, body []b
 	r := httptest.NewRequestWithContext(v.t.Context(), method, path, bytes.NewReader(body))
 	r.Host = host
 	r.Header.Set("Content-Type", "application/json")
+	if path == pathAudioTranscriptions {
+		r.Header.Set("Content-Type", v.clipType)
+	}
 	r.Header.Set("Authorization", "Bearer "+v.keys[holder])
 	if nodeKind != "" {
 		r.Header.Set(headerNodeKind, nodeKind)
@@ -820,6 +832,7 @@ func TestRequireVouchOnEveryRoute(t *testing.T) {
 		job[holder] = made.ID
 	}
 	chat, video := unifiedChatBody("qwen3:8b"), []byte(`{"model":"ltx-video","prompt":"waves"}`)
+	image, speech := []byte(`{"model":"flux-schnell","prompt":"waves"}`), []byte(`{"model":"kokoro","input":"hi","voice":"af_sky"}`)
 	routes := []struct {
 		name, method, host, path, nodeKind string
 		body                               []byte
@@ -829,9 +842,15 @@ func TestRequireVouchOnEveryRoute(t *testing.T) {
 		{"box video", "POST", box, pathVideos, "", video},
 		{"box video job", "GET", box, pathVideos + "/JOB", "", nil},
 		{"box video file", "GET", box, pathVideos + "/JOB/content", "", nil},
+		{"box image", "POST", box, pathImagesGenerations, "", image},
+		{"box speech", "POST", box, pathAudioSpeech, "", speech},
+		{"box transcription", "POST", box, pathAudioTranscriptions, "", v.clip},
 		{"pool chat, auto", "POST", pool, pathChatCompletions, "", unifiedChatBody("auto")},
 		{"pool chat, named model", "POST", apex, pathChatCompletions, "", chat},
 		{"pool video", "POST", pool, pathVideos, "", video},
+		{"pool image", "POST", pool, pathImagesGenerations, "", image},
+		{"pool speech", "POST", pool, pathAudioSpeech, "", speech},
+		{"pool transcription", "POST", pool, pathAudioTranscriptions, "", v.clip},
 		{"pool video job", "GET", pool, pathVideos + "/JOB", "", nil},
 		{"pool video file", "GET", apex, pathVideos + "/JOB/content", "", nil},
 		{"pool, any kind of node", "POST", pool, pathChatCompletions, nodeKindAny, chat},
@@ -862,6 +881,36 @@ func TestRequireVouchOnEveryRoute(t *testing.T) {
 	walk("on", true)
 	v.set("off")
 	walk("off again", false)
+}
+
+// TestRequireVouchWhilePaused (#241): when paused boxes are all that match a pool call, a key without
+// a vouch gets the 403 of the switch, since a wait would not help it. A vouched key gets the 503 that
+// says when a box is back, as every key does with the switch off.
+func TestRequireVouchWhilePaused(t *testing.T) {
+	t.Parallel()
+	v := newVouchSwitch(t)
+	v.alice.avail(proto.StatePaused, proto.ReasonDrain, v.clock.Now().Add(time.Hour))
+	v.alice.settled(v.env, "alice")
+	check := func(phase, holder, model string, status int, back string) {
+		t.Helper()
+		got := v.call(holder, "POST", "gateway.communitytokens.org", pathChatCompletions, "", unifiedChatBody(model))
+		if got.status != status || got.hdr.Get("Retry-After") != back {
+			t.Errorf("%s, %s, %s: got %d %s, Retry-After %q, want %d and %q", phase, holder, model, got.status, got.body, got.hdr.Get("Retry-After"), status, back)
+		}
+		if status == http.StatusForbidden && !strings.HasPrefix(errMessage(t, string(got.body)), gatewayTakesVouched) {
+			t.Errorf("%s, %s, %s: got %s, want the words of the switch", phase, holder, model, got.body)
+		}
+	}
+	for _, model := range []string{unifiedModelAuto, "qwen3:8b"} {
+		check("off", "stranger", model, 503, "3600")
+	}
+	v.set("on") // the clock moves on by capTTL, 2 seconds
+	for _, model := range []string{unifiedModelAuto, "qwen3:8b"} {
+		check("on", "stranger", model, 403, "")
+		check("on", "friend", model, 503, "3598")
+		check("on", "the box's owner", model, 503, "3598")
+	}
+	check("on", "stranger", "absent:1b", 503, "")
 }
 
 // TestRequireVouchHidesThePool (#241): while the switch is on, the model lists and the pool's order

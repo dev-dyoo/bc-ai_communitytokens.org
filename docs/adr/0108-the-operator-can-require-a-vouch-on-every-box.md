@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed. It carries out proposal 4 of issue #241 and amends ADR 0013.
+Proposed. It carries out proposal 4 of issue #241. It amends ADR 0013 (whom the boxes take during an incident) and ADR 0009
+(a call is refused when `require_vouch` cannot be read, in place of the setting's default).
 
 ## Context
 
@@ -23,11 +24,12 @@ Issue #241 also proposes a shared budget for keys without a vouch.
   kind, so calls that the boxes refuse would otherwise move to the tabs.
 - One check, `callerAccess.mayCall` in `internal/gateway/vouch.go`, decides for every route that sends a call to a box or a
   tab: a box's address, the pool, the video job reads and a tab's address. The pool's model list and `/api/pool/order` ask it
-  too and leave out what the key cannot call. Plugin tools, sharing a tab and the showcase ask for a vouch at all times and
-  stay as they are.
+  too and leave out what the key cannot call. A box's own `GET /v1/models` still lists its models to every key, as it does on
+  a `--vouched-only` box. Plugin tools, sharing a tab and the showcase ask for a vouch at all times and stay as they are.
 - The refusal is the 403 of ADR 0013 with words that hold for the gateway: `This gateway takes vouched keys and box owners
   only for now. Share your key's label, abc123, with someone who runs a box and ask them to vouch for it.` The messenger shows
-  them as they come.
+  them as they come. The pool gives it too when paused boxes are all that match the call, since a key without a vouch would
+  gain nothing from the wait. A vouched key gets the 503 of a paused pool, with `Retry-After` when a box gave a time.
 - `vouched_only` on the cards and in `/_/status` stays what the producer declared.
 - The proxy reads the setting together with the call limits, at most once in `capTTL` (2 seconds). A change applies within
   that time, and a call adds no read of the setting.

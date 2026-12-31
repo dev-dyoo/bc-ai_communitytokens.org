@@ -396,7 +396,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if skippedVouched+skippedTools == 0 {
-			paused, _, _, err := g.candidatesAmong(sctx, g.hub.snapshots(true), ca, reqCap, reqModel, hasTools, false)
+			paused, refused, _, err := g.candidatesAmong(sctx, g.hub.snapshots(true), ca, reqCap, reqModel, hasTools, false)
 			if err != nil {
 				internalError(w, "unified paused candidates", err)
 				return
@@ -406,6 +406,9 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 				back = earlier(back, c.snap.until)
 			}
 			p.setRetryAfter(w, &pausedError{back})
+			if ca.everyone { // the boxes would refuse the key once they are back too
+				skippedVouched = refused
+			}
 		}
 		switch {
 		case skippedVouched > 0:
