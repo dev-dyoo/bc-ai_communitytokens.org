@@ -699,7 +699,8 @@ func TestOwnerLightWithoutStore(t *testing.T) {
 // TestOwnerLightMenuFits: the Start menu with its seventeen lines, signed out and signed in with the longest name a box
 // can have, is whole on every common screen, down to Pause motion. On a phone of 320 by 568 it scrolls by less than two
 // lines, and what is below the edge comes up with it. No line is lower than 28 px, so a thumb hits it. The shelves have
-// a size of their own on a big screen, where the menu fits too.
+// a size of their own on a big screen, where the menu fits too. The button Menu in the head opens the same menu below
+// itself. There it ends above the taskbar as well, so the light stays in sight, and has the height of the head less.
 func TestOwnerLightMenuFits(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startShelves(t)
@@ -709,31 +710,34 @@ func TestOwnerLightMenuFits(t *testing.T) {
 		width, height int64
 		mobile        bool
 		over          float64 // how far it may scroll
+		below         float64 // the same below the button Menu, -1 where the head has none
 	}{
-		{1920, 945, false, 0},
-		{1920, 880, false, 0},
-		{1440, 900, false, 0},
-		{1366, 768, false, 0},
-		{1366, 650, false, 0},
-		{1280, 600, false, 0},
-		{412, 780, true, 0},
-		{390, 844, true, 0},
-		{390, 664, true, 0},
-		{360, 640, true, 0},
-		{320, 568, true, 56},
+		{1920, 945, false, 0, -1},
+		{1920, 880, false, 0, -1},
+		{1440, 900, false, 0, -1},
+		{1366, 768, false, 0, -1},
+		{1366, 650, false, 0, -1},
+		{1280, 600, false, 0, 40},
+		{768, 1024, false, 0, 0},
+		{412, 780, true, 0, 0},
+		{390, 844, true, 0, 0},
+		{390, 664, true, 0, 0},
+		{360, 640, true, 0, 12},
+		{320, 568, true, 56, 84},
 	} {
 		size := strconv.FormatInt(c.width, 10) + "x" + strconv.FormatInt(c.height, 10)
 		p := newTab(t, viewport{name: "light-menu-" + size, width: c.width, height: c.height, scale: 1, mobile: c.mobile})
-		fits := func(who, path string) {
+		opens := func(who, path, door string, over float64) {
 			t.Helper()
-			p.click(".task .start")
+			who += map[bool]string{true: ", from the head"}[door == ".menu-door"]
+			p.click(door)
 			p.wait("the Start menu", `document.querySelector("#menu").matches(":popover-open")`, 5*time.Second)
-			p.snap("menu "+who, "")
+			p.snap("menu "+strings.ReplaceAll(who, ",", ""), "")
 			got := eval[[]float64](p, "the menu", `(() => { const m = document.getElementById("menu"), z = m.currentCSSZoom || 1, r = m.getBoundingClientRect(), t = document.querySelector("nav.task").getBoundingClientRect().top;
 				const lines = [...m.querySelectorAll("a, button")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().height);
 				return [r.height, (m.scrollHeight - m.clientHeight) * z, r.top, t - r.bottom, Math.min(...lines), Math.max(...lines), lines.length]; })()`)
 			t.Logf("%s %s, %s: %.0f px high, scrolls by %.0f, lines from %.1f to %.1f px", size, path, who, got[0], got[1], got[4], got[5])
-			if got[1] > c.over || got[2] < 0 || got[3] < 0 || got[6] != 18 {
+			if got[1] > over || got[2] < 0 || got[3] < 0 || got[6] != 18 {
 				t.Errorf("%s %s, %s: the menu has %.0f lines, scrolls by %.0f px, begins at %.0f and ends %.0f px above the taskbar", size, path, who, got[6], got[1], got[2], got[3])
 			}
 			if got[4] < 27.9 {
@@ -745,6 +749,15 @@ func TestOwnerLightMenuFits(t *testing.T) {
 			}
 			p.do("Escape", chromedp.KeyEvent(kb.Escape))
 			p.wait("the menu away", `!document.querySelector("#menu").matches(":popover-open")`, 3*time.Second)
+		}
+		fits := func(who, path string) {
+			t.Helper()
+			opens(who, path, ".task .start", c.over)
+			if door := eval[bool](p, "the button Menu", `document.querySelector(".menu-door").checkVisibility()`); door != (c.below >= 0) {
+				t.Errorf("%s %s: the head has the button Menu: %v", size, path, door)
+			} else if door {
+				opens(who, path, ".menu-door", c.below)
+			}
 		}
 		openShowcase(p, s.origin+"/showcase")
 		fits("signed out", "/showcase")

@@ -1083,7 +1083,8 @@ body:has(.menu.from-top:popover-open) .menu-door {
    second line take more. */
 .menu {
   --tall: 100vh;
-  --row: clamp(1.75rem, (var(--tall) - var(--task) + 0.66rem - 11px) / 19.95, 2.6rem);
+  --less: 0rem;
+  --row: clamp(1.75rem, (var(--tall) - var(--less) - var(--task) + 0.66rem - 11px) / 19.95, 2.6rem);
   position: fixed;
   inset: auto auto calc(var(--task) + 2px) 0.45rem;
   z-index: 45;
@@ -1107,8 +1108,12 @@ body:has(.menu.from-top:popover-open) .menu-door {
   display: grid;
 }
 
+/* From the button in the head it opens below the head, and ends above the taskbar there too. Over the Start menu a gap
+   of 1.8rem stays free, so its lines have 1.6rem less to share here. */
 .menu.from-top {
+  --less: 1.6rem;
   inset: 3.4rem var(--edge) auto auto;
+  max-height: calc(var(--tall) - 3.4rem - var(--task) - 2px);
 }
 
 .menu-side {

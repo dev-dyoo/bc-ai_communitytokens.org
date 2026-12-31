@@ -67,7 +67,9 @@ pages and browsers, and the owner key outside our storage, addresses and logs.
 
 - The Start menu has seventeen lines, and Pause motion under them. They share the height of the screen under the one rule
   of ADR 0105, down to 28 px a line where that was 31, so a thumb still hits each. The menu is whole on a laptop's 1280 by
-  600 px and a phone's 360 by 640 (`TestOwnerLightMenuFits`). On a phone of 320 by 568 it scrolls.
+  600 px and a phone's 360 by 640 (`TestOwnerLightMenuFits`). On a phone of 320 by 568 it scrolls. From the button Menu in
+  the head the same menu opens below the head and ends above the taskbar, where it covered the light before. It has less
+  height there: it is whole on a phone of 390 by 664, and scrolls by 8 px at 360 by 640 and by 34 px at 1280 by 600.
 - On a phone a premiere (ADR 0101) shows the light beside its Pause motion. Every other page of a phone shows the light
   alone in the tray.
 - Every word of a page is one call of its network address (ADR 0102). An owner of three boxes with five open pages says 15
