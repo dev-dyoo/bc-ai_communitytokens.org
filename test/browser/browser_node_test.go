@@ -34,7 +34,7 @@ func TestBrowserNodeAndRecentFeaturesE2E(t *testing.T) {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
 	}
 
-	s := startSite(t)
+	s := startSiteOn(t, inDecember) // the leaderboard lists the founding players, who joined by 31 December 2026
 	s.gw.Chat = web.Chat()
 	ownerKey := enrollOverHTTPAt(t, s, box, "Vancouver")
 
