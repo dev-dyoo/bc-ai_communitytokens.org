@@ -122,6 +122,10 @@ type Shelf struct {
 	// line when this is nil.
 	Joining *Joining
 
+	// NewYear is the year that began this week, which the landing page greets at the head of its ticker, and 0
+	// for the rest of the year.
+	NewYear int
+
 	// Requests says that the landing page has the form with which somebody asks for an invite code. Without it
 	// the three ways to ask open an email.
 	Requests bool

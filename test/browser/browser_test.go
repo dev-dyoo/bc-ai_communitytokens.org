@@ -654,7 +654,7 @@ func walk(t *testing.T, vp viewport) {
 	}
 	checkPage(t, p)
 	checkTextSizes(t, p)
-	if got := eval[[]string](p, "ticker", `[...document.querySelectorAll(".ticker .run:not(.copy) .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
+	if got := eval[[]string](p, "ticker", `[...document.querySelectorAll(".ticker .run:not(.copy) .line:not(.greeting)")].map(l => l.textContent)`); strings.Join(got, "|") !=
 		"1999: The People Shared Music.|2026: The People Share Compute.|The Next Frontier: Community-Powered Intelligence." {
 		t.Errorf("ticker %q", got)
 	}
@@ -662,7 +662,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("headline %q", got)
 	}
 	if !vp.mobile { // at rest each of the three lines is whole on the projector
-		if wrapped := eval[[]string](p, "ticker lines", `[...document.querySelectorAll(".ticker .run:not(.copy) .line")]
+		if wrapped := eval[[]string](p, "ticker lines", `[...document.querySelectorAll(".ticker .run:not(.copy) .line:not(.greeting)")]
 			.filter(l => l.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(l).fontSize)).map(l => l.textContent)`); len(wrapped) > 0 {
 			t.Errorf("ticker lines wrap at %s: %q", vp.name, wrapped)
 		}

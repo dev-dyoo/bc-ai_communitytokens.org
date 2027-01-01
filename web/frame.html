@@ -58,11 +58,14 @@ and the image stays away. */}}
 </header>
 {{end}}
 
-{{/* The strip of lights under the head. A page that wants it calls it first of all. */}}
-{{define "ticker"}}<div class="zipper">
-  <div class="ticker"><p class="run">{{template "ticker-lines"}}</p><p class="run copy" aria-hidden="true">{{template "ticker-lines"}}</p></div>
+{{/* The strip of lights under the head. A page that wants it calls it first of all. The data is the year that
+     has begun this week, whose greeting then leads the lines, or 0. */}}
+{{define "ticker"}}<div class="zipper{{if .}} festive{{end}}">
+  <div class="ticker"><p class="run">{{template "greeting" .}}{{template "ticker-lines"}}</p><p class="run copy" aria-hidden="true">{{template "greeting" .}}{{template "ticker-lines"}}</p></div>
   <button type="button" class="calm hush needs-js" aria-pressed="false" title="Pause motion"><img src="/img/showcase/icon-pause.svg" width="16" height="16" alt=""><span class="visually-hidden">Pause motion</span></button>
 </div>{{end}}
+
+{{define "greeting"}}{{if .}}<span class="line greeting"><i class="burst"></i><b>Happy New Year {{.}}</b><i class="burst"></i></span> {{end}}{{end}}
 
 {{define "ticker-lines"}}<span class="line"><b>1999:</b> The People Shared Music.</span> <span class="line"><b>2026:</b> The People Share Compute.</span> <span class="line"><b>The Next Frontier:</b> Community-Powered Intelligence.</span>{{end}}
 

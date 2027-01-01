@@ -46,11 +46,20 @@ func (g *Gateway) home(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(live, func(a, b store.ShowcaseEntry) int { return b.DecidedAt.Compare(a.DecidedAt) })
 	s := g.shelf(live)
 	s.Uncounted = err != nil
-	s.Requests = g.takesInviteRequests()
+	s.Requests, s.NewYear = g.takesInviteRequests(), newYearAt(g.now())
 	if b, last, ok := joinBadge(g.now()); ok {
 		s.Joining = &web.Joining{ID: b.ID, Label: b.Label, LastDay: last, Founding: b.ID == genesisBadge}
 	}
 	serveWritten(w, r, web.HomePage(s))
+}
+
+// newYearAt is the year to greet at now: the first seven days of January have one, in Vancouver, and the other
+// days 0.
+func newYearAt(now time.Time) int {
+	if day := now.In(vancouver); day.YearDay() <= 7 {
+		return day.Year()
+	}
+	return 0
 }
 
 // entriesToShow are the live entries of makers for a page of the site, none where this gateway takes no

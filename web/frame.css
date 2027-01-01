@@ -1447,6 +1447,48 @@ body:has(#own-status:popover-open) .own-light {
   font: 1.3em/0.85 var(--term);
 }
 
+/* The greeting of the first week of January, in warm lights between two fireworks. A burst is a pixel with its
+   sparks as shadows, and at rest it stands open. */
+.festive {
+  background: radial-gradient(#ffd75e 0 1px, transparent 1.5px) 11px 0 / 97px 9px repeat-x, radial-gradient(#8fb0ff 0 1px, transparent 1.5px) 58px 100% / 131px 7px repeat-x, #02031a;
+  border-bottom-color: #8a6a12;
+}
+
+.ticker .greeting {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding-inline: 1.1rem;
+}
+
+/* on: the night of the strip, and the gradient's darkest light is #ffb52e */
+.ticker .greeting b {
+  color: #ffd75e;
+  font: 700 1.1em/1 var(--pixel);
+  letter-spacing: 0.02em;
+  background: linear-gradient(90deg, #ffd75e 0 12%, #fff6cf 20%, #ffd75e 28% 45%, #ff9fae 55%, #ffd75e 65% 78%, #ffb52e 90%, #ffd75e) 0 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.burst {
+  --a: #ffd75e;
+  --b: #ff7a90;
+  --c: #7fe3ff;
+  flex: none;
+  width: 3px;
+  height: 3px;
+  background: #fff;
+  box-shadow: 0 -6px var(--a), 0 6px var(--a), -6px 0 var(--a), 6px 0 var(--a), 0 -12px var(--b), 0 12px var(--b), -12px 0 var(--b), 12px 0 var(--b), 9px -9px var(--c), -9px -9px var(--c), 9px 9px var(--c), -9px 9px var(--c);
+}
+
+.burst + b + .burst {
+  --a: var(--lime);
+  --b: #7fe3ff;
+  --c: #ffd75e;
+}
+
 .hush {
   flex: none;
   align-self: stretch;
@@ -2761,6 +2803,28 @@ table.grid {
     animation-play-state: paused;
   }
 
+  :root:not(.still) .ticker .greeting {
+    display: inline-flex;
+    padding-right: 4.5rem;
+    vertical-align: bottom;
+  }
+
+  :root:not(.still) .festive .run {
+    animation-duration: 36s;
+  }
+
+  :root:not(.still) .greeting b {
+    animation: gilt 5s linear infinite;
+  }
+
+  :root:not(.still) .burst {
+    animation: burst 1.8s steps(1) infinite;
+  }
+
+  :root:not(.still) .burst + b + .burst {
+    animation-delay: 0.9s;
+  }
+
   /* A phone shows one whole line at a time, and each holds for four seconds. */
   @media (max-width: 700px) {
     :root:not(.still) .ticker {
@@ -2812,6 +2876,48 @@ table.grid {
     :root:not(.still) .ticker .line:nth-child(n + 2) {
       opacity: 0;
     }
+
+    /* With the greeting there are four lines, and the long one is the last. */
+    :root:not(.still) .festive .line {
+      animation: held-four 16s steps(1) infinite;
+    }
+
+    :root:not(.still) .festive .greeting {
+      gap: 1.35rem;
+      padding-left: 1.5rem;
+    }
+
+    :root:not(.still) .festive .line:nth-child(2) {
+      animation-delay: 4s;
+    }
+
+    :root:not(.still) .festive .line:nth-child(3) {
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 0.5rem;
+      line-height: inherit;
+      animation-delay: 8s;
+    }
+
+    :root:not(.still) .festive .line:nth-child(3) b {
+      font-size: 1.3em;
+      line-height: 0.85;
+    }
+
+    :root:not(.still) .festive .line:nth-child(4) {
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 0;
+      line-height: 1;
+      animation-delay: 12s;
+    }
+
+    :root:not(.still) .festive .line:nth-child(4) b {
+      font-size: 1.125rem;
+      line-height: 0.9;
+    }
   }
 
   @media (max-width: 374px) {
@@ -2834,6 +2940,64 @@ table.grid {
 
     100% {
       transform: translateX(-100%);
+    }
+  }
+
+  @keyframes held-four {
+    0% {
+      opacity: 1;
+    }
+
+    25%,
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes gilt {
+    to {
+      background-position: -200% 0;
+    }
+  }
+
+  /* a rocket, a small star, the whole flower, its sparks, and the dark */
+  @keyframes burst {
+    0% {
+      background: var(--a);
+      box-shadow: 0 9px rgb(255 215 94 / 50%), 0 15px rgb(255 215 94 / 25%);
+      translate: 0 6px;
+    }
+
+    14% {
+      background: #fff;
+      box-shadow: 0 -3px var(--a), 0 3px var(--a), -3px 0 var(--a), 3px 0 var(--a);
+      translate: none;
+    }
+
+    28% {
+      background: #fff;
+      box-shadow: 0 -6px var(--a), 0 6px var(--a), -6px 0 var(--a), 6px 0 var(--a), 6px -6px var(--b), -6px -6px var(--b), 6px 6px var(--b), -6px 6px var(--b);
+    }
+
+    42% {
+      background: #fff;
+      box-shadow: 0 -6px var(--a), 0 6px var(--a), -6px 0 var(--a), 6px 0 var(--a), 0 -12px var(--b), 0 12px var(--b), -12px 0 var(--b), 12px 0 var(--b), 9px -9px var(--c), -9px -9px var(--c), 9px 9px var(--c), -9px 9px var(--c);
+    }
+
+    64% {
+      background: transparent;
+      box-shadow: 0 -12px var(--b), 0 12px var(--b), -12px 0 var(--b), 12px 0 var(--b), 9px -9px var(--c), -9px -9px var(--c), 9px 9px var(--c), -9px 9px var(--c);
+    }
+
+    78% {
+      background: transparent;
+      box-shadow: 0 15px var(--b), -15px 3px var(--b), 15px 3px var(--b), 12px -9px var(--c), -12px -9px var(--c);
+    }
+
+    88%,
+    100% {
+      background: transparent;
+      box-shadow: none;
     }
   }
 
