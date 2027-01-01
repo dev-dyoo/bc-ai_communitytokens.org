@@ -1033,6 +1033,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		return true
 	}
 
+	wait := p.hub.QueueWait // one allowance for every queue the call joins
 	tryGroup := func(group []unifiedCandidate, moreAfter bool) (handled, internalErr bool) {
 		var busy []prepared
 		// Pass 1: try every candidate in this group non-blockingly so saturated or disconnecting
@@ -1075,13 +1076,14 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		}
 
 		// Pass 2: every live candidate in this group was busy; queue on the one with the best loaded
-		// score (and fail over if it drops or rejects the request).
+		// score (and fail over if it drops or rejects the request). Once the call has waited its 90 s it takes
+		// a free slot where there is one and joins no further queue.
 		slices.SortStableFunc(busy, func(a, b prepared) int { return a.cand.queueRank - b.cand.queueRank })
 		for i, prep := range busy {
 			if ctx.Err() != nil {
 				return false, false
 			}
-			s, err := p.hub.Do(ctx, prep.cand.box, key.OwnerBox == prep.cand.box, prep.stream, prep.frame)
+			s, err := p.hub.DoWithin(ctx, prep.cand.box, key.OwnerBox == prep.cand.box, prep.stream, prep.frame, &wait)
 			if err == nil {
 				hasMore := i+1 < len(busy) || moreAfter
 				if handleStream(prep, s, hasMore, false) {

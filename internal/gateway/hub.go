@@ -68,7 +68,7 @@ type Hub struct {
 	Slots        int           // requests in flight per box
 	JobReads     int           // reads of video jobs in flight per box, beside Slots
 	MaxWaiting   int           // requests waiting per box, and as many reads of video jobs
-	QueueWait    time.Duration // longest wait for a slot
+	QueueWait    time.Duration // longest wait for a slot, in all the queues a pool call joins
 	PingEvery    time.Duration // heartbeat interval; 0 turns the heartbeat off
 	OfflineAfter time.Duration // silence after which a box is offline and its connection closes
 	FirstByte    time.Duration // longest wait for a streamed answer's first body frame after the request is relayed
@@ -736,7 +736,7 @@ func (h *Hub) recheck(ctx context.Context, ac *agentConn) string {
 	return ""
 }
 
-// acquire takes one of box's slots, waiting up to QueueWait behind the requests already waiting.
+// acquire takes one of box's slots, waiting up to ask.wait behind the requests already waiting.
 // An owner's request waits ahead of every consumer's; when the wait list is full it takes the
 // place of the consumer who arrived last. The reads of a video job take places of their own in the
 // same way, and a paused box still gives them. waited says the call joined the wait list.
@@ -758,7 +758,7 @@ func (h *Hub) acquire(ctx context.Context, name string, ask slotAsk) (waited boo
 		h.mu.Unlock()
 		return false, nil
 	}
-	if !ask.wait {
+	if ask.wait == nil || *ask.wait <= 0 {
 		h.mu.Unlock()
 		return false, ErrBusy
 	}
@@ -788,7 +788,9 @@ func (h *Hub) acquire(ctx context.Context, name string, ask slotAsk) (waited boo
 		}
 	}
 	l.waiting = slices.Insert(l.waiting, pos, w)
-	timeout := h.After(h.QueueWait) // registered before Queue can count this waiter
+	from := h.now()
+	defer func() { *ask.wait -= h.now().Sub(from) }()
+	timeout := h.After(*ask.wait) // registered before Queue can count this waiter
 	h.mu.Unlock()
 
 	select {
@@ -854,7 +856,14 @@ func (h *Hub) release(name string, jobRead bool) {
 // error. Nothing has reached the consumer when Do fails, so the proxy can still answer with an
 // error status. The caller reads the body with Next and must Close the stream.
 func (h *Hub) Do(ctx context.Context, box string, owner, stream bool, req proto.Frame) (*Stream, error) {
-	return h.do(ctx, box, owner, stream, req, true)
+	wait := h.QueueWait
+	return h.do(ctx, box, owner, stream, req, &wait)
+}
+
+// DoWithin is Do for a call that may join several boxes' queues in turn: wait is the time it has left for all of
+// them, and the time it waits here comes off it. With no time left it is TryDo.
+func (h *Hub) DoWithin(ctx context.Context, box string, owner, stream bool, req proto.Frame, wait *time.Duration) (*Stream, error) {
+	return h.do(ctx, box, owner, stream, req, wait)
 }
 
 func isVideoRelayPath(path string) bool {
@@ -868,10 +877,10 @@ func isVideoRelayPath(path string) bool {
 // TryDo is Do without waiting in the box's queue: when every slot is busy it returns ErrBusy at
 // once so the unified router can fail over to another online box.
 func (h *Hub) TryDo(ctx context.Context, box string, owner, stream bool, req proto.Frame) (*Stream, error) {
-	return h.do(ctx, box, owner, stream, req, false)
+	return h.do(ctx, box, owner, stream, req, nil)
 }
 
-func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.Frame, wait bool) (*Stream, error) {
+func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.Frame, wait *time.Duration) (*Stream, error) {
 	jobRead := req.IsVideoJobRead()
 	waited, err := h.acquire(ctx, box, slotAsk{owner: owner, wait: wait, jobRead: jobRead})
 	if err != nil {

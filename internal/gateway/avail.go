@@ -229,9 +229,9 @@ func (h *Hub) closeRow(ctx context.Context, ac *agentConn) {
 
 // slotAsk is what a call asks of acquire.
 type slotAsk struct {
-	owner   bool // the box's owner: ahead of every consumer in the queue
-	wait    bool // join the queue when every slot is busy
-	jobRead bool // a read of a video job, which a paused box still answers
+	owner   bool           // the box's owner: ahead of every consumer in the queue
+	wait    *time.Duration // how long the call may still wait in queues; acquire takes off what it waits, and nil is no wait
+	jobRead bool           // a read of a video job, which a paused box still answers
 }
 
 // setRetryAfter puts the whole seconds until a paused box is back on the answer to a call that ended
