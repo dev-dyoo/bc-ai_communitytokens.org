@@ -65,7 +65,7 @@ const linesInSight = `[...document.querySelectorAll(".ticker .line")].filter((l)
 }).map((l) => l.textContent)`
 
 func tickerWalk(t *testing.T, vp viewport) {
-	s := startSite(t)
+	s := startSiteOn(t, inApril) // a day without the greeting of TestNewYear
 	p := newTab(t, vp)
 	finePointer(p)
 	p.do("open the landing page", chromedp.Navigate(s.origin+"/"))

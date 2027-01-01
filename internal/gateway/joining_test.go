@@ -207,8 +207,8 @@ func TestHomeJoiningLine(t *testing.T) {
 		}
 		tags[r.hdr.Get("ETag")] = true
 	}
-	if len(tags) != 3 { // a browser asks again for the page of the day before
-		t.Errorf("%d ETags for three pages", len(tags))
+	if len(tags) != 4 { // a browser asks again for the page of the day before, and the new year has its greeting
+		t.Errorf("%d ETags for four pages", len(tags))
 	}
 }
 
