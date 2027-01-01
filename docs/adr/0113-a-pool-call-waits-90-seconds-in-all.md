@@ -22,8 +22,10 @@ Each queue started its own 90 s, so the longest wait grew with the pool: with th
 ## Consequences
 
 - With every box full, a pool caller hears `box busy` after 90 s, whatever the number of boxes.
-- A caller who would have had an answer after a longer wait now gets 429 and has to ask again. This shows where more calls
-  arrive than the boxes can finish.
+- A caller who would have had an answer after a longer wait now gets 429 and has to ask again, at the end of the line. In a
+  rehearsal on loopback, 100 people asked 300 questions of 5 boxes with a slow model. Before, all 300 were answered at the
+  first try and the longest wait was 7 minutes 21 seconds. With this change 200 were answered at the first try and 85 after
+  another try, 15 were given up after three tries, and the longest wait of one try was 93 s.
 - A call waits in one queue at a time, so it misses a slot that another box frees until its allowance ends.
 
 ## Options turned down
