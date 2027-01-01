@@ -96,12 +96,26 @@ func TestAvailSchedule(t *testing.T) {
 		{"a zone with markup", "22:00-07:00", "<b>Mars</b>"},
 		{"a zone on two lines", "22:00-07:00", "UTC\n"},
 		{"a long zone", "22:00-07:00", strings.Repeat("a", 65)},
+		{"a zone nobody has", "22:00-07:00", "Mars/Olympus"},
+		{"words in the form of a zone", "22:00-07:00", "call_me_at_555-0100"},
+		{"the gateway's own zone", "22:00-07:00", "Local"},
+		{"an offset past the last zone", "22:00-07:00", "+15:00"},
+		{"an offset with 60 minutes", "22:00-07:00", "-07:60"},
+		{"an offset with no minutes", "22:00-07:00", "-07"},
+		{"an offset and more", "22:00-07:00", "-07:00/x"},
 	} {
 		a.send(proto.Frame{T: "avail", Avail: availWith(proto.StateServing, "Mo-Fr 18:00-08:00", "America/Edmonton")})
 		a.send(proto.Frame{T: "avail", Avail: availWith(proto.StatePaused, tc.spec, tc.zone)})
 		a.settled(e.env, "box-one")
 		e.wantCard(t, tc.name, "box-one", "null", "paused", model)
 		fc.set(fc.Now().Add(time.Minute)) // clear of the limit on avail frames
+	}
+
+	for _, zone := range []string{"UTC", "Etc/GMT+7", "America/Argentina/Buenos_Aires", "America/Port-au-Prince", "+00:00", "+05:45", "+14:00", "-09:30"} {
+		a.send(proto.Frame{T: "avail", Avail: availWith(proto.StateServing, "22:00-07:00", zone)})
+		a.settled(e.env, "box-one")
+		e.wantCard(t, "the zone "+zone, "box-one", `{"spec":"22:00-07:00","zone":"`+zone+`"}`, "online", model)
+		fc.set(fc.Now().Add(time.Minute))
 	}
 
 	_ = a.ws.CloseNow()

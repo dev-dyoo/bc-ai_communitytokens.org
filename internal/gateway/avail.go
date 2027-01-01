@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	_ "time/tzdata" // the zones' names, on a host that has none
 
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/schedule"
@@ -31,8 +32,25 @@ const (
 	availAhead = 15 * 24 * time.Hour
 )
 
-// zoneRE is the form of a schedule's zone: an IANA name, or an offset from UTC.
-var zoneRE = regexp.MustCompile(`^[A-Za-z0-9_+:/-]{1,64}$`)
+var (
+	// zoneNameRE is the form of an IANA zone's name.
+	zoneNameRE = regexp.MustCompile(`^[A-Za-z0-9_+/-]{1,64}$`)
+	// zoneOffsetRE is an offset from UTC as an agent with no zone name writes it; +14:00 is the furthest.
+	zoneOffsetRE = regexp.MustCompile(`^[+-](0[0-9]|1[0-4]):[0-5][0-9]$`)
+)
+
+// knownZone reports whether zone names a time zone, or is an offset from UTC. The card is public, so
+// other text an agent sends there stays off it (#553). "Local" loads too, as this host's own zone.
+func knownZone(zone string) bool {
+	if zoneOffsetRE.MatchString(zone) {
+		return true
+	}
+	if zone == "Local" || !zoneNameRE.MatchString(zone) {
+		return false
+	}
+	_, err := time.LoadLocation(zone)
+	return err == nil
+}
 
 // tooManyAvailsReason is why the hub closes a connection that sends more than availPerMinute.
 var tooManyAvailsReason = fmt.Sprintf("the agent sent more than %d avail frames in a minute", availPerMinute)
@@ -65,10 +83,10 @@ func availabilityOf(a *proto.Avail, now time.Time) (v availability, ok bool) {
 }
 
 // scheduleOf is the sharing hours a gives, normalized, for the box's public card: nil when it gives
-// none, when they leave no gap, and when the hours or the zone do not read. The state a gives applies
+// none, when they leave no gap, when the hours do not read, and when the zone is unknown. The state a gives applies
 // all the same.
 func scheduleOf(a *proto.Avail) *proto.ScheduleInfo {
-	if a == nil || a.Schedule == nil || !zoneRE.MatchString(a.Schedule.Zone) {
+	if a == nil || a.Schedule == nil || !knownZone(a.Schedule.Zone) {
 		return nil
 	}
 	s, err := schedule.Parse(a.Schedule.Spec)
