@@ -27,8 +27,6 @@ import (
 
 const (
 	unifiedModelAuto       = "auto"
-	videoJobTTL            = 2 * time.Hour
-	maxTrackedVideos       = 1024
 	browserPrefix          = "browser:"
 	wasmPrefix             = "wasm:"
 	headerNodeKind         = "X-CT-Node-Kind"
@@ -326,7 +324,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isVideoGet {
-		g.serveUnifiedVideoGet(sctx, w, r, key, videoJobID, videoContent, start)
+		p.serveVideoRead(w, r, key, "", videoJobID, videoContent, start)
 		return
 	}
 
@@ -1176,14 +1174,7 @@ func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWrite
 	uw := newUnifiedResponseWriter(w, box, model, nodeKindDedicated)
 	status, m, abort, why := g.proxy.relayStream(uw, r, box, model, s, req, rm, start)
 	uw.flushTail()
-	if r.URL.Path == pathVideos && status >= 200 && status <= 299 && m != nil && m.jsonBody && len(m.body) > 0 {
-		var v struct {
-			ID string `json:"id"`
-		}
-		if json.Unmarshal(m.body, &v) == nil && v.ID != "" {
-			g.proxy.rememberVideoJob(v.ID, box, model, key.ID)
-		}
-	}
+	g.proxy.keepVideoJob(sctx, r.URL.Path, status, m, box, model, key.ID)
 	g.proxy.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why, arm)
 	if abort {
 		panic(http.ErrAbortHandler)
@@ -1418,93 +1409,6 @@ func (u *unifiedResponseWriter) flushTail() {
 	if len(u.sseBuf) > 0 {
 		_, _ = u.writeRaw(u.injectSSELine(u.sseBuf))
 		u.sseBuf = nil
-	}
-}
-
-func (p *Proxy) rememberVideoJob(jobID, box, model, keyID string) {
-	now := p.now()
-	p.videoJobsMu.Lock()
-	defer p.videoJobsMu.Unlock()
-	if p.videoJobs == nil {
-		p.videoJobs = map[string]videoJobRoute{}
-	}
-	for id, entry := range p.videoJobs {
-		if now.Sub(entry.createdAt) > videoJobTTL {
-			delete(p.videoJobs, id)
-		}
-	}
-	if len(p.videoJobs) >= maxTrackedVideos {
-		var oldestID string
-		var oldestAt time.Time
-		for id, entry := range p.videoJobs {
-			if oldestID == "" || entry.createdAt.Before(oldestAt) {
-				oldestID, oldestAt = id, entry.createdAt
-			}
-		}
-		if oldestID != "" {
-			delete(p.videoJobs, oldestID)
-		}
-	}
-	p.videoJobs[jobID] = videoJobRoute{box: box, model: model, keyID: keyID, createdAt: now}
-}
-
-func (p *Proxy) lookupVideoJob(jobID string) (videoJobRoute, bool) {
-	now := p.now()
-	p.videoJobsMu.Lock()
-	defer p.videoJobsMu.Unlock()
-	entry, ok := p.videoJobs[jobID]
-	if !ok {
-		return videoJobRoute{}, false
-	}
-	if now.Sub(entry.createdAt) > videoJobTTL {
-		delete(p.videoJobs, jobID)
-		return videoJobRoute{}, false
-	}
-	return entry, true
-}
-
-func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key, jobID string, isContent bool, start time.Time) {
-	p := g.proxy
-	route, ok := p.lookupVideoJob(jobID)
-	if !ok || (route.keyID != "" && route.keyID != key.ID && key.OwnerBox != route.box) {
-		writeError(w, http.StatusNotFound, "unknown video job")
-		return
-	}
-	b, err := p.st.GetBox(sctx, route.box)
-	if errors.Is(err, store.ErrNoRows) || (err == nil && b.Disabled) {
-		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
-		return
-	}
-	if err != nil {
-		internalError(w, "unified video box", err)
-		return
-	}
-	ca := p.accessOf(key)
-	allowed, err := ca.mayCall(sctx, route.box, p.hub.vouchedOnly(route.box))
-	if err != nil {
-		internalError(w, "unified video vouch", err)
-		return
-	}
-	if !allowed {
-		writeError(w, http.StatusForbidden, ca.refusal())
-		return
-	}
-	if b.SwitchedOff || !p.hub.Online(route.box) { // switched off counts as offline before the heartbeat drops the agent
-		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
-		if isContent {
-			p.ledger(sctx, route.box, key.ID, route.model, r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone, "")
-		}
-		return
-	}
-	frame := proto.Frame{Method: r.Method, Path: r.URL.Path}
-	uw := newUnifiedResponseWriter(w, route.box, route.model, nodeKindDedicated)
-	status, m, abort, why := p.relay(uw, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
-	uw.flushTail()
-	if isContent {
-		p.ledger(sctx, route.box, key.ID, route.model, r.URL.Path, start, status, m, why, "")
-	}
-	if abort {
-		panic(http.ErrAbortHandler)
 	}
 }
 

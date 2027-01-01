@@ -1003,10 +1003,11 @@ func TestRequireVouchSetting(t *testing.T) {
 }
 
 // TestRequireVouchUnread (#241): when the setting cannot be read the call is refused with 500 and
-// reaches no computer, on a read of a video job too, which counts against no limit.
+// reaches no computer, on its maker's read of a video job too, which spends none of the key's calls.
 func TestRequireVouchUnread(t *testing.T) {
 	t.Parallel()
 	v := newVouchSwitch(t)
+	v.call("stranger", "POST", "alice.communitytokens.org", pathVideos, "", []byte(`{"model":"ltx-video","prompt":"waves"}`)).want(t, 200)
 	v.exec(`ALTER TABLE settings RENAME TO settings_away`)
 	v.clock.Advance(capTTL)
 	v.call("stranger", "GET", "alice.communitytokens.org", pathVideos+"/vid_1", "", nil).wantError(t, 500, "internal error")

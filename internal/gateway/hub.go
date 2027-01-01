@@ -66,7 +66,8 @@ const (
 type Hub struct {
 	// Limits. NewHub sets the production values; tests may change them before agents connect.
 	Slots        int           // requests in flight per box
-	MaxWaiting   int           // requests waiting per box
+	JobReads     int           // reads of video jobs in flight per box, beside Slots
+	MaxWaiting   int           // requests waiting per box, and as many reads of video jobs
 	QueueWait    time.Duration // longest wait for a slot
 	PingEvery    time.Duration // heartbeat interval; 0 turns the heartbeat off
 	OfflineAfter time.Duration // silence after which a box is offline and its connection closes
@@ -115,8 +116,8 @@ type boxState struct {
 	card    *proto.Card
 	cardAt  time.Time // when card last replaced the box's card
 	cardCut string    // what the bounds cut from it, so the journal says so once (boundCard)
-	running int
-	waiting []*waiter // owners first, then arrival order
+	lane              // the calls, which take the box's slots
+	reads   lane      // the reads of its video jobs, which have places of their own (ADR 0111)
 	// paused is whether the box last said that it is paused. It outlives the connection, so a box that
 	// drains, restarts and connects again has resumed (Hub.resumeIf).
 	paused bool
@@ -127,11 +128,25 @@ type boxState struct {
 	loaded map[string]bool
 }
 
+// lane is a box's places for one kind of request: how many are taken, and who waits for one.
+type lane struct {
+	running int
+	waiting []*waiter // owners first, then arrival order
+}
+
+// lane returns the places of b's calls, or those of its job reads, and how many there are. The caller
+// holds h.mu.
+func (h *Hub) lane(b *boxState, jobRead bool) (l *lane, places int) {
+	if jobRead {
+		return &b.reads, h.JobReads
+	}
+	return &b.lane, h.boxSlots(b)
+}
+
 type waiter struct {
-	owner   bool
-	jobRead bool          // it stays in the queue when the box pauses
-	ready   chan struct{} // closed when the waiter gets a slot or, with err set, is turned away
-	err     error
+	owner bool
+	ready chan struct{} // closed when the waiter gets a slot or, with err set, is turned away
+	err   error
 }
 
 // afterFunc is Hub.AfterFunc on the wall clock.
@@ -143,7 +158,7 @@ func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
 	if now == nil {
 		now = time.Now
 	}
-	h := &Hub{Slots: 2, MaxWaiting: 20, QueueWait: 90 * time.Second, PingEvery: 15 * time.Second,
+	h := &Hub{Slots: 2, JobReads: 8, MaxWaiting: 20, QueueWait: 90 * time.Second, PingEvery: 15 * time.Second,
 		OfflineAfter: 45 * time.Second, FirstByte: 5 * time.Minute, Total: 10 * time.Minute,
 		VideoTotal: 30 * time.Minute, SendTimeout: 10 * time.Second, CardEvery: 10 * time.Second,
 		After: time.After, AfterFunc: afterFunc,
@@ -723,8 +738,8 @@ func (h *Hub) recheck(ctx context.Context, ac *agentConn) string {
 
 // acquire takes one of box's slots, waiting up to QueueWait behind the requests already waiting.
 // An owner's request waits ahead of every consumer's; when the wait list is full it takes the
-// place of the consumer who arrived last. A paused box gives a slot to the reads of a video job
-// alone. waited says the call joined the wait list.
+// place of the consumer who arrived last. The reads of a video job take places of their own in the
+// same way, and a paused box still gives them. waited says the call joined the wait list.
 func (h *Hub) acquire(ctx context.Context, name string, ask slotAsk) (waited bool, err error) {
 	h.mu.Lock()
 	b := h.boxes[name]
@@ -737,8 +752,9 @@ func (h *Hub) acquire(ctx context.Context, name string, ask slotAsk) (waited boo
 		h.mu.Unlock()
 		return false, err
 	}
-	if b.running < h.boxSlots(b) && len(b.waiting) == 0 {
-		b.running++
+	l, places := h.lane(b, ask.jobRead)
+	if l.running < places && len(l.waiting) == 0 {
+		l.running++
 		h.mu.Unlock()
 		return false, nil
 	}
@@ -746,10 +762,10 @@ func (h *Hub) acquire(ctx context.Context, name string, ask slotAsk) (waited boo
 		h.mu.Unlock()
 		return false, ErrBusy
 	}
-	if len(b.waiting) >= h.MaxWaiting {
+	if len(l.waiting) >= h.MaxWaiting {
 		last := -1 // the consumer who arrived last
-		for i := len(b.waiting) - 1; ask.owner && i >= 0; i-- {
-			if !b.waiting[i].owner {
+		for i := len(l.waiting) - 1; ask.owner && i >= 0; i-- {
+			if !l.waiting[i].owner {
 				last = i
 				break
 			}
@@ -758,20 +774,20 @@ func (h *Hub) acquire(ctx context.Context, name string, ask slotAsk) (waited boo
 			h.mu.Unlock()
 			return false, ErrBusy
 		}
-		v := b.waiting[last]
-		b.waiting = slices.Delete(b.waiting, last, last+1)
+		v := l.waiting[last]
+		l.waiting = slices.Delete(l.waiting, last, last+1)
 		v.err = ErrBusy
 		close(v.ready)
 	}
-	w := &waiter{owner: ask.owner, jobRead: ask.jobRead, ready: make(chan struct{})}
-	pos := len(b.waiting)
+	w := &waiter{owner: ask.owner, ready: make(chan struct{})}
+	pos := len(l.waiting)
 	if ask.owner {
 		pos = 0
-		for pos < len(b.waiting) && b.waiting[pos].owner {
+		for pos < len(l.waiting) && l.waiting[pos].owner {
 			pos++
 		}
 	}
-	b.waiting = slices.Insert(b.waiting, pos, w)
+	l.waiting = slices.Insert(l.waiting, pos, w)
 	timeout := h.After(h.QueueWait) // registered before Queue can count this waiter
 	h.mu.Unlock()
 
@@ -791,14 +807,14 @@ func (h *Hub) acquire(ctx context.Context, name string, ask slotAsk) (waited boo
 			return true, w.err
 		}
 		if ctx.Err() != nil {
-			h.release(name)
+			h.release(name, ask.jobRead)
 			return true, ctx.Err()
 		}
 		return true, nil
 	default:
 	}
-	if i := slices.Index(b.waiting, w); i >= 0 {
-		b.waiting = slices.Delete(b.waiting, i, i+1)
+	if i := slices.Index(l.waiting, w); i >= 0 {
+		l.waiting = slices.Delete(l.waiting, i, i+1)
 	}
 	h.mu.Unlock()
 	return true, err
@@ -812,18 +828,19 @@ func (h *Hub) outOfService(ctx context.Context, box string) bool {
 	return errors.Is(err, store.ErrNoRows) || err == nil && (b.Disabled || b.SwitchedOff)
 }
 
-// release frees one of box's slots, handing it to the first waiter if there is one.
-func (h *Hub) release(name string) {
+// release frees one of box's slots, or one of its places for job reads, and hands it to the first
+// waiter if there is one.
+func (h *Hub) release(name string, jobRead bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	b := h.boxes[name]
-	if len(b.waiting) > 0 && b.running <= h.boxSlots(b) {
-		w := b.waiting[0]
-		b.waiting = slices.Delete(b.waiting, 0, 1)
+	l, places := h.lane(h.boxes[name], jobRead)
+	if len(l.waiting) > 0 && l.running <= places {
+		w := l.waiting[0]
+		l.waiting = slices.Delete(l.waiting, 0, 1)
 		close(w.ready)
 		return
 	}
-	b.running--
+	l.running--
 }
 
 // Do relays req to box's agent and returns once the response head and its first body frame have
@@ -855,21 +872,22 @@ func (h *Hub) TryDo(ctx context.Context, box string, owner, stream bool, req pro
 }
 
 func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.Frame, wait bool) (*Stream, error) {
-	waited, err := h.acquire(ctx, box, slotAsk{owner: owner, wait: wait, jobRead: req.IsVideoJobRead()})
+	jobRead := req.IsVideoJobRead()
+	waited, err := h.acquire(ctx, box, slotAsk{owner: owner, wait: wait, jobRead: jobRead})
 	if err != nil {
 		return nil, err
 	}
 	if waited && h.outOfService(ctx, box) { // the routes read the row before the wait began
-		h.release(box)
+		h.release(box, jobRead)
 		return nil, ErrOffline
 	}
 	slotAt := h.now()
 	h.mu.Lock()
 	ac := h.boxes[box].conn
 	h.mu.Unlock()
-	s := &Stream{h: h, ac: ac, box: box, id: h.nextID.Add(1), notify: make(chan struct{}, 1), ctx: context.WithoutCancel(ctx), slotAt: slotAt}
+	s := &Stream{h: h, ac: ac, box: box, jobRead: jobRead, id: h.nextID.Add(1), notify: make(chan struct{}, 1), ctx: context.WithoutCancel(ctx), slotAt: slotAt}
 	if ac == nil || !ac.add(s) {
-		h.release(box)
+		h.release(box, jobRead)
 		return nil, ErrOffline
 	}
 	total := h.Total
@@ -934,7 +952,9 @@ type Stream struct {
 	ac  *agentConn
 	box string
 	id  uint64
-	ctx context.Context // the request's values, for the cancel frame Close sends
+	// jobRead says that it holds a place for job reads in place of a slot.
+	jobRead bool
+	ctx     context.Context // the request's values, for the cancel frame Close sends
 
 	mu        sync.Mutex
 	head      *proto.Frame
@@ -1071,7 +1091,7 @@ func (s *Stream) Close() {
 		s.agentDone, s.chunks, s.buffered = true, nil, 0
 		s.mu.Unlock()
 		s.ac.remove(s.id)
-		s.h.release(s.box)
+		s.h.release(s.box, s.jobRead)
 		if cancel {
 			go func() { _ = s.h.send(s.ctx, s.ac, proto.Frame{T: "cancel", ID: s.id}) }() // a failed write closes the websocket
 		}

@@ -438,8 +438,11 @@ leaves.
 Each consumer key gets 120 calls in any minute and 2,000 in any 24 hours by
 default. Calls to boxes count (chat, images, speech, transcriptions and videos), and
 so do a browser tab's chat calls and plugin tool calls. A key past either
-figure gets 429 "rate limit". The steward sets other figures, from a computer
-with SSH to the host:
+figure gets 429 "rate limit". Reads of a video job have an allowance of their
+own, 600 status reads and 60 downloads in any minute and 1,000 downloads in any
+24 hours, which no command changes (ADR 0111). A key that meets it has one line
+in the gateway's log in any minute, `key LABEL met the limit on its video reads`.
+The steward sets other figures for calls, from a computer with SSH to the host:
 
 ```
 deploy/admin.sh rate-limit PER_MIN PER_DAY

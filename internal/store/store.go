@@ -273,7 +273,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, schema+deskSchema+premiereSchema); err != nil {
+	if _, err := tx.ExecContext(ctx, schema+deskSchema+premiereSchema+videoJobSchema); err != nil {
 		return err
 	}
 	for _, c := range addedColumns {
@@ -281,7 +281,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces, migrateTotals} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces, migrateTotals, clearVideoJobs} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -1356,6 +1356,9 @@ owner_id=COALESCE((SELECT ? || owner_key_id FROM boxes WHERE name=? AND owner_ke
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM hero_days WHERE box=?`, name); err != nil { // the name's next holder has had no turn
+		return err
+	}
+	if err := forgetVideoJobs(ctx, tx, name); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE box=? AND kind IN (?,?,?)`, name, EventBoxOnline, EventBoxOffline,
