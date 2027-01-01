@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -155,7 +156,7 @@ func (g *Gateway) listShowcase(w http.ResponseWriter, r *http.Request) {
 // Requires an active enrolled box owner key or a peer-vouched consumer API key.
 func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context())
-	if _, _, _, ok := g.authShowcasePublisher(sctx, w, r); !ok { // before the body is read
+	if _, _, _, ok := g.authShowcasePublisher(sctx, w, r); !ok || !g.diskHasRoom(w, "no new showcase page") { // before the body is read
 		return
 	}
 	var req struct {
@@ -271,10 +272,27 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:  now,
 		HTML:       html,
 	}
-	if err := g.st.UpsertShowcase(sctx, sc); errors.Is(err, store.ErrShowcaseOwner) {
+	room, err := showcaseRoom(sctx, g.st)
+	if err != nil {
+		internalError(w, "showcase totals", err)
+		return
+	}
+	if !g.diskHasRoom(w, "no new showcase page") { // the body may have taken minutes
+		return
+	}
+	switch err := g.st.PublishShowcase(sctx, sc, room); {
+	case errors.Is(err, store.ErrShowcaseOwner):
 		writeError(w, http.StatusForbidden, "that showcase slug belongs to another publisher")
 		return
-	} else if err != nil {
+	case errors.Is(err, store.ErrShowcasePublisherFull):
+		writeError(w, http.StatusInsufficientStorage, fmt.Sprintf("your showcase pages may hold %d MiB together, and this one would bring them past it: "+
+			"publish it under the slug of an older page of yours to replace that one, or ask the gateway's steward for more room", room.Publisher>>20))
+		return
+	case errors.Is(err, store.ErrShowcaseGatewayFull):
+		writeError(w, http.StatusInsufficientStorage, fmt.Sprintf("the showcase pages of this gateway may hold %d MiB together, and this one would bring them past it: "+
+			"a page in place of an older one of yours that is as large still goes in, and the gateway's steward can make more room", room.Gateway>>20))
+		return
+	case err != nil:
 		internalError(w, "save showcase", err)
 		return
 	}

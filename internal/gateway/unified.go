@@ -1577,6 +1577,9 @@ func chatMessagesHaveImages(raw json.RawMessage) bool {
 func extractRequestedModel(path, contentType string, body []byte) (string, bool, bool, error) {
 	if path == pathAudioTranscriptions {
 		model, err := proto.MultipartModel(contentType, body)
+		if err == nil {
+			err = checkModelName(model)
+		}
 		return model, false, false, err
 	}
 	var req map[string]json.RawMessage
@@ -1609,7 +1612,7 @@ func extractRequestedModel(path, contentType string, body []byte) (string, bool,
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
 		return "", false, false, errors.New("model is required")
 	}
-	return model, hasTools, hasImages, nil
+	return model, hasTools, hasImages, checkModelName(model)
 }
 
 func rewriteJSONModel(body []byte, model string) ([]byte, error) {

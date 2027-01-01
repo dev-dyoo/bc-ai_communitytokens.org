@@ -869,6 +869,8 @@ func (g *Gateway) listOnlineBrowserNodes() []*browserNode {
 	return out
 }
 
+// serveBrowserNodeChat relays body to node and answers its caller. A tab has one model and answers with it
+// whatever model the call names, so the answer, its header and the ledger name the tab's own.
 func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, node *browserNode, callerKey store.Key, vouchers []string, body []byte) {
 	sctx := context.WithoutCancel(r.Context())
 	if len(body) > browserMaxChatBody {
@@ -894,10 +896,11 @@ func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, n
 		req.MaxTokens = 256
 	}
 	req.MaxTokens = min(req.MaxTokens, browserMaxTokensCap)
-	model := strings.TrimSpace(req.Model)
-	if model == "" {
-		model = node.model
+	if err := checkModelName(req.Model); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
+	model := node.model
 
 	reqID := "breq_" + randomHex(8)
 	call, acquired := node.tryAcquire(reqID)

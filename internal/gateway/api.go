@@ -66,6 +66,8 @@ const (
 	settingServedName     = "served_gateway_name"   // serve's --gateway-name, "" when it has none, recorded beside the site's URL (Gateway.RecordSite)
 	settingAnalyticsID    = "analytics_id"          // the Google Analytics Measurement ID, set by admin analytics-id (Gateway.analyticsIDNow)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
+	settingPageRoom       = "showcase_page_mib"     // the MiB that one publisher's showcase pages may hold, set by admin showcase-page-room (showcaseRoom)
+	settingPageRoomAll    = "showcase_pages_mib"    // and those of the whole gateway
 )
 
 // Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
@@ -161,6 +163,7 @@ type Gateway struct {
 	ipRateMu          sync.Mutex         // held while the ip-rate setting is read
 	ipRateAt          time.Time          // when it was last read
 	ipRateSet         atomic.Int64       // the calls a minute that an address has
+	disk              diskWatch          // the space left on the database's volume (disk_reserve.go)
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -193,6 +196,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		held:              heldBytes{most: heldMost},
 		bodyGrace:         bodyGrace,
 		pieceWait:         pieceWait,
+		disk:              diskWatch{read: h.st.Disk},
 	}
 	g.ipRateSet.Store(DefaultIPRatePerMinute)
 	h.checkBadges = g.checkBadges
