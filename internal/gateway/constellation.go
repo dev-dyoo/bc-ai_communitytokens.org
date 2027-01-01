@@ -266,7 +266,7 @@ func (g *Gateway) handleConstellationOnGatewayHost(w http.ResponseWriter, r *htt
 	hd.Set("Cache-Control", "no-store")
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/constellation":
-		g.listConstellation(w, r)
+		g.mux.ServeHTTP(w, r) // the apex's own route, which packs the answer (ADR 0109)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/constellation/enroll":
 		g.enrollConstellation(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/constellation/heartbeat":

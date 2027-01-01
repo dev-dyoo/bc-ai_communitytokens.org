@@ -11,7 +11,8 @@ import (
 )
 
 // TestFilesPacked: our pages, style sheets, scripts and fonts go out packed to a browser that takes gzip, under the
-// same weak ETag, and as they are to any other client. Pictures and the vendored engine go out as they are.
+// same weak ETag, and as they are to any other client. So does the program that runs a model in a tab (ADR 0109).
+// Pictures go out as they are.
 func TestFilesPacked(t *testing.T) {
 	h := Handler()
 	get := func(path string, hdr ...string) *httptest.ResponseRecorder {
@@ -25,7 +26,7 @@ func TestFilesPacked(t *testing.T) {
 		return rec
 	}
 	for _, path := range []string{"/home.css", "/frame.css", "/showcase.css", "/entries.css", "/network-map.js", "/app.js", "/fonts/VT323-Regular.ttf",
-		"/dashboard", "/faq", "/security", "/hero", "/hero/moss-rig", "/donate"} {
+		"/dashboard", "/faq", "/security", "/hero", "/hero/moss-rig", "/donate", "/vendor/web-llm.js"} {
 		plain, packed := get(path), get(path, "Accept-Encoding", "br, gzip;q=0.8")
 		if plain.Code != 200 || packed.Code != 200 || plain.Header().Get("Content-Encoding") != "" || packed.Header().Get("Content-Encoding") != "gzip" ||
 			plain.Header().Get("Vary") != "Accept-Encoding" || packed.Header().Get("Vary") != "Accept-Encoding" || packed.Header().Get("Content-Type") != plain.Header().Get("Content-Type") {
@@ -60,9 +61,7 @@ func TestFilesPacked(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/img/hall.webp", "/vendor/web-llm.js"} {
-		if got := get(path, "Accept-Encoding", "gzip"); got.Header().Get("Content-Encoding") != "" || strings.HasPrefix(got.Header().Get("ETag"), "W/") {
-			t.Errorf("%s: %v, want it as it is under a strong ETag", path, got.Header())
-		}
+	if got := get("/img/hall.webp", "Accept-Encoding", "gzip"); got.Header().Get("Content-Encoding") != "" || strings.HasPrefix(got.Header().Get("ETag"), "W/") {
+		t.Errorf("a picture: %v, want it as it is under a strong ETag", got.Header())
 	}
 }
