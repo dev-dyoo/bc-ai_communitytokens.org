@@ -22,7 +22,7 @@ FONT = str(ROOT / "web/fonts/VT323-Regular.ttf")
 WHITE, SHADE, INK = (255, 255, 255), (5, 6, 42), (5, 5, 26)
 
 # The top of the line's capitals, which follows from the height of the name over it.
-TOP = {"battlehorn": 338, "bear-bunny-lizard": 400, "box-fighters": 388, "project-picket": 394, "solnechnogorsk-pixels": 356,
+TOP = {"battlehorn": 338, "bear-bunny-lizard": 400, "box-fighters": 388, "first-light": 398, "project-picket": 394, "solnechnogorsk-pixels": 356,
        "vancouver-pixels": 344, "wisdom-orb": 398}
 LEFT, RIGHT = 588, 1176  # where the line begins, and how far it may go
 SIZE, STEP = 40, 45  # its letters, and from one row to the next
@@ -35,6 +35,8 @@ def strip_of(entry):
     """What Entry.StripWords in web/entries.go says."""
     if entry["kind"] == "app":
         return "Thinks on community computers"
+    if entry["kind"] == "film":
+        return "Made with community computers"
     return "Watch community computers play" if entry["verb"] == "Watch" else "Play with community computers"
 
 

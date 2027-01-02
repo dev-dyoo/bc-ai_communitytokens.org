@@ -185,13 +185,13 @@ func TestAdminShowcaseKinds(t *testing.T) {
 }
 
 // TestShowcaseCountsOnlyWhatItCounted: with the store down nobody has counted the makers' entries, so the tabs
-// have no numbers. An empty shelf that was counted says 0.
+// have no numbers. Before that the shelf of creative media counts our own film.
 func TestShowcaseCountsOnlyWhatItCounted(t *testing.T) {
 	t.Parallel()
 	e := newShelfEnv(t)
 	const media = `<b class="few">Media</b> <span>`
-	if page := string(e.do("GET", "/showcase", nil).want(t, http.StatusOK).body); !strings.Contains(page, media+"0</span>") {
-		t.Error("a counted shelf without media does not say 0")
+	if page := string(e.do("GET", "/showcase", nil).want(t, http.StatusOK).body); !strings.Contains(page, media+"1</span>") {
+		t.Error("a counted shelf with our film alone does not say 1")
 	}
 	if err := e.st.Close(); err != nil {
 		t.Fatal(err)

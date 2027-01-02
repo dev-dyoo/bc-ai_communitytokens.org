@@ -104,7 +104,7 @@ func TestSigns(t *testing.T) {
 				}
 			}
 			if vp.name == "signs-1440" || vp.width == 390 {
-				for _, name := range []string{"vancouver-pixels", "battlehorn", "bear-bunny-lizard", "solnechnogorsk-pixels", "box-fighters", "project-picket", "wisdom-orb"} {
+				for _, name := range []string{"vancouver-pixels", "battlehorn", "bear-bunny-lizard", "solnechnogorsk-pixels", "box-fighters", "project-picket", "wisdom-orb", "first-light"} {
 					openShowcase(p, s.origin+"/showcase/"+name)
 					p.snap(name, "")
 				}

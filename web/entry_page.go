@@ -40,10 +40,14 @@ func EntryPage(h EntryHead) []byte {
 		{To: "top", Name: h.Title, Typed: true, Brief: h.Verb, Icon: "/img/showcase/icon-" + h.Category().Word + ".svg"},
 	}
 	if !h.Guest {
-		parts = append(parts, Part{To: "inside", Name: "Who thinks", Brief: "Cast", Icon: "/img/showcase/icon-app.svg"})
+		who := Part{To: "inside", Name: "Who thinks", Brief: "Cast", Icon: "/img/showcase/icon-app.svg"}
+		if h.Category().Helped() != "Thinks on" {
+			who.Name, who.Brief = "Who helped", "Made"
+		}
+		parts = append(parts, who)
 	}
 	last := Part{To: "box", Name: "The back", Brief: "About", Icon: "/img/showcase/icon-story.svg"}
-	if h.Category().Object == "box" {
+	if !h.Guest || h.Category().Object == "box" { // all of ours are boxes (Entry.Object)
 		last.Name, last.Brief = "The box", "Box"
 	}
 	return Frame{

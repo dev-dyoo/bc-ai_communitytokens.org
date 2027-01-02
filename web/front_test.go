@@ -18,6 +18,7 @@ func TestHomePageInFront(t *testing.T) {
 	for _, i := range []int{5, 7, 8} {
 		makers[i].Front = true
 	}
+	ours = ours[:7] // the last of ours makes room
 	s := homeShelf(t, string(HomePage(Shelf{Makers: makers, Add: Add{Takes: true}})))
 	if got, want := slotsOf(s), append(slices.Clone(ours), "guest-006", "guest-008", "guest-009", "guest-001", "room"); !slices.Equal(got, want) {
 		t.Errorf("the shelf holds %q, want %q", got, want)
@@ -61,10 +62,11 @@ func TestShowcaseInFront(t *testing.T) {
 // TestHomePageCounts: the way to the Showcase says how many creations stand there beside the ones on the page.
 func TestHomePageCounts(t *testing.T) {
 	for n, want := range map[int]string{
-		0: "",
-		1: ", one more creation", // the last of ours made room
-		6: ", 2 more creations",  // four of six stand here
-		9: ", 5 more creations",
+		0: ", one more creation", // the last of ours made room
+		1: ", 2 more creations",  // the last two did
+		3: "",
+		6: ", 3 more creations", // the last of ours, and two of the six
+		9: ", 6 more creations",
 	} {
 		s := homeShelf(t, string(HomePage(Shelf{Makers: guests(n), Add: Add{Takes: true}})))
 		links := s.find(byTag("a"))

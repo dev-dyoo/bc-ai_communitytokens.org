@@ -333,7 +333,7 @@ func TestHomeShelf(t *testing.T) {
 	p := newTab(t, viewport{name: "shelf-390", width: 390, height: 844, scale: 1, mobile: true})
 	openShowcase(p, s.origin+"/")
 	const at = `document.querySelector("#shelf-at").textContent + "|" + [...document.querySelectorAll("[data-slide]")].map((b) => b.disabled).join()`
-	n := len(web.Entries())
+	n := len(web.Entries()) - 1 // the last of ours makes room for the empty box
 	want := func(k int) string { return fmt.Sprintf("%d of %d|%v,false", k, n, k == 1) }
 	p.wait("the first box", at+` === "`+want(1)+`"`, 5*time.Second)
 	for k := 2; k <= 4; k++ {
@@ -551,7 +551,7 @@ func TestHomeWithoutScript(t *testing.T) {
 			hrefs := eval[[]string](p, "the links on show", `[...document.querySelectorAll("a[href]")].filter((a) => a.checkVisibility()).flatMap((a) => [a.getAttribute("href"), a.getAttribute("href").replace(/^\/#/, "#")])`)
 			want := []string{"/messenger", "/dashboard", "#share-your-computer", "#get-an-api-key", "#join-the-community", "/dashboard#activity-window", "/dashboard#usage-ledger", "/showcase", "/showcase#add", "/leaderboard",
 				"/security", "/faq", "/browser-node", "https://github.com/economyofwisdom/communitytokens.org", "https://economyofwisdom.org/compute-community-centre/", "https://bc-ai.ca/", "/hero", "/badges", "#how-it-works"}
-			for _, e := range web.Entries() {
+			for _, e := range web.Entries()[:7] { // the last of ours makes room for the empty box
 				want = append(want, "/showcase/"+e.Name, e.Address)
 			}
 			for _, href := range want {

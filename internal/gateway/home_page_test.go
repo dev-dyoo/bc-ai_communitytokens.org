@@ -67,7 +67,7 @@ func TestHomeWithoutStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(e.do("GET", "/", nil).want(t, http.StatusOK).body)
-	for _, own := range web.Entries() {
+	for _, own := range web.Entries()[:7] { // with the empty box they fill two rows, and the rest of ours makes room
 		if !strings.Contains(page, `data-entry="`+own.Name+`"`) {
 			t.Errorf("the shelf lacks %s", own.Name)
 		}

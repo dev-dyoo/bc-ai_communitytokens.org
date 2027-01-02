@@ -1,0 +1,44 @@
+/* First Light: a picture over the whole window, and a few words on it. */
+:root{--side:max(20px,5vmin);--left:max(var(--side),env(safe-area-inset-left));--right:max(var(--side),env(safe-area-inset-right));--top:max(22px,5vmin,env(safe-area-inset-top));--low:max(20px,4vmin,env(safe-area-inset-bottom))}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:#02030a;color:#f4efe0;color-scheme:dark;font:16px/1.5 ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;overflow:hidden}
+#c,#still,.behind{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:manipulation}
+#still,.behind{object-fit:cover;object-position:60% 50%}
+#veil{position:fixed;inset:0;background:#02030a;opacity:0;pointer-events:none}
+p,h1{margin:0}
+p{max-width:60ch;text-wrap:pretty;text-shadow:0 1px 0 #02030a,0 0 10px #02030a}
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.letters{display:block;image-rendering:pixelated;height:auto}
+
+/* The start and the end: the name in the sky, the words and the buttons at the foot. */
+#start,#end{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;gap:20px;overflow:auto;padding:var(--top) var(--right) var(--low) var(--left);background:linear-gradient(#02030a00 66%,#02030acc 84%)}
+.foot{display:grid;gap:12px;font-size:clamp(16px,2vmin,20px)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:14px 16px;margin-top:4px}
+button{font:inherit;font-weight:700;min-height:48px;padding:0 20px;border:0;border-radius:0;background:#1d2b53;color:#f4efe0;box-shadow:inset 0 3px 0 #3c539a,inset 0 -4px 0 #0f1834,0 0 0 2px #02030a;cursor:pointer}
+button:active{transform:translateY(2px)}
+#start button:not([hidden]),#again,#next,#retry{background:#ffd34d;color:#171204;box-shadow:inset 0 3px 0 #fff0b4,inset 0 -4px 0 #d98a1e,0 0 0 2px #02030a}
+#start button:not([hidden])~button{background:#1d2b53;color:#f4efe0;box-shadow:inset 0 3px 0 #3c539a,inset 0 -4px 0 #0f1834,0 0 0 2px #02030a}
+/* A screen with more words sets them under the name in an upright window, clear of the station and the sun. */
+@media (orientation:portrait){.more{justify-content:flex-start!important;gap:10px!important}.more .foot{display:contents}.more p{font-size:clamp(14px,2vmin,18px);line-height:1.4}.more #pace{margin-top:auto}.more .row{margin-top:auto;gap:4px 12px}.more #pace:not([hidden])+.row{margin-top:0}.more .row button{margin-bottom:8px}#end .row{font-size:14px}#end button{padding:0 14px;margin:0}}
+a{color:#ffd34d;text-underline-offset:4px;padding:12px 0}
+button:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:3px}
+
+/* The captions. */
+#words{position:fixed;left:var(--left);right:var(--right);opacity:0;pointer-events:none;text-shadow:0 2px 0 #02030a,0 0 12px #02030a}
+#words.low{left:0;right:0;bottom:0;padding:40px var(--right) var(--low) var(--left);background:linear-gradient(#02030a00,#02030ab3 50%)}
+#words.high{top:var(--top)}
+#words b{display:block;font-size:clamp(17px,2.6vmin,26px);line-height:1.3}
+#by{display:block;text-wrap:pretty;max-width:76ch;margin-top:4px;font-size:clamp(14px,1.9vmin,18px);line-height:1.45;color:#d5dbef}
+.keep{white-space:nowrap}
+#note{position:fixed;left:var(--left);right:var(--right);bottom:var(--low);font-size:13px;color:#aeb7d6;pointer-events:none}
+
+/* The still pictures, for a visitor who asked for less motion. */
+#steps{position:fixed;left:var(--left);right:var(--right);bottom:var(--low);display:flex;align-items:center;gap:16px}
+#count{padding:4px 8px;background:#02030acc}
+.steps #words.low{padding-bottom:calc(var(--low) + 68px)}
+.steps #note{bottom:calc(var(--low) + 64px)}
+
+#trouble{position:fixed;inset:0;display:grid;align-content:end;gap:12px;padding:var(--top) var(--right) var(--low) var(--left);background:linear-gradient(#02030a00 62%,#02030acc 84%)}
+.bare{position:fixed;inset:auto var(--right) var(--low) var(--left)}
+[hidden]{display:none!important}
+@media (max-height:480px){.foot{gap:4px}#start,#end{background:linear-gradient(#02030a00 60%,#02030acc 76%)}#end p{font-size:14px;max-width:76ch}#steps{left:auto}.steps #words.low{padding-bottom:var(--low);padding-right:calc(var(--right) + 260px)}.steps #note{bottom:var(--low);right:calc(var(--right) + 260px)}}

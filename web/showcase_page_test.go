@@ -111,15 +111,12 @@ func TestShowcaseTabs(t *testing.T) {
 	for _, b := range root.find(func(n *node) bool { return n.tag == "button" && n.attr["data-show"] != "" }) {
 		got = append(got, b.attr["data-show"]+"|"+b.attr["aria-pressed"]+"|"+strings.Join(strings.Fields(b.textContent()), " "))
 	}
-	games, apps := 0, 0
+	count := map[string]int{}
 	for _, e := range Entries() {
-		if e.Kind == "app" {
-			apps++
-		} else {
-			games++
-		}
+		count[e.Kind]++
 	}
-	want := []string{"all|true|EverythingAll", fmt.Sprintf("games|false|Games %d", games), fmt.Sprintf("apps|false|Apps %d", apps), "books|false|Books", "media|false|Creative mediaMedia 0"}
+	want := []string{"all|true|EverythingAll", fmt.Sprintf("games|false|Games %d", count["game"]), fmt.Sprintf("apps|false|Apps %d", count["app"]),
+		"books|false|Books", fmt.Sprintf("media|false|Creative mediaMedia %d", count["film"])}
 	if !slices.Equal(got, want) {
 		t.Errorf("tabs %q, want %q", got, want)
 	}

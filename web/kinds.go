@@ -140,6 +140,15 @@ func (k Kind) Sign() string {
 	return "play"
 }
 
+// Helped is what community computers did for a creation of this kind, before what they did it with: they think in a
+// game or an app while it runs, and helped to make the rest.
+func (k Kind) Helped() string {
+	if k.Word == "game" {
+		return "Thinks on"
+	}
+	return k.Strip
+}
+
 // Billed is what the board of a premiere says before the maker's name (premiere_page.go), with the article of the
 // category: "A game by", "An app by", "Music by".
 func (k Kind) Billed() string {

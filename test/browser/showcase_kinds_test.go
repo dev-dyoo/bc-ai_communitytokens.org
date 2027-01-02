@@ -87,11 +87,11 @@ func TestKindsOnTheShelves(t *testing.T) {
 				loadAll(p)
 				p.wait("the counts", `document.querySelector('[data-show="all"] span').textContent !== ""`, 10*time.Second)
 				look("the shelves")
-				// All of ours but one are games, and the one is an app.
+				// All of ours are games, but for one app and one film.
 				ours, stories := len(web.Entries()), eval[int](p, "the stories", `document.querySelectorAll("#books [data-book]").length`)
-				want := []string{fmt.Sprint("Everything ", ours+9+stories), fmt.Sprint("Games ", ours), "Apps 2", fmt.Sprint("Books ", 2+stories), "Creative media 5"}
+				want := []string{fmt.Sprint("Everything ", ours+9+stories), fmt.Sprint("Games ", ours-1), "Apps 2", fmt.Sprint("Books ", 2+stories), "Creative media 6"}
 				if vp.width <= 700 {
-					want[0], want[4] = strings.Replace(want[0], "Everything", "All", 1), "Media 5"
+					want[0], want[4] = strings.Replace(want[0], "Everything", "All", 1), "Media 6"
 				}
 				// The stories come after the page, and stand before the empty book. A shelf that slides starts at the first.
 				if at := eval[float64](p, "the start of the shelf", `document.getElementById("books").scrollLeft`); at != 0 {
@@ -167,27 +167,27 @@ func TestKindsPages(t *testing.T) {
 	}
 }
 
-// TestKindsEmptyShelf: a shelf with none on it says so in one line beside the place for a maker's own, and its
-// count is the 0 that the gateway counted.
-func TestKindsEmptyShelf(t *testing.T) {
+// TestKindsFirstOnTheShelf: the shelf of creative media holds our film alone until a maker adds to it. It has no line
+// for an empty shelf, its count is the 1 that the gateway counted, and the place for a maker's own stands beside it.
+func TestKindsFirstOnTheShelf(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startAdd(t)
 	for _, vp := range []viewport{kindsScreens[0], kindsScreens[4]} {
-		vp.name = "empty-" + vp.name
+		vp.name = "first-" + vp.name
 		p := newTab(t, vp)
 		openShowcase(p, s.origin+"/showcase?show=media")
-		got := eval[[]string](p, "the shelf", `[document.querySelector('[data-show="media"] span').textContent, document.getElementById("empty").innerText, document.querySelector("#play .room-for .blank").innerText.trim(), String(document.querySelector("#play .room-for").checkVisibility())]`)
-		if want := []string{"0", "This shelf waits for its first song, film or picture.", "Your creation here", "true"}; !slices.Equal(got, want) {
-			t.Errorf("the empty shelf says %q, want %q", got, want)
+		got := eval[[]string](p, "the shelf", `[document.querySelector('[data-show="media"] span').textContent, [...document.querySelectorAll("#play .slot[data-entry]")].filter((b) => b.checkVisibility()).map((b) => b.dataset.entry).join() + document.getElementById("empty").innerText, document.querySelector("#play .room-for .blank").innerText.trim(), String(document.querySelector("#play .room-for").checkVisibility())]`)
+		if want := []string{"1", "first-light", "Your creation here", "true"}; !slices.Equal(got, want) {
+			t.Errorf("the shelf says %q, want %q", got, want)
 		}
 		for _, f := range eval[[]string](p, "faults", pageFaults) {
 			t.Error(f)
 		}
 		p.click(`[data-show="media"]`)
 		if got := eval[string](p, "said aloud", `document.getElementById("announce").textContent`); got != "" {
-			settles(p, "said aloud", `document.getElementById("announce").textContent === "Creative media: 0. This shelf waits for its first song, film or picture."`)
+			settles(p, "said aloud", `document.getElementById("announce").textContent === "Creative media: 1."`)
 		}
-		p.snap("empty-media", "")
+		p.snap("media", "")
 		p.click(`[data-show="books"]`)
 		eval[bool](p, "to the empty book", `(document.querySelector("#books .room-for").scrollIntoView({ block: "center", inline: "center" }), true)`)
 		p.snap("empty-book", "")

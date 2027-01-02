@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"image"
 	"io/fs"
@@ -102,8 +103,8 @@ func pictureSize(t *testing.T, src string) (w, h int) {
 	return 0, 0
 }
 
-// shelf is what Sev decided on 27 December 2026: the order of our seven entries, and who gets the
-// credit for each, letter for letter.
+// shelf is the order of our eight entries, and who gets the credit for each, letter for letter: seven as Sev
+// decided on 27 December 2026, and the film of 1 January 2027 behind them.
 var shelf = []struct{ title, by string }{
 	{"Vancouver Pixels", "Sev Geraskin and April Ai"},
 	{"Box Fighters", "Sev Geraskin"},
@@ -112,9 +113,10 @@ var shelf = []struct{ title, by string }{
 	{"Solnechnogorsk Pixels", "Sev Geraskin and April Ai"},
 	{"Project Picket", "Sev Geraskin"},
 	{"Wisdom Orb", "Sev Geraskin"},
+	{"First Light", "Economy of Wisdom Foundation"},
 }
 
-// TestEntries: our seven games and apps stand in the order and with the credits of the design. Each
+// TestEntries: our games, our app and our film stand in the order and with the credits of the design. Each
 // lives on its own address under app.communitytokens.org, and only Box Fighters plays in the page.
 func TestEntries(t *testing.T) {
 	entries := Entries()
@@ -137,7 +139,7 @@ func TestEntries(t *testing.T) {
 		if want := e.Title == "Box Fighters"; e.InPage != want {
 			t.Errorf("%s: InPage is %v", e.Name, e.InPage)
 		}
-		if want := map[bool]string{true: "app", false: "game"}[e.Title == "Wisdom Orb"]; e.Kind != want {
+		if want := cmp.Or(map[string]string{"Wisdom Orb": "app", "First Light": "film"}[e.Title], "game"); e.Kind != want {
 			t.Errorf("%s is a %q, want %q", e.Name, e.Kind, want)
 		}
 		if !e.Pool || e.Paid {
@@ -317,9 +319,10 @@ func TestEntryPictures(t *testing.T) {
 
 // boxNames are the boxes that the published stories and guides credit, as /api/showcase gave them on
 // 27 December 2026. Volunteers' names stay with the stories and off the game pages. The name of
-// Sev's own box is left out here, since it is a part of the credit. The last four stand in no
-// story, and two of them think in the cities. A box that joins later needs its name here.
-var boxNames = regexp.MustCompile(`(?i)\b(apr|astrophage|athena-mac-mini|confidunce|dread-pirate-roberts|kk-macbook|krugpalace|rocky|sev-mac-mini|warden|xenonite|treeislandai|pandorasbox|kk-m2)\b`)
+// Sev's own box is left out here, since it is a part of the credit. Four more stand in no
+// story, and two of them think in the cities. The two after them answered in the trial of First Light. A box that
+// joins later needs its name here.
+var boxNames = regexp.MustCompile(`(?i)\b(apr|astrophage|athena-mac-mini|confidunce|dread-pirate-roberts|kk-macbook|krugpalace|rocky|sev-mac-mini|warden|xenonite|treeislandai|pandorasbox|kk-m2|runeweave-ai|wall-e)\b`)
 
 // TestEntryWords: the entries keep the house rules, name no volunteer's box, and promise nothing that
 // is absent: samples, places for other makers, a maker who is a team.
