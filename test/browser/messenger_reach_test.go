@@ -265,6 +265,7 @@ func retold(from, to string) func(http.Handler) http.Handler {
 				h.ServeHTTP(w, r)
 				return
 			}
+			r.Header.Del("Accept-Encoding") // a packed answer does not hold the words that this looks for
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, r)
 			for k, v := range rec.Header() {
