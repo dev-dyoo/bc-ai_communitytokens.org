@@ -59,6 +59,27 @@ func lockHolder(path string) (held lockHeld, running bool, err error) {
 	return parseLock(string(b)), true, nil
 }
 
+// lockUpdate takes an exclusive blocking flock on path for the short read and save of the
+// configuration beside it, and returns the call that releases it. It waits for another command's
+// update to finish.
+func lockUpdate(path string) (release func(), err error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: path is the update lock beside the producer's own configuration file
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
+}
+
 // stopProcess sends SIGTERM to pid so ct-agent run drains and exits cleanly.
 func stopProcess(pid int) error {
 	p, err := os.FindProcess(pid)

@@ -47,7 +47,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.39"
+	Version  = "0.1.40"
 	Revision = "dev"
 )
 
@@ -188,6 +188,41 @@ func SaveConfig(path string, c Config) error {
 		if err := os.Chmod(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G302: owner-only directory requires 0700 execute bit
 			return err
 		}
+	}
+	return nil
+}
+
+// updateConfig takes the short update lock beside path, reads the configuration there, gives it to
+// change and saves it before releasing the lock. Each writer changes only its own fields, so a
+// save another command made while this one waited is kept. When create is true and there is no
+// configuration yet, change starts from an empty one.
+func updateConfig(path string, create bool, change func(*Config) error) error {
+	if create {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fmt.Errorf("saving %s: %w", path, err)
+		}
+	} else if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
+		_, loadErr := LoadConfig(path)
+		return loadErr
+	}
+	lock := path + ".update.lock"
+	release, err := lockUpdate(lock)
+	if err != nil {
+		return fmt.Errorf("locking %s: %w", lock, err)
+	}
+	defer release()
+	cfg, err := LoadConfig(path)
+	if errors.Is(err, ErrNotEnrolled) && create {
+		cfg, err = Config{}, nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := change(&cfg); err != nil {
+		return err
+	}
+	if err := SaveConfig(path, cfg); err != nil {
+		return fmt.Errorf("saving %s: %w", path, err)
 	}
 	return nil
 }
@@ -1177,14 +1212,35 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
-	cfg := Config{Server: server, Box: box, Token: token, Models: picks, ShareAll: shareAll, EngineBaseURL: info.BaseURL,
-		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly, Online: old.Online}
+	cfg := Config{Server: server, Box: box, Token: token, Models: picks, ShareAll: shareAll, EngineBaseURL: info.BaseURL}
 	env.setOnline(&cfg)
 	if env.NoSaveToken {
 		cfg.Token, cfg.TokenFromSupervisor = "", true
 	}
-	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
-		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+	if err := updateConfig(env.ConfigPath, true, func(latest *Config) error {
+		latest.Server, latest.Box, latest.Token, latest.TokenFromSupervisor = cfg.Server, cfg.Box, cfg.Token, cfg.TokenFromSupervisor
+		latest.Models, latest.ShareAll, latest.EngineBaseURL = cfg.Models, cfg.ShareAll, cfg.EngineBaseURL
+		if env.OnlineSet {
+			latest.Online = cfg.Online
+		}
+		if env.AllowToolsSet {
+			latest.AllowTools = env.AllowTools
+		} else {
+			latest.AllowTools = latest.AllowTools || env.AllowTools
+		}
+		if env.AllowEndpointsSet {
+			latest.AllowEndpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
+		} else {
+			latest.AllowEndpoints = proto.NormalizeCapabilities(latest.AllowEndpoints)
+		}
+		if env.VouchedOnlySet {
+			latest.VouchedOnly = env.VouchedOnly
+		} else {
+			latest.VouchedOnly = latest.VouchedOnly || env.VouchedOnly
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	enrolled := &event.Enrolled{Box: box, Server: server, API: apiAddress(server, box), Config: env.ConfigPath}
 	if env.NoSaveToken {
@@ -1220,11 +1276,19 @@ func Configure(ctx context.Context, env Env, model string) error {
 			fmt.Errorf("%s lacks a box, token or server: enroll again from %s", env.ConfigPath, enrollPage(cfg.Server)))
 	}
 	if env.onlineAlone(model) {
-		env.setOnline(&cfg)
-		if err := SaveConfig(env.ConfigPath, cfg); err != nil {
-			return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+		box := cfg.Box
+		if err := updateConfig(env.ConfigPath, false, func(latest *Config) error {
+			if latest.Box == "" || (latest.Token == "" && !latest.TokenFromSupervisor) || latest.Server == "" {
+				return event.WithCode(event.CodeConfigInvalid,
+					fmt.Errorf("%s lacks a box, token or server: enroll again from %s", env.ConfigPath, enrollPage(latest.Server)))
+			}
+			env.setOnline(latest)
+			box = latest.Box
+			return nil
+		}); err != nil {
+			return err
 		}
-		env.report(&event.Configured{Box: cfg.Box, Config: env.ConfigPath, HoursAlone: true})
+		env.report(&event.Configured{Box: box, Config: env.ConfigPath, HoursAlone: true})
 		return nil
 	}
 	found, err := detectEngine(ctx, env, model)
@@ -1292,8 +1356,27 @@ func Configure(ctx context.Context, env Env, model string) error {
 		cfg.VouchedOnly = env.VouchedOnly
 	}
 	env.setOnline(&cfg)
-	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
-		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+	setModels := len(models) > 0 || model != ""
+	if err := updateConfig(env.ConfigPath, false, func(latest *Config) error {
+		if setModels {
+			latest.Models, latest.ShareAll = cfg.Models, cfg.ShareAll
+		}
+		latest.EngineBaseURL = cfg.EngineBaseURL
+		if env.AllowToolsSet || env.AllowTools {
+			latest.AllowTools = env.AllowTools
+		}
+		if env.AllowEndpointsSet {
+			latest.AllowEndpoints = cfg.AllowEndpoints
+		}
+		if env.VouchedOnlySet || env.VouchedOnly {
+			latest.VouchedOnly = env.VouchedOnly
+		}
+		if env.OnlineSet {
+			latest.Online = cfg.Online
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	env.report(&event.Configured{Box: cfg.Box, Config: env.ConfigPath})
 	return nil
@@ -1508,8 +1591,12 @@ func Run(ctx context.Context, env Env) error {
 	// ends here, and before a supervisor's token is in cfg, which the file must not hold.
 	if env.OnlineSet {
 		env.setOnline(&cfg)
-		if err := SaveConfig(env.ConfigPath, cfg); err != nil {
-			return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+		online := cfg.Online
+		if err := updateConfig(env.ConfigPath, false, func(latest *Config) error {
+			latest.Online = online
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	sharing, err := savedHours(cfg)
