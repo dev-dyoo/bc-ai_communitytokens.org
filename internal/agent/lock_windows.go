@@ -69,6 +69,22 @@ func lockHolder(path string) (held lockHeld, running bool, err error) {
 	return parseLock(string(b)), true, nil
 }
 
+// lockUpdate takes an exclusive blocking LockFileEx lock on path for the short read and save of the
+// configuration beside it, and returns the call that releases it. It waits for another command's
+// update to finish.
+func lockUpdate(path string) (release func(), err error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: path is the update lock beside the producer's own configuration file
+	if err != nil {
+		return nil, err
+	}
+	ol := &windows.Overlapped{Offset: uint32(lockOffset & 0xffffffff), OffsetHigh: uint32(lockOffset >> 32)}
+	if err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, ol); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
+}
+
 // stopProcess ends pid on Windows.
 func stopProcess(pid int) error {
 	p, err := os.FindProcess(pid)

@@ -217,3 +217,21 @@ func TestUninstallRemovesLocalFiles(t *testing.T) {
 		}
 	}
 }
+
+// TestUninstallRemovesUpdateLock: uninstall deletes the configuration's update lock along with the
+// configuration when other files in the folder stay.
+func TestUninstallRemovesUpdateLock(t *testing.T) {
+	env, _ := newTestEnv(t, "")
+	env.ConfigPath = filepath.Join(t.TempDir(), "box", "config.json")
+	saveTestConfig(t, env, "https://communitytokens.org", deadEngine, "qwen4:35b-a3b")
+	lock := env.ConfigPath + ".update.lock"
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(t.Context(), env, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lock); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("update lock stayed after uninstall: %v", err)
+	}
+}

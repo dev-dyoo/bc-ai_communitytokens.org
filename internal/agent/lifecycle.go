@@ -497,7 +497,7 @@ func removeLocal(ctx context.Context, env Env) error {
 		env.printf("Removed %s.\n", dir)
 		return nil
 	}
-	for _, p := range []string{env.ConfigPath, env.ConfigPath + ".lock"} {
+	for _, p := range []string{env.ConfigPath, env.ConfigPath + ".lock", env.ConfigPath + ".update.lock"} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("removing %s: %w", p, err)
 		}

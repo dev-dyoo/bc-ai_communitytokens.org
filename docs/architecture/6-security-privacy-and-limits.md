@@ -155,7 +155,7 @@ These name things and open nothing.
 | The owner key row | the owner key's hash, id and the producer's client address at Confirm | the operator | `internal/gateway/enroll.go:488-492` |
 | `boxes.token_hash` | SHA-256 of the current box token | the gateway, to check the agent | `internal/store/store.go:32`; `internal/gateway/hub.go:425-436` |
 | `connections`, and `last_disconnect` on `boxes` | each time a box began or stopped serving, and when its connection last ended | public as hours online and last seen; the activity journal serves online and offline events for 24 hours | `internal/store/store.go:37-38`; `internal/gateway/api.go:1498-1500` |
-| On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models or `share_all`, engine address, and the producer controls `allow_tools`, `allow_endpoints` and `vouched_only`), `config.json.lock` with the run's process id and box, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:79-90`; `internal/agent/lock_unix.go:19-34`; `deploy/install.sh:168-206` |
+| On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models or `share_all`, engine address, and the producer controls `allow_tools`, `allow_endpoints` and `vouched_only`), `config.json.lock` with the run's process id and box, `config.json.update.lock`, which holds no data and serializes configuration saves, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:79-90`; `internal/agent/lock_unix.go` (`lockUpdate`); `deploy/install.sh:168-206` |
 
 ### About vouches
 
