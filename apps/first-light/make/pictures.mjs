@@ -34,7 +34,7 @@ const inPage = `
 const sheet = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingEnabled = false; return [c, x]; };
 const bytes = async (c, kind) => { const b = new Uint8Array(await (await new Promise((r) => c.toBlob(r, kind, 1))).arrayBuffer()); let s = ''; for (const v of b) s += String.fromCharCode(v); return btoa(s); };
 const scene = (t) => { draw(t); const g = document.getElementById('c'), [c, x] = sheet(g.width, g.height); x.drawImage(g, 0, 0); return [c, x]; };
-const line = (x, text, mid, y) => { // a line of text in the dots of the site's pixel letters, 92 units each (internal/preview/letters.go), with a dark edge
+const line = (text) => { // a picture of a line of text in the dots of the site's pixel letters, 92 units each (internal/preview/letters.go), with a dark edge
   const on = []; let at = 0;
   for (const ch of text) {
     if (ch === ' ') { at += 3; continue; }
@@ -42,14 +42,16 @@ const line = (x, text, mid, y) => { // a line of text in the dots of the site's 
     for (let b = 0; b < 16; b++) for (let a = 0; a < 12; a++) if (d[((b * 8 + 5) * 96 + a * 8 + 4) * 4 + 3] > 127) { on.push([at + a, b]); wide = Math.max(wide, a + 1); }
     at += wide + 1;
   }
-  const left = Math.round(mid - at / 2); x.fillStyle = '#05041c'; for (const [a, b] of on) x.fillRect(left + a - 1, y + b - 1, 3, 4); x.fillStyle = '#fff6da'; for (const [a, b] of on) x.fillRect(left + a, y + b, 1, 1);
+  const [c, x] = sheet(at + 1, 20); x.fillStyle = '#05041c'; for (const [a, b] of on) x.fillRect(a, b, 3, 4); x.fillStyle = '#fff6da'; for (const [a, b] of on) x.fillRect(a + 1, b + 1, 1, 1);
+  return c;
 };
-window.preview = async () => {
-  window.camera = { shot: [0, 0.42, 1.03, 4.5, -3.1], turn: 0.13, over: 0.9 };
+window.preview = async () => { // the middle square holds the whole name and the whole line, since some apps cut the picture to it
+  window.camera = { shot: [0, 0.42, 1.18, 5, 1.0], turn: 0.13, over: 0.9 };
   const [c, x] = scene(48.4); window.camera = null;
-  const [name] = sheet(1, 1); title(name, ['First Light']); x.drawImage(name, Math.round((c.width - name.width) / 2), 4);
-  line(x, 'Watch a minute of light.', c.width / 2, 137);
-  const [big, y] = sheet(1200, 630); y.drawImage(c, 0, -1, c.width * 4, c.height * 4); return bytes(big, 'image/png');
+  const [name] = sheet(1, 1); title(name, ['FIRST', 'LIGHT']); x.drawImage(name, (c.width - name.width) / 2, 3);
+  const [big, y] = sheet(1200, 630), says = line('Watch a sunrise, drawn live.'), w = says.width * 3; y.drawImage(c, 0, -1, c.width * 4, c.height * 4);
+  const dark = y.createLinearGradient(0, 530, 0, 585); dark.addColorStop(0, '#02030a00'); dark.addColorStop(1, '#02030acc'); y.fillStyle = dark; y.fillRect(0, 530, 1200, 100);
+  y.drawImage(says, Math.round((1200 - w) / 2), 572, w, says.height * 3); return bytes(big, 'image/png');
 };
 window.still = async () => bytes(scene(47.5)[0], 'image/webp');
 window.icon = async () => {

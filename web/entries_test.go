@@ -19,7 +19,7 @@ import (
 
 // words are all the texts of an entry that a visitor reads, without the credit.
 func (e Entry) words() []string {
-	w := []string{e.Title, e.Line, e.Brief, e.Note, e.On, e.Think, e.Say, e.Warn, e.ScenesName, e.CastTitle, e.CastLine, e.StepsLine, e.Back}
+	w := []string{e.Title, e.Line, e.Brief, e.Note, e.On, e.Think, e.Say, e.Warn, e.ScenesName, e.CastTitle, e.CastLine, e.StepsTitle, e.StepsLine, e.Back}
 	w = append(w, e.About...)
 	w = append(w, e.Made...)
 	w = append(w, e.Steps...)
@@ -104,16 +104,17 @@ func pictureSize(t *testing.T, src string) (w, h int) {
 }
 
 // shelf is the order of our eight entries, and who gets the credit for each, letter for letter: seven as Sev
-// decided on 27 December 2026, and the film of 1 January 2027 behind them.
+// decided on 27 December 2026. First Light stands second since Sev asked for it there on 1 January 2027, so that
+// the landing page shows it.
 var shelf = []struct{ title, by string }{
 	{"Vancouver Pixels", "Sev Geraskin and April Ai"},
+	{"First Light", "the Economy of Wisdom Foundation"},
 	{"Box Fighters", "Sev Geraskin"},
 	{"Bear, Bunny & Lizard", "Sev Geraskin and April Ai"},
 	{"Battlehorn", "Sev Geraskin"},
 	{"Solnechnogorsk Pixels", "Sev Geraskin and April Ai"},
 	{"Project Picket", "Sev Geraskin"},
 	{"Wisdom Orb", "Sev Geraskin"},
-	{"First Light", "Economy of Wisdom Foundation"},
 }
 
 // TestEntries: our games, our app and our film stand in the order and with the credits of the design. Each

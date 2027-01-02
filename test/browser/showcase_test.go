@@ -113,8 +113,9 @@ func TestShowcaseShelves(t *testing.T) {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
 	}
 	stub := startShowcaseStub(t)
-	var games, apps, media []string
+	var all, games, apps, media []string
 	for _, e := range web.Entries() {
+		all = append(all, e.Title)
 		switch e.Kind {
 		case "app":
 			apps = append(apps, e.Title)
@@ -125,7 +126,7 @@ func TestShowcaseShelves(t *testing.T) {
 		}
 	}
 	stories := []string{"FieldGuide.exe", "Civic Transit Atlas", "Community Seed Swap"}
-	all := slices.Concat(games, apps, media, stories) // our app and our film stand last among our own
+	all = append(all, stories...) // ours stand first, in the order of entries.json
 
 	for _, vp := range []viewport{
 		{name: "showcase-1280x900", width: 1280, height: 900, scale: 1},

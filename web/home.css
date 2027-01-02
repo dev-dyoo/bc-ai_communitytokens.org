@@ -2644,7 +2644,7 @@ a.gateway-option .gateway-name {
     padding-left: 20px;
   }
 
-  .one .slot:not(:where(:first-child)) .cover .lime {
+  .one .slot:nth-child(n + 2) .cover .lime { /* as strong as the rule above, whose larger words leave a strip of two lines */
     font-size: 1.125rem;
     line-height: 0.86;
     text-align: center;

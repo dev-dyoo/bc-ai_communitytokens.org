@@ -15,13 +15,20 @@ trap 'rm -rf "${work}"' EXIT
 say() { printf '== %s\n' "$*"; }
 output() { aws cloudformation describe-stacks --stack-name "${STACK}" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 
+# What goes up is what a commit holds, so that the page on the internet can be found again in the history.
+changed="$(git -C "${app}" status --porcelain -- .)"
+if [[ -n "${changed}" ]]; then
+  printf '%s\n' "${changed}" "these changes are in no commit: stopped"
+  exit 1
+fi
+
 say "tests"
 (cd "${app}" && CI=true go test -count=1 .) >"${work}/tests.txt" 2>&1 || { tail -40 "${work}/tests.txt"; exit 1; }
 
 say "files"
-# Each file with its type. The page tells browsers to take no other type than the one named here.
+# Each file with its type. The page tells browsers to take no other type than the one named here. The page itself
+# goes up last, when every file it asks for is there.
 readonly FILES="
-index.html|text/html; charset=utf-8
 first-light.css|text/css; charset=utf-8
 first-light.js|text/javascript; charset=utf-8
 station.js|text/javascript; charset=utf-8
@@ -30,6 +37,7 @@ icon.png|image/png
 icon.svg|image/svg+xml
 still.webp|image/webp
 first-light.html|text/html; charset=utf-8
+index.html|text/html; charset=utf-8
 "
 mkdir "${work}/up"
 cp -R "${app}/web/." "${work}/up"
@@ -43,7 +51,8 @@ while IFS='|' read -r name _; do
 done <<<"${FILES}"
 
 say "certificate"
-certificate() { aws acm list-certificates --region us-east-1 --query "CertificateSummaryList[?DomainName=='${HOST}'].CertificateArn | [0]" --output text; }
+# One that failed or timed out stays in the list for days, and can never be used: it is left out.
+certificate() { aws acm list-certificates --region us-east-1 --certificate-statuses ISSUED PENDING_VALIDATION --query "CertificateSummaryList[?DomainName=='${HOST}'].CertificateArn | [0]" --output text; }
 cert="$(certificate)"
 if [[ "${cert}" == None ]]; then
   cert="$(aws acm request-certificate --region us-east-1 --domain-name "${HOST}" --validation-method DNS --query CertificateArn --output text)"

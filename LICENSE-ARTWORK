@@ -28,6 +28,8 @@ original visual assets in this repository:
     web/img/faq/
   - The view and the icon of BBS.EXE under web/img/bbs/, drawn from a
     picture of Vancouver Pixels
+  - The pictures of First Light under apps/first-light/web/ and its
+    station, apps/first-light/web/station.js
   - The pictures that shared links show, under web/img/preview/,
     and the scenes under internal/preview/art/
 

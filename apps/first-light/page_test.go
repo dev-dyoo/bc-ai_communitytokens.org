@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -157,6 +158,47 @@ func TestPreview(t *testing.T) {
 	}
 }
 
+// TestPreviewSquare: some apps cut a shared picture to its middle square. The name and the line stay inside it,
+// with 30 pixels to spare on each side.
+func TestPreviewSquare(t *testing.T) {
+	f, err := os.Open("web/preview.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // the file was only read
+	m, _, err := image.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const left, right = (1200-630)/2 + 30, (1200+630)/2 - 30
+	for _, part := range []struct {
+		what        string
+		top, bottom int
+		ink         func(r, g, b uint32) bool
+	}{
+		{"the name", 0, 230, func(r, g, b uint32) bool { return r > 220 && g > 60 && b < 90 }},
+		{"the line", 560, 630, func(r, g, b uint32) bool { return r > 240 && g > 235 && b > 200 }},
+	} {
+		in, out := 0, 0
+		for y := part.top; y < part.bottom; y++ {
+			for x := range 1200 {
+				r, g, b, _ := m.At(x, y).RGBA()
+				if !part.ink(r>>8, g>>8, b>>8) {
+					continue
+				}
+				if x < left || x >= right {
+					out++
+				} else {
+					in++
+				}
+			}
+		}
+		if in < 2000 || out > 0 {
+			t.Errorf("%s has %d dots inside the square and %d outside, want it all inside", part.what, in, out)
+		}
+	}
+}
+
 // TestOneFile: the file to download is the whole piece, works from disk without the internet, and has the
 // size that the page says.
 func TestOneFile(t *testing.T) {
@@ -193,6 +235,7 @@ func TestTemplate(t *testing.T) {
 		}
 		Outputs map[string]any
 	}
+	type object = map[string]any
 	if err := json.Unmarshal(raw, &stack); err != nil {
 		t.Fatal(err)
 	}
@@ -211,33 +254,145 @@ func TestTemplate(t *testing.T) {
 			t.Errorf("deploy.sh reads the output %s, which the stack lacks", out)
 		}
 	}
+	// The address leads to the page: its name and its certificate stand on the site, and "/" is the page.
+	site, _ := stack.Resources["Site"].Properties["DistributionConfig"].(object)
+	for name, want := range map[string]any{
+		"Aliases":           []any{object{"Ref": "Host"}},
+		"DefaultRootObject": "index.html",
+		"ViewerCertificate": object{"AcmCertificateArn": object{"Ref": "CertificateArn"}, "SslSupportMethod": "sni-only", "MinimumProtocolVersion": "TLSv1.2_2021"},
+		"Enabled":           true,
+	} {
+		if !reflect.DeepEqual(site[name], want) {
+			t.Errorf("the site's %s is %v, want %v", name, site[name], want)
+		}
+	}
+	// The bucket opens to this one site and to reading alone.
+	if got, want := stack.Resources["FilesPolicy"].Properties, (object{
+		"Bucket": object{"Ref": "Files"},
+		"PolicyDocument": object{"Version": "2012-10-17", "Statement": []any{object{
+			"Effect": "Allow", "Principal": object{"Service": "cloudfront.amazonaws.com"}, "Action": "s3:GetObject",
+			"Resource":  object{"Fn::Sub": "${Files.Arn}/*"},
+			"Condition": object{"StringEquals": object{"AWS:SourceArn": object{"Fn::Sub": "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Site}"}}},
+		}}},
+	}); !reflect.DeepEqual(got, want) {
+		t.Errorf("the policy of the bucket is %v, want %v", got, want)
+	}
 	text := string(raw)
-	for _, part := range []string{policy, `"strict-origin-when-cross-origin"`, `"ContentTypeOptions"`, `"AccessControlMaxAgeSec": 31536000`, "camera=()", "TLSv1.2_2021", `"redirect-to-https"`, `"BlockPublicPolicy": true`} {
+	for _, part := range []string{policy, `"strict-origin-when-cross-origin"`, `"ContentTypeOptions"`, `"AccessControlMaxAgeSec": 31536000`, "camera=()", "TLSv1.2_2021", `"redirect-to-https"`,
+		`"BlockPublicAcls": true`, `"BlockPublicPolicy": true`, `"IgnorePublicAcls": true`, `"RestrictPublicBuckets": true`} {
 		if !strings.Contains(text, part) {
 			t.Errorf("the template lacks %s", part)
 		}
 	}
 }
 
-// TestDeploy: the script is sound, brings every file of web/ and the one file, and serves that one as a download.
-func TestDeploy(t *testing.T) {
-	if out, err := exec.CommandContext(t.Context(), "bash", "-n", "hosting/deploy.sh").CombinedOutput(); err != nil {
-		t.Fatalf("bash -n: %v\n%s", err, out)
+// standIns are programs that take the place of aws, go and git while deploy.sh runs in a test. aws writes down
+// each call and answers as the account would; it reaches no network.
+var standIns = map[string]string{
+	"go":  `exit 0`,
+	"git": `case "$*" in *status*--porcelain*) printf '%s' "${DIRTY}" ;; *) echo "git $* is not expected" >&2; exit 9 ;; esac`,
+	"aws": `printf '%s\n' "$*" >>"${CALLS}"
+case "$*" in
+  *"acm list-certificates"*"--certificate-statuses ISSUED PENDING_VALIDATION"*) echo "${KNOWN}" ;;
+  *"acm list-certificates"*) echo arn:old-and-failed ;;
+  *"acm request-certificate"*) echo arn:new ;;
+  *"Certificate.Status"*) echo ISSUED ;;
+  *"describe-stacks"*Files*) echo the-bucket ;;
+  *"describe-stacks"*Site*) echo THESITE ;;
+esac`,
+}
+
+// deploys runs deploy.sh with the stand-ins and returns the calls to aws, what the script said, and its error.
+func deploys(t *testing.T, env ...string) (calls []string, said string, err error) {
+	t.Helper()
+	node(t, "hosting/template.mjs") // skips where Node is missing
+	dir := t.TempDir()
+	for name, body := range standIns {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { //nolint:gosec // G306: a stand-in has to be a program
+			t.Fatal(err)
+		}
 	}
-	script := read(t, "hosting/deploy.sh")
+	list := filepath.Join(dir, "calls")
+	cmd := exec.CommandContext(t.Context(), "bash", "hosting/deploy.sh")
+	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CALLS="+list, "KNOWN=None", "DIRTY=")
+	cmd.Env = append(cmd.Env, env...)
+	out, err := cmd.CombinedOutput()
+	got, readErr := os.ReadFile(list) //nolint:gosec // G304: the list lies in the test's own folder
+	if readErr != nil && !os.IsNotExist(readErr) {
+		t.Fatal(readErr)
+	}
+	return strings.Split(strings.TrimSpace(string(got)), "\n"), string(out), err
+}
+
+// TestDeploy: the script brings every file of web/ and the one file, each with its type, and the page last, so
+// that a visitor in that minute finds the files the page asks for. The one file is a download.
+func TestDeploy(t *testing.T) {
+	calls, said, err := deploys(t)
+	if err != nil {
+		t.Fatalf("deploy.sh: %v\n%s", err, said)
+	}
+	kinds := map[string]string{".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+		".png": "image/png", ".svg": "image/svg+xml", ".webp": "image/webp"}
+	want := []string{"first-light.html"}
 	files, err := os.ReadDir("web")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		if !strings.Contains(script, f.Name()) {
-			t.Errorf("deploy.sh leaves out %s", f.Name())
+		want = append(want, f.Name())
+	}
+	put := regexp.MustCompile(`^s3 cp \S+/up/(\S+) s3://the-bucket/(\S+) --content-type (.+?) --cache-control (.+?)(?: --content-disposition (.+))? --only-show-errors$`)
+	var sent []string
+	for _, call := range calls {
+		m := put.FindStringSubmatch(call)
+		if m == nil {
+			if strings.HasPrefix(call, "s3") {
+				t.Errorf("the script calls aws %s", call)
+			}
+			continue
+		}
+		name, attached := m[1], ""
+		sent = append(sent, name)
+		if name == "first-light.html" {
+			attached = `attachment; filename="first-light.html"`
+		}
+		if m[2] != name || m[3] != kinds[filepath.Ext(name)] || m[5] != attached {
+			t.Errorf("%s goes up as %s, type %q, disposition %q; want type %q, disposition %q", name, m[2], m[3], m[5], kinds[filepath.Ext(name)], attached)
 		}
 	}
-	for _, want := range []string{"first-light.html", "attachment", "go test", "STACK=firstlight", "HOST=first-light.app.communitytokens.org"} {
-		if !strings.Contains(script, want) {
-			t.Errorf("deploy.sh lacks %q", want)
+	if len(sent) == 0 || sent[len(sent)-1] != "index.html" {
+		t.Errorf("the files go up as %q, want index.html last", sent)
+	}
+	slices.Sort(sent)
+	slices.Sort(want)
+	if !slices.Equal(sent, want) {
+		t.Errorf("the script brings %q, want %q", sent, want)
+	}
+	all := strings.Join(calls, "\n")
+	for _, part := range []string{"cloudformation deploy --stack-name firstlight ", "Host=first-light.app.communitytokens.org", "CertificateArn=arn:new", "create-invalidation --distribution-id THESITE --paths /*"} {
+		if !strings.Contains(all, part) {
+			t.Errorf("the calls to aws lack %q:\n%s", part, all)
 		}
+	}
+}
+
+// TestDeployCertificate: a certificate that failed or timed out stays in the account's list for days. The script
+// asks for the good ones alone, and takes the one it finds.
+func TestDeployCertificate(t *testing.T) {
+	calls, said, err := deploys(t, "KNOWN=arn:good")
+	if all := strings.Join(calls, "\n"); err != nil || !strings.Contains(all, "CertificateArn=arn:good") || strings.Contains(all, "request-certificate") {
+		t.Errorf("deploy.sh (%v) does not take the certificate that is there:\n%s\n%s", err, all, said)
+	}
+}
+
+// TestDeployStops: with changes that no commit holds, the script stops before it calls aws.
+func TestDeployStops(t *testing.T) {
+	calls, said, err := deploys(t, "DIRTY= M web/first-light.js")
+	if err == nil || calls[0] != "" || !strings.Contains(said, "web/first-light.js") {
+		t.Errorf("deploy.sh went on with a changed file (%v): %q\n%s", err, calls, said)
+	}
+	if !strings.Contains(read(t, "hosting/deploy.sh"), "go test") {
+		t.Error("deploy.sh leaves out the tests")
 	}
 }
 

@@ -14,19 +14,21 @@ let dice = 41; const chance = () => { dice = Math.imul(dice ^ (dice >>> 15), 0x2
 const sub = (a, b) => a.map((x, i) => x - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = (a) => { const l = Math.hypot(...a); return a.map((x) => x / l); };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-// ---- the name of the piece in dots: how many across, how many rows lie above it, and the rows as bits
-const NAME = { F: [8, 0, [255, 255, 224, 224, 224, 252, 252, 224, 224, 224, 224, 224]], i: [3, 0, [7, 7, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7]], r: [7, 4, [119, 127, 127, 112, 112, 112, 112, 112]], s: [7, 4, [62, 127, 112, 126, 63, 7, 127, 62]], t: [6, 1, [56, 56, 56, 63, 63, 56, 56, 56, 56, 63, 31]], L: [8, 0, [224, 224, 224, 224, 224, 224, 224, 224, 224, 224, 255, 255]], g: [8, 4, [127, 255, 231, 231, 231, 231, 255, 127, 7, 255, 254]], h: [8, 0, [224, 224, 224, 224, 254, 255, 231, 231, 231, 231, 231, 231]] };
-const RAMP = [[255, 250, 222], [255, 224, 112], [255, 142, 44], [236, 64, 92]], GRAIN = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-function title(to, lines) { // the name with a dark edge, a side below it and the colours of a sunrise. Each dot is two by two pixels, and its corners are cut.
-  const wide = (line) => [...line].reduce((n, ch) => n + (ch === ' ' ? 4 : NAME[ch][0] + 1), -1), EDGE = 2, DEEP = 3, STEP = 17, dots = new Set(), id = (x, y) => y * 999 + x;
-  lines.forEach((line, row) => { let x = 1; for (const ch of line) { if (ch === ' ') { x += 4; continue; } const [w, top, rows] = NAME[ch]; rows.forEach((bits, y) => { for (let k = 0; k < w; k++) if (bits >> (w - 1 - k) & 1) dots.add(id(x + k, 1 + row * STEP + top + y)); }); x += w + 1; } });
-  const fine = new Set(), on = (x, y) => dots.has(id(x, y)), ink = to.getContext('2d'); to.width = Math.max(...lines.map(wide)) * 2 + 2 * EDGE; to.height = ((lines.length - 1) * STEP + 15) * 2 + DEEP + 2 * EDGE;
-  for (let y = 1; y < lines.length * STEP; y++) for (let x = 1; x < 99; x++) for (let k = 0; k < 4; k++) { // a corner goes where both of its neighbours are empty, and fills where both are there
-    const a = on(x + (k & 1 ? 1 : -1), y), b = on(x, y + (k & 2 ? 1 : -1)), c = on(x + (k & 1 ? 1 : -1), y + (k & 2 ? 1 : -1)); if (on(x, y) ? a || b || c : a && b && !on(x + (k & 1 ? -1 : 1), y) && !on(x, y + (k & 2 ? -1 : 1))) fine.add(id((x - 1) * 2 + (k & 1), (y - 1) * 2 + (k >> 1)));
-  }
-  const each = (f) => fine.forEach((n) => f(n % 999, Math.floor(n / 999))), fill = (c, x, y, w = 1, h = 1) => { ink.fillStyle = `rgb(${c})`; ink.fillRect(x + EDGE, y + EDGE, w, h); };
-  each((x, y) => fill([8, 5, 28], x - 2, y - 2, 5, 5 + DEEP)); each((x, y) => fill([104, 22, 76], x, y + 1, 1, DEEP));
-  each((x, y) => { const part = Math.min(2.999, y % (STEP * 2) / 22 * 3), k = Math.floor(part), c = part - k > (GRAIN[(y & 3) * 4 + (x & 3)] + 0.5) / 16 ? k + 1 : k; fill(fine.has(id(x, y - 1)) ? RAMP[c] : [255, 255, 255], x, y); });
+// ---- the name of the piece in the letters of its box (name() in ../art/draw.py): how wide each one is, then its rows from the top, each as how often it comes and its dots as bits
+const NAME = { F: [21, 6, 0x1fffff, 3, 0x1fc000, 5, 0x1ffff0, 8, 0x1fc000], I: [8, 22, 0xff], R: [24, 1, 0xfffff0, 1, 0xfffff8, 1, 0xfffffc, 3, 0xfffffe, 3, 0xfe00fe, 3, 0xfffffe, 1, 0xfffffc, 1, 0xfffff8, 1, 0xfe3fe0, 1, 0xfe1fe0, 1, 0xfe0ff0, 1, 0xfe0ff8, 1, 0xfe07fc, 1, 0xfe03fc, 1, 0xfe03fe, 1, 0xfe01ff], S: [23, 1, 0xffff8, 1, 0x1ffffc, 1, 0x3ffffe, 3, 0x7fffff, 2, 0x7f0000, 1, 0x7ffff8, 1, 0x7ffffc, 1, 0x7ffffe, 1, 0x3fffff, 1, 0x1fffff, 1, 0xfffff, 2, 0x7f, 3, 0x7fffff, 1, 0x3ffffe, 1, 0x1ffffc, 1, 0xffff8], T: [23, 6, 0x7fffff, 16, 0x7f00], L: [21, 16, 0x1fc000, 6, 0x1fffff], G: [24, 1, 0x1ffff8, 1, 0x3ffffc, 1, 0x7ffffe, 3, 0xffffff, 5, 0xfe0000, 5, 0xfe0fff, 3, 0xffffff, 1, 0x7ffffe, 1, 0x3ffffc, 1, 0x1ffff8], H: [24, 8, 0xfe007f, 6, 0xffffff, 8, 0xfe007f] };
+const DAWN = [[255, 251, 230], [255, 240, 168], [255, 216, 78], [255, 174, 46], [255, 122, 44], [240, 70, 60]], GRAIN = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function title(to, lines) { // the colours of a sunrise, light on the upper and left edges, a side below, and a dark line around it all
+  const CAP = 22, STEP = CAP + 6, EDGE = 2, DROP = 3, wide = (line) => [...line].reduce((n, ch) => n + (ch === ' ' ? 8 : NAME[ch][0] + 4), -4), most = Math.max(...lines.map(wide));
+  const dots = [], ink = to.getContext('2d'), w = to.width = most + 2 * EDGE, h = to.height = (lines.length - 1) * STEP + CAP + 2 * EDGE + DROP, full = new Uint8Array(w * h), on = (x, y) => full[y * w + x];
+  lines.forEach((line, row) => { let x = EDGE + (most - wide(line) >> 1); for (const ch of line) { if (ch === ' ') { x += 8; continue; } const [across, ...runs] = NAME[ch]; let y = EDGE + row * STEP; for (let r = 0; r < runs.length; r += 2) for (let n = 0; n < runs[r]; n++, y++) for (let k = 0; k < across; k++) if (runs[r + 1] >> (across - 1 - k) & 1) { full[y * w + x + k] = 1; dots.push([x + k, y, (y - EDGE) % STEP / (CAP - 1)]); } x += across + 4; } });
+  const fill = (c, x, y, a = 1, b = 1) => { ink.fillStyle = `rgb(${c.map(Math.round)})`; ink.fillRect(x, y, a, b); }, all = (f) => dots.forEach(([x, y, v]) => f(x, y, v)), toward = (c, d, k) => c.map((v, i) => v * (1 - k) + d[i] * k), WHITE = [255, 255, 255];
+  all((x, y) => { fill([11, 6, 32], x - 2, y - 1, 5, 3 + DROP); fill([11, 6, 32], x - 1, y - 2, 3, 5 + DROP); });
+  all((x, y) => fill([138, 31, 74], x, y + 1, 1, DROP)); all((x, y) => { if (!on(x, y + 1) && !on(x, y + 2) && !on(x, y + 3)) fill([74, 16, 56], x, y + DROP); });
+  const top = (x, y) => on(x, y) && !on(x, y - 1);
+  all((x, y, v) => {
+    let c = DAWN[Math.min(5, Math.floor(v ** 0.92 * 5 + (GRAIN[(y & 3) * 4 + (x & 3)] + 0.5) / 16))]; const lit = top(x, y) && (top(x - 1, y) || top(x + 1, y));
+    if (lit) c = WHITE; else { if (!on(x - 1, y)) c = toward(c, WHITE, 0.55); if (!on(x + 1, y)) c = toward(c, [192, 42, 60], 0.2); } if (!on(x, y + 1)) c = toward(c, [168, 32, 63], 0.38); fill(c, x, y);
+  });
 }
 
 // ---- letters of 5 by 7 dots, each row a number of five bits
@@ -114,23 +116,23 @@ each(2, 3, new Float32Array(cubes.flatMap((q) => q.home))); const wordAt = each(
 let W = 0, H = 0, words = null, shape = '';
 function size() {
   const dpr = devicePixelRatio || 1, w = Math.max(1, innerWidth * dpr), h = Math.max(1, innerHeight * dpr), k = Math.max(1, Math.round(Math.min(w, h) / 330)); W = Math.ceil(w / k); H = Math.ceil(h / k); canvas.width = W; canvas.height = H;
-  const tall = innerHeight > innerWidth;
-  for (const at of document.querySelectorAll('.letters')) { // two lines where the sky has room for them, in whole pixels of the screen
-    const two = tall && !at.closest('.more'), room = two ? Math.min(innerWidth * 0.84 / 78, innerHeight * 0.35 / 71) : Math.min(innerWidth * (tall ? 0.88 : 0.6) / 156, innerHeight * 0.165 / 37);
-    title(at, two ? ['First', 'Light'] : ['First Light']); at.style.width = `${at.width * Math.max(1, Math.floor(Math.min(room, 7) * dpr)) / dpr}px`;
+  const tall = innerHeight >= innerWidth;
+  for (const at of document.querySelectorAll('.letters')) { // one line in a wide window and two in an upright one, in whole pixels of the screen
+    const words = tall && at.closest('.more'), room = tall ? Math.min(innerWidth * (words ? 0.6 : 0.86) / 120, innerHeight * (words ? 0.15 : 0.26) / 57) : Math.min(innerWidth * 0.6 / 249, innerHeight * 0.165 / 29);
+    title(at, tall ? ['FIRST', 'LIGHT'] : ['FIRST LIGHT']); at.style.width = `${at.width * Math.max(1, Math.floor(Math.min(room, 7) * dpr)) / dpr}px`;
   }
-  const now = W / H > 1.15 ? 'wide' : 'tall'; if (now === shape) return; shape = now; words = letters(now === 'wide' ? WIDE : TALL);
+  const now = W / H > 1 ? 'wide' : 'tall'; if (now === shape) return; shape = now; words = letters(now === 'wide' ? WIDE : TALL);
   const spots = words.got.sort((a, b) => a[0] - b[0]), data = new Float32Array(MANY * 4), step = MANY / spots.length; spots.forEach((q, i) => data.set([...q, 1], Math.floor(i * step) * 4)); gl.bindBuffer(gl.ARRAY_BUFFER, wordAt); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
 }
 addEventListener('resize', () => { size(); if (!playing) draw(at); });
 
 // ---- the score of the camera: time, angle, distance (in parts of what has to fit), height, where it looks
-const SHOTS = [[0, -0.55, 1.25, 3, -7], [10, -0.3, 1.2, 4, -6], [15, -0.2, 1.12, 3, -2.5], [25, 0.16, 0.98, 2, -2.5], [32, 0.95, 1.1, 9, -3], [39, 0.62, 1.28, 6, -5], [45, 0.42, 1.34, 4.5, -6], [54, 0.3, 1.5, 4, -6.5], [LENGTH, 0.22, 1.9, 5, -8]];
+const SHOTS = [[0, -0.55, 1.25, 3, -7], [10, -0.3, 1.2, 4, -6], [15, -0.2, 1.12, 3, -2.5], [25, 0.16, 1.07, 2, -2.5], [32, 0.95, 1.1, 9, -3], [39, 0.62, 1.28, 6, -5], [45, 0.42, 1.34, 4.5, -6], [54, 0.3, 1.5, 4, -6.5], [LENGTH, 0.22, 1.9, 5, -8]];
 const shot = (t) => { let i = 0; while (i < SHOTS.length - 2 && t > SHOTS[i + 1][0]) i++; const a = SHOTS[i], b = SHOTS[i + 1], k = ease(a[0], b[0], t); return a.map((x, d) => mix(x, b[d], k)); };
 const R = 620, MID = [0, -R - 52, 0], TAN = Math.tan(27 * Math.PI / 180);
 
 function draw(t) {
-  const wide = W / H, turn = wide > 1 ? 0.1 : 0.34, FACE = [-Math.sin(turn), 0, -Math.cos(turn)], tan = wide > 1 ? TAN : TAN * 1.18, [, angle, far, up, look] = shot(t), fitW = Math.max((words.wide / 2) / (tan * wide), (words.high / 2) / tan) + 4, fitS = Math.max(17.5 / (tan * wide), 11 / tan) + 9, D = mix(fitW, fitS, ease(25, 31, t)) * far;
+  const wide = W / H, turn = wide > 1 ? 0.1 : 0.34, FACE = [-Math.sin(turn), 0, -Math.cos(turn)], tan = wide > 1 ? TAN : TAN * 1.18, [, angle, far, up, look] = shot(t), fitW = Math.max((words.wide / 2) / (tan * wide), (words.high / 2 + (wide > 1 ? 0 : 5)) / tan) + 4, fitS = Math.max(17.5 / (tan * wide), 11 / tan) + 9, D = mix(fitW, fitS, ease(25, 31, t)) * far;
   const cam = [Math.sin(angle) * D, up, Math.cos(angle) * D], z = unit(sub(cam, [0, look, 0])), x = unit(cross([0, 1, 0], z)), y = cross(z, x), down = sub(MID, cam), deep = Math.hypot(...down), d = down.map((v) => v / deep);
   // the sun stands so many degrees over the edge of the Earth, at one place of the sky
   const over = t < 38 ? -24 + t * 0.15 : t < 45 ? mix(-18.3, -0.3, ease(37, 45, t)) : t < 46 ? mix(-0.3, 0.7, ease(45, 46, t)) : 0.7 + 10 * ease(45, LENGTH + 4, t), ahead = unit(sub(FACE, d.map((v) => v * dot(FACE, d)))), th = Math.asin(R / deep) + over * Math.PI / 180, sun = d.map((v, i) => v * Math.cos(th) + ahead[i] * Math.sin(th)), dawn = ease(-0.3, 1.1, over), shine = ease(-0.25, 0.35, over) * (1 - 0.25 * ease(50, LENGTH, t));
@@ -139,7 +141,7 @@ function draw(t) {
   const hk = clamp(t / 10), hx = mix(-0.75, 0.25, hk) * tan * wide * 16, hy = mix(0.35, 0.05, hk) * tan * 16, hero = [0, 1, 2].map((i) => cam[i] - z[i] * 16 + x[i] * hx + y[i] * hy);
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.bindVertexArray(vao); gl.useProgram(box.p); u = box.u; gl.uniformMatrix4fv(u.uPV, false, PV); gl.uniform1f(u.uT, t); gl.uniform1f(u.uCount, t < 3.5 ? 0 : MANY * ease(3.5, 12.5, t) ** 2.2); gl.uniform3fv(u.uHero, hero); gl.uniform3fv(u.uSun, sun); gl.uniform3fv(u.uCam, cam); gl.uniform1f(u.uDawn, dawn); gl.uniform1f(u.uLamp, ease(33, 38, t) * (1 - ease(40.5, 42, t)) + ease(46, 50, t) * 0.5); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, MANY); gl.disable(gl.CULL_FACE);
   const ahead2 = -dot(sun, z); if (shine > 0 && ahead2 > 0) { gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR); gl.bindVertexArray(none); gl.useProgram(star.p); gl.uniform2f(star.u.uSize, W, H); gl.uniform2f(star.u.uAt, (dot(sun, x) / ahead2 * px * 0.5 + 0.5) * W, (dot(sun, y) / ahead2 * py * 0.5 + 0.5) * H); gl.uniform1f(star.u.uStar, shine); gl.drawArrays(gl.TRIANGLES, 0, 3); }
-  $('veil').style.opacity = 1 - ease(0, 2, t) + ease(LENGTH - 1.5, LENGTH, t) * 0.55;
+  $('veil').style.opacity = 1 - ease(0, 2, t) + ease(LENGTH - 1.5, LENGTH, t) * 0.25;
 }
 
 // ---- the captions follow the clock of the piece. The cubes spell the line themselves, so the caption says whose it is.
@@ -199,16 +201,17 @@ function go(aloud) {
   screen('piece'); tell(0); frames = slow = last = moved = 0; heard = -1; zero = performance.now(); playing = true; cancelAnimationFrame(next); next = requestAnimationFrame(frame);
 }
 function end(pace, again) { screen('end'); $('pace').textContent = pace; $('pace').hidden = !pace; $('again').textContent = again; $('again').focus(); }
+function first() { home(); [...document.querySelectorAll('#start button')].find((b) => !b.hidden).focus(); } // back to the start, with the keyboard on its first button
 function home() { playing = false; if (sound) sound.stop(); sound = null; step = -1; at = COVER; draw(at); screen('start'); }
 function still(n) { // one of the still pictures, for a visitor who asked their device for less motion
-  if (n < 0) { home(); return $('stills').focus(); }
+  if (n < 0) return first();
   if (n >= STILLS.length) { at = LENGTH - 0.01; draw(at); return end('', 'Back to the start'); }
   step = n; at = STILLS[n]; draw(at); screen('steps'); tell(at); $('count').textContent = `${n + 1} of ${STILLS.length}`;
 }
 const offer = () => { $('calm').hidden = $('stills').hidden = !calm.matches; $('start').className = calm.matches ? 'more' : ''; }; offer(); calm.addEventListener('change', () => { offer(); size(); if (!playing) draw(at); });
-$('loud').onclick = () => go(true); $('quiet').onclick = () => go(false); $('again').onclick = () => (step < 0 ? go(loud) : home());
+$('loud').onclick = () => go(true); $('quiet').onclick = () => go(false); $('again').onclick = () => (step < 0 ? go(loud) : first());
 $('stills').onclick = () => { still(0); $('next').focus(); }; $('next').onclick = () => still(step + 1); $('back').onclick = () => still(step - 1);
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('start').hidden && $('trouble').hidden) home(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('start').hidden && $('trouble').hidden) first(); });
 document.addEventListener('visibilitychange', () => { if (!playing) return; last = moved = 0; if (document.hidden) { hid = performance.now(); if (sound) sound.rest(true); } else { zero += performance.now() - hid; if (sound) sound.rest(false); } });
 size(); home();
 const fixed = location.hash.match(/^#at-(\d+)$/); if (fixed) { at = +fixed[1] / 10; draw(at); screen('piece'); tell(at); } // #at-475 shows the moment at 47.5 seconds

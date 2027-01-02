@@ -70,7 +70,7 @@
 {{end}}
 
 {{/* Who made the boxes on the landing page, in a long form and a short one. */}}
-{{define "credits"}}<p class="makers"><span class="wide">By {{.Maker}}.{{range .With}} {{template "names" .Titles}} with {{.Who}}.{{end}}{{range .Others}} <bdi>{{.Title}}</bdi> by <bdi>{{.By}}</bdi>.{{end}}</span> <span class="slim">By {{.Maker}}{{range .With}}, {{.Many}} of them with {{.Who}}{{end}}.{{with .Rest}} Others by {{template "names" .}}.{{end}}</span></p>{{end}}
+{{define "credits"}}<p class="makers"><span class="wide">By {{.Maker}}.{{range .With}} {{template "names" .Titles}} with {{.Who}}.{{end}}{{range .Others}} <bdi>{{.Title}}</bdi> by <bdi>{{.By}}</bdi>.{{end}}</span> <span class="slim">By {{.Maker}}{{range .With}}, {{.Many}} of them with {{.Who}}{{end}}.{{with .Rest}} More by {{template "names" .}}.{{end}}</span></p>{{end}}
 
 {{define "names"}}{{range $i, $name := .}}{{if $i}}{{if last $i $}} and {{else}}, {{end}}{{end}}<bdi>{{$name}}</bdi>{{end}}{{end}}
 

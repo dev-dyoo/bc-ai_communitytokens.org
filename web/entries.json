@@ -76,6 +76,59 @@
     ]
   },
   {
+    "name": "first-light", "kind": "film", "title": "First Light", "by": "the Economy of Wisdom Foundation",
+    "line": "Watch a minute that your own device draws and plays: small cubes spell a line by an AI and become a space station at sunrise.",
+    "brief": "Watch a sunrise, drawn live.",
+    "address": "https://first-light.app.communitytokens.org/", "verb": "Watch", "pool": true,
+    "on": "One computer wrote its line", "signs": ["mac", "pc"], "think": "One community computer wrote the line. Five answered in our trial.",
+    "side": "#6e1b45", "ink": "#ffe08a",
+    "cover": "/img/showcase/first-light-320.webp", "wide": "/img/showcase/first-light-wide.png",
+    "logo": {"src": "/img/showcase/first-light-logo.webp", "w": 120, "h": 57},
+    "say": "Watch a minute that your device draws: cubes spell an AI’s line and build a space station.",
+    "warn": "It moves a lot and has one bright sunrise. If your device is set to less motion, you can choose still pictures.",
+    "facts": [
+      {"name": "Your part", "text": "Press Play and watch, with sound or without"},
+      {"name": "Length", "text": "One minute"},
+      {"name": "Size", "text": "108 KB for all of it"}
+    ],
+    "scenesName": "Three moments of it",
+    "opens": "Sunrise",
+    "scenes": [
+      {"name": "Cubes", "src": "/img/showcase/first-light-cubes.webp", "w": 640, "h": 180, "frames": 1, "view": "fades", "centre": 320, "narrow": 320, "ground": 170},
+      {"name": "Station", "src": "/img/showcase/first-light-station.webp", "w": 640, "h": 180, "frames": 1, "view": "fades", "centre": 320, "narrow": 300, "ground": 170},
+      {"name": "Sunrise", "src": "/img/showcase/first-light-sunrise.webp", "w": 640, "h": 2880, "frames": 16, "seconds": 4.8, "view": "fades", "centre": 320, "narrow": 380, "ground": 170}
+    ],
+    "walkers": ["/img/showcase/first-light-walker.webp"],
+    "castTitle": "One line from a shared computer",
+    "castLine": "Five community computers answered in our trial on 1 January 2027. One of them wrote the line that the cubes spell.",
+    "stepsTitle": "How the line came to be",
+    "steps": ["Five computers answered", "One of them wrote the line", "The cubes spell it"],
+    "stepsLine": "“A soft stretch, like a slow sunrise.” Tara the Space Red Panda says it, and the AI model inkling-2-mini wrote it on one volunteer’s computer.",
+    "seen": "2027-01-01",
+    "computers": [
+      {"kind": "Mac", "chip": "Apple M4 Pro"},
+      {"kind": "Mac", "chip": "Apple M1"},
+      {"kind": "PC", "chip": "NVIDIA RTX 3090"},
+      {"kind": "PC", "chip": "NVIDIA RTX 5090"},
+      {"kind": "PC", "chip": "AMD Threadripper PRO 9975WX"}
+    ],
+    "back": "Small cubes, one line and the sun",
+    "pictures": [
+      {"src": "/img/showcase/first-light-back-sunrise.webp", "w": 640, "h": 360, "title": "Sunrise", "text": "The sun comes up behind the station.", "alt": "A space station made of small cubes over the Earth, with the sun as a bright star on the edge of it and city lights below"},
+      {"src": "/img/showcase/first-light-back-line.webp", "w": 640, "h": 360, "title": "Line", "text": "The cubes spell what the AI wrote.", "alt": "Large letters made of cubes over the Earth at night: A soft stretch, like a slow sunrise."},
+      {"src": "/img/showcase/first-light-back-station.webp", "w": 640, "h": 360, "title": "Station", "text": "Then the same cubes build a station.", "alt": "Small cubes fly in from the right and finish a space station over the lights of cities at night"}
+    ],
+    "about": [
+      "A film of one minute for a browser. It begins over the night side of the Earth, with city lights below, and ends as the sun comes up behind a station made of 10,578 cubes.",
+      "Your device draws each picture while you watch. The last screen tells how many it drew in a second. The station is a simulation."
+    ],
+    "made": [
+      "Every picture and every note comes from code. The station was built in code too, and then cut into cubes of 35 cm.",
+      "It is the first piece from our work on a world engine.",
+      "Inspired by fr-041: debris. by Farbrausch, 2007. None of its pictures, code or music is used."
+    ]
+  },
+  {
     "name": "box-fighters", "kind": "game", "title": "Box Fighters", "by": "Sev Geraskin",
     "line": "Pick two community computers. Their AI models fight it out.",
     "brief": "You pick two. They fight.",
@@ -397,57 +450,5 @@
     ],
     "about": ["A page with an orb on it, with music and a voice. It listens to you and responds."],
     "made": ["The orb asks the network, and any community computer that is free answers."]
-  },
-  {
-    "name": "first-light", "kind": "film", "title": "First Light", "by": "Economy of Wisdom Foundation",
-    "line": "Watch a minute that your own device draws and plays: small cubes spell a line by an AI and become a space station at sunrise.",
-    "brief": "Watch a sunrise, drawn live.",
-    "address": "https://first-light.app.communitytokens.org/", "verb": "Watch", "pool": true,
-    "on": "One computer wrote its line", "signs": ["mac", "pc"], "think": "One community computer wrote the line. Five answered in our trial.",
-    "side": "#6e1b45", "ink": "#ffe08a",
-    "cover": "/img/showcase/first-light-320.webp", "wide": "/img/showcase/first-light-wide.png",
-    "logo": {"src": "/img/showcase/first-light-logo.webp", "w": 120, "h": 57},
-    "say": "Watch a minute that your own device draws and plays. Small cubes drift over the Earth at night, spell a line by an AI, and become a space station that meets the sunrise.",
-    "warn": "It moves a lot and has one bright sunrise. A device that asks for less motion gets still pictures first.",
-    "facts": [
-      {"name": "Your part", "text": "Press Play and watch, with sound or without"},
-      {"name": "Length", "text": "One minute"},
-      {"name": "Size", "text": "107 KB for all of it"}
-    ],
-    "scenesName": "Three moments of it",
-    "opens": "Sunrise",
-    "scenes": [
-      {"name": "Cubes", "src": "/img/showcase/first-light-cubes.webp", "w": 640, "h": 180, "frames": 1, "view": "fades", "centre": 320, "narrow": 320, "ground": 170},
-      {"name": "Station", "src": "/img/showcase/first-light-station.webp", "w": 640, "h": 180, "frames": 1, "view": "fades", "centre": 320, "narrow": 345, "ground": 170},
-      {"name": "Sunrise", "src": "/img/showcase/first-light-sunrise.webp", "w": 640, "h": 2880, "frames": 16, "seconds": 4.8, "view": "fades", "centre": 320, "narrow": 380, "ground": 170}
-    ],
-    "walkers": ["/img/showcase/first-light-walker.webp"],
-    "castTitle": "One line from a shared computer",
-    "castLine": "Five community computers answered in our trial on 1 January 2027. One of them wrote the line that the cubes spell.",
-    "steps": ["A question for Tara", "A shared computer", "Her line in the film"],
-    "stepsLine": "“A soft stretch, like a slow sunrise.” Tara the Space Red Panda says it, and the AI model inkling-2-mini wrote it.",
-    "seen": "2027-01-01",
-    "computers": [
-      {"kind": "Mac", "chip": "Apple M4 Pro"},
-      {"kind": "Mac", "chip": "Apple M1"},
-      {"kind": "PC", "chip": "NVIDIA RTX 3090"},
-      {"kind": "PC", "chip": "NVIDIA RTX 5090"},
-      {"kind": "PC", "chip": "AMD Threadripper PRO 9975WX"}
-    ],
-    "back": "Small cubes, one line and the sun",
-    "pictures": [
-      {"src": "/img/showcase/first-light-back-sunrise.webp", "w": 640, "h": 360, "title": "Sunrise", "text": "The sun comes up behind the station.", "alt": "A space station made of small cubes over the Earth, with the sun as a bright star on the edge of it and city lights below"},
-      {"src": "/img/showcase/first-light-back-line.webp", "w": 640, "h": 360, "title": "Line", "text": "The cubes spell what the AI wrote.", "alt": "Large letters made of cubes over the Earth at night: A soft stretch, like a slow sunrise."},
-      {"src": "/img/showcase/first-light-back-station.webp", "w": 640, "h": 360, "title": "Station", "text": "Then the same cubes build a station.", "alt": "Small cubes fly in from the right and finish a space station over the lights of cities at night"}
-    ],
-    "about": [
-      "A film of one minute for a browser. It begins over the night side of the Earth, with city lights below, and ends as the sun comes up behind a station made of 10,578 cubes.",
-      "Your device draws each picture while you watch. The last screen tells how many it drew in a second. The station is a simulation."
-    ],
-    "made": [
-      "Every picture and every note comes from code. The station was built in code too, and then cut into cubes of 35 cm.",
-      "It is the first piece from our work on a world engine.",
-      "Inspired by fr-041: debris. by Farbrausch, 2007. None of its pictures, code or music is used."
-    ]
   }
 ]

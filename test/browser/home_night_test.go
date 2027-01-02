@@ -3,7 +3,7 @@ package browser
 // The landing page as the network at night: the taskbar, the wire from the gateway to the hall, the shelf
 // that slides on a phone, the two doors, the widths, the weight, and the page without scripts.
 //
-//	CT_BROWSER=1 go test -v -count=1 -run 'TestHome(Taskbar|Wire|Shelf|Doors|Widths|Weight|Motion|WithoutScript)' ./test/browser/
+//	CT_BROWSER=1 go test -v -count=1 -run 'TestHome(Taskbar|Wire|Shelf|ShowsTheFilm|Doors|Widths|Weight|Motion|WithoutScript)' ./test/browser/
 
 import (
 	"context"
@@ -354,6 +354,37 @@ func TestHomeShelf(t *testing.T) {
 	p.do("a laptop's width", chromedp.EmulateViewport(1280, 900))
 	p.wait("every box in sight", `!document.querySelector(".turn").checkVisibility() && [...document.querySelectorAll(".store .slot")].every((b) => { const r = b.querySelector(".box").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })`, 5*time.Second)
 	p.finish(s)
+}
+
+// TestHomeShowsTheFilm: First Light stands second on the shelf of the landing page, with a box of another maker on it
+// and without one. A laptop shows it in the first row with its cover, and a phone one step along the shelf.
+func TestHomeShowsTheFilm(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startShelves(t)
+	s.gw.ShowcaseEntries = true // so the empty box is there
+	const film = `document.querySelectorAll(".store .slot")[1]`
+	for makers := range 2 {
+		if makers == 1 {
+			putOnShelf(t, s, oddMakers(t)[:1])
+		}
+		for _, vp := range []viewport{{name: "film-1440", width: 1440, height: 900, scale: 1}, {name: "film-390", width: 390, height: 844, scale: 2, mobile: true}} {
+			vp.name = fmt.Sprintf("%s-makers-%d", vp.name, makers)
+			p := newTab(t, vp)
+			openShowcase(p, s.origin+"/")
+			if got := eval[int](p, "boxes of makers", `document.querySelectorAll(".store .slot.guest").length`); got != makers {
+				t.Errorf("%s: %d boxes of other makers, want %d", vp.name, got, makers)
+			}
+			if vp.mobile {
+				p.click(`[data-slide="1"]`)
+			} else {
+				eval[bool](p, "to the shelf", `(`+film+`.scrollIntoView({ block: "center" }), true)`)
+			}
+			p.wait("the film in sight", `(() => { const s = `+film+`, r = s.querySelector(".box").getBoundingClientRect(), i = s.querySelector(".cover img");
+				return s.dataset.entry === "first-light" && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.top < innerHeight && i.complete && i.naturalWidth > 0; })()`, 5*time.Second)
+			p.snap("shelf", "")
+			p.finish(s)
+		}
+	}
 }
 
 // TestHomeDoors: the two forms stand behind doors, of which one at most is open. A door opens by its button,

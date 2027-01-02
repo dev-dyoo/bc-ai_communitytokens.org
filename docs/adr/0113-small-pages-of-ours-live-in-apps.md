@@ -11,7 +11,7 @@ First Light is a film of one minute that a browser draws and plays: one page, on
 and two scripts, about 100 KB as a single file. On 1 January 2027 Sev asked for a pull request
 "to show this World Engine demo", "maybe at our own
 first-light.app.communitytokens.org", and for a preview "world-class like the other ones
-we have". The rulings stand in the plan's ledger (`2027-01-01-first-light-demo`, R1 to R5).
+we have". The rulings stand in the plan's ledger (`2027-01-01-first-light-demo`, R1 to R7).
 
 The seven games and apps on the Showcase live in repositories of their own. Most of them
 ask a model while they run, so they have a server with a key. First Light asks nobody while
@@ -39,6 +39,12 @@ read every page as part of the site: the frame, the fonts, the sizes of the word
   on" and "Who thinks", its page says "Made with" and "Who helped". The entry names kinds of
   computers and no volunteer's box. The film thanks the five computers of the trial by name,
   which Sev allowed on 1 January 2027.
+- **First Light stands second of ours, behind Vancouver Pixels.** It first stood last, where
+  the landing page left it out on most days. Sev asked for it further forward on 1 January
+  2027, so that the front page shows it.
+- **Its page says of the trial what we know:** five computers answered, and an AI model on
+  one of them wrote the line. The entry has a heading of its own for that (`stepsTitle`),
+  where an app says "One question, one answer".
 - **The order of a release:** the page is deployed first, with Sev's yes. Then the pull
   request is merged, and then the gateways are deployed. So the box leads to a page that is
   there. To take an app down, the gateways go first and the page last.
@@ -57,8 +63,9 @@ read every page as part of the site: the frame, the fonts, the sizes of the word
   script may stop `apps/first-light/art/draw.py`, which says which line it misses. It needs
   Chrome, which draws without the graphics card there, so that each run gives the same files.
 - With eight entries of ours the landing page has more boxes than two full rows hold. Its
-  rule of full rows (`web/home_page.go`) leaves out the last of ours, which is First Light on most
-  days. The button under the shelf counts it among the "more creations".
+  rule of full rows (`web/home_page.go`) leaves out the last of ours: Wisdom Orb where the
+  empty box stands alone, and Project Picket too beside one box of another maker. The button
+  under the shelf counts them among the "more creations".
 - Another stack on AWS has to be kept.
 
 ## Options turned down
