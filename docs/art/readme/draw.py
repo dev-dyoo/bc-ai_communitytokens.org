@@ -123,6 +123,7 @@ LINES = {  # the words beside each box, in lines that fit
     "bear-bunny-lizard": ["Watch a story", "that does not end."],
     "project-picket": ["You command.", "AI flies the drones."],
     "wisdom-orb": ["Talk, and it listens."],
+    "first-light": ["Watch a sunrise,", "drawn live."],
 }
 ENTRIES = {e["name"]: e for e in json.loads((ROOT / "web/entries.json").read_text())}
 GAMES = {n: (ENTRIES[n]["title"], ENTRIES[n]["side"], lines) for n, lines in LINES.items()}  # title and colour as on the site
@@ -166,8 +167,8 @@ def frame(shot, name, title, side, lines):
 
 def shelf(out, shots):
     for name, (title, side, lines) in GAMES.items():
-        if name == "vancouver-pixels":
-            continue  # it is the film
+        if name in ("vancouver-pixels", "first-light"):
+            continue  # the film below, and the window that apps/first-light/art/draw.py writes
         shot = Image.open(shots / f"{name}.png").convert("RGB")
         save(frame(shot, name, title, side, lines), out / f"{name}.webp", 1, quality=78)
     film(out, shots / "vancouver-pixels")
@@ -193,7 +194,7 @@ def film(out, shots, width=748):
 
 
 def profile(out, shots):
-    """The banner, two games in their windows, and the seven boxes, for the profile page of somebody who makes them."""
+    """The banner, two games in their windows, and all the boxes, for the profile page of somebody who makes them."""
     banner(out)
     film(out, shots / "vancouver-pixels", 560)
     title, side, lines = GAMES["battlehorn"]

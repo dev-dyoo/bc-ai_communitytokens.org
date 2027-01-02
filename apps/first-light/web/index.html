@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<title>First Light</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Watch one minute that your own device draws and plays: small cubes spell a line by an AI, become a space station and meet the sunrise.">
+<meta name="theme-color" content="#02030a">
+<link rel="canonical" href="https://first-light.app.communitytokens.org/">
+<meta property="og:title" content="First Light">
+<meta property="og:description" content="Watch one minute that your own device draws and plays: small cubes spell a line by an AI, become a space station and meet the sunrise.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://first-light.app.communitytokens.org/">
+<meta property="og:site_name" content="Community Tokens">
+<meta property="og:image" content="https://first-light.app.communitytokens.org/preview.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Pixel art: a space station over the night side of the Earth as the sun comes up behind it, with the name First Light in large letters">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="first-light.css">
+</head>
+<body class="start">
+<canvas id="c" role="img" aria-label="Small cubes over the Earth become words, then a space station at sunrise"></canvas>
+<img id="still" alt="" hidden>
+<div id="words" aria-live="polite" hidden><span id="line" class="unseen"></span><b id="who"></b> <span id="by"></span></div>
+<p id="note" hidden>The station is a simulation. The quoted words are by an AI model.</p>
+<div id="veil"></div>
+<section id="start" hidden>
+<h1><span class="unseen">First Light</span><canvas class="letters" aria-hidden="true"></canvas></h1>
+<div class="foot">
+<p>One minute, drawn and played live by your device.</p>
+<p id="calm" hidden>This piece moves a lot and has one bright sunrise.</p>
+<div class="row"><button id="stills" type="button" hidden>See it as still pictures</button><button id="loud" type="button">Play with sound</button><button id="quiet" type="button">Play without sound</button></div>
+</div>
+</section>
+<section id="end" class="more" hidden>
+<h1><span class="unseen">First Light</span><canvas class="letters" aria-hidden="true"></canvas></h1>
+<div class="foot">
+<p><b>By the Economy of Wisdom Foundation.</b></p>
+<p>Inspired by fr-041: debris. by Farbrausch, 2007. None of its pictures, code or music is used here.</p>
+<p id="pace"></p>
+<div class="row"><button id="again" type="button">Play again</button>
+<a class="download" href="/first-light.html" download>Download it (108 KB)</a>
+<a href="https://communitytokens.org/showcase/first-light">More at Community Tokens</a></div>
+</div>
+</section>
+<nav id="steps" aria-label="Still pictures" hidden><button id="back" type="button">Back</button><span id="count" role="status"></span><button id="next" type="button">Next</button></nav>
+<section id="trouble" hidden>
+<p>This device could not start the 3D picture (WebGL 2).</p>
+<div class="row"><button id="retry" type="button" hidden>Try again</button><a href="https://communitytokens.org/showcase/first-light">More at Community Tokens</a></div>
+</section>
+<noscript><img class="behind" src="still.webp" alt="A space station over the Earth at sunrise"><p class="bare">First Light is drawn by a script, and this browser has scripts turned off.</p></noscript>
+<script src="station.js"></script>
+<script src="first-light.js"></script>
+</body>
+</html>

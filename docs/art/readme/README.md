@@ -29,6 +29,7 @@ repository, and the finished pictures are in `docs/img/`. The buttons of the gam
 | `bear-bunny-lizard.png` | The three friends and a robot before a castle | The scene that was on, with the request for the next one held back |
 | `project-picket.png` | Four drones, a tank, soldiers and a blast | A quick battle, with the calls to AI models held back, so the drones flew by the game's own rules |
 | `wisdom-orb.png` | The orb after its button was pressed | A silent microphone, and the calls to AI models held back |
+| `first-light.png` | The station at sunrise | `apps/first-light/art/draw.py` takes it from the film and writes `docs/img/first-light.webp` itself, so SHOTS needs no such file |
 
 The calls were held back so that a picture costs a volunteer's computer no work.
 

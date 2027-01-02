@@ -17,7 +17,7 @@
     <a class="btn go soft" href="{{.Address}}" target="_blank" rel="noopener noreferrer"><img src="/img/showcase/icon-play-lime.svg" width="18" height="18" alt="">{{.Verb}}<span class="visually-hidden"> {{.Title}}, opens in a new tab</span></a>
     <p><span class="wide">{{.Line}}</span><span class="slim">{{or .Brief .Line}}</span>{{if .Pool}}<span class="visually-hidden">{{range .StripWords}} {{.}}{{end}}.</span>{{end}}</p>
     {{- with .Note}}<p class="heed">{{.}}</p>{{end}}
-    {{- with .On}}<p class="on">{{with $.Signs}}<i class="pc sign-{{index . 0}} lit" aria-hidden="true"></i>{{end}}<span><span class="visually-hidden">Thinks on: </span>{{.}}</span></p>{{end}}
+    {{- with .On}}<p class="on">{{with $.Signs}}<i class="pc sign-{{index . 0}} lit" aria-hidden="true"></i>{{end}}<span><span class="visually-hidden">{{$.Category.Helped}}: </span>{{.}}</span></p>{{end}}
   </div>
 </li>
 {{end}}
@@ -70,7 +70,7 @@
 {{end}}
 
 {{/* Who made the boxes on the landing page, in a long form and a short one. */}}
-{{define "credits"}}<p class="makers"><span class="wide">By {{.Maker}}.{{range .With}} {{template "names" .Titles}} with {{.Who}}.{{end}}{{range .Others}} <bdi>{{.Title}}</bdi> by <bdi>{{.By}}</bdi>.{{end}}</span> <span class="slim">By {{.Maker}}{{range .With}}, {{.Many}} of them with {{.Who}}{{end}}.{{with .Rest}} Others by {{template "names" .}}.{{end}}</span></p>{{end}}
+{{define "credits"}}<p class="makers"><span class="wide">By {{.Maker}}.{{range .With}} {{template "names" .Titles}} with {{.Who}}.{{end}}{{range .Others}} <bdi>{{.Title}}</bdi> by <bdi>{{.By}}</bdi>.{{end}}</span> <span class="slim">By {{.Maker}}{{range .With}}, {{.Many}} of them with {{.Who}}{{end}}.{{with .Rest}} More by {{template "names" .}}.{{end}}</span></p>{{end}}
 
 {{define "names"}}{{range $i, $name := .}}{{if $i}}{{if last $i $}} and {{else}}, {{end}}{{end}}<bdi>{{$name}}</bdi>{{end}}{{end}}
 

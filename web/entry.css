@@ -54,6 +54,10 @@
   background: #03040f;
 }
 
+[data-entry="first-light"] .stage {
+  background: #000;
+}
+
 /* A scene in its own pixels, --s of the page's to one. --centre is the column to keep in view and --ground
    the row that figures stand on. */
 .reel {

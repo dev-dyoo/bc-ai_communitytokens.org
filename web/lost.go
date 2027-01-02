@@ -22,7 +22,7 @@ const lostPath = "/404"
 // The kinds of place that a wrong address may have meant.
 const (
 	NearPage     = "page"
-	NearGame     = "game" // or an app of the showcase
+	NearGame     = "game" // or anything else on the showcase
 	NearComputer = "computer"
 )
 

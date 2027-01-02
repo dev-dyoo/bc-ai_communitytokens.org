@@ -3,7 +3,7 @@ package browser
 // The landing page as the network at night: the taskbar, the wire from the gateway to the hall, the shelf
 // that slides on a phone, the two doors, the widths, the weight, and the page without scripts.
 //
-//	CT_BROWSER=1 go test -v -count=1 -run 'TestHome(Taskbar|Wire|Shelf|Doors|Widths|Weight|Motion|WithoutScript)' ./test/browser/
+//	CT_BROWSER=1 go test -v -count=1 -run 'TestHome(Taskbar|Wire|Shelf|ShowsTheFilm|Doors|Widths|Weight|Motion|WithoutScript)' ./test/browser/
 
 import (
 	"context"
@@ -333,7 +333,7 @@ func TestHomeShelf(t *testing.T) {
 	p := newTab(t, viewport{name: "shelf-390", width: 390, height: 844, scale: 1, mobile: true})
 	openShowcase(p, s.origin+"/")
 	const at = `document.querySelector("#shelf-at").textContent + "|" + [...document.querySelectorAll("[data-slide]")].map((b) => b.disabled).join()`
-	n := len(web.Entries())
+	n := len(web.Entries()) - 1 // the last of ours makes room for the empty box
 	want := func(k int) string { return fmt.Sprintf("%d of %d|%v,false", k, n, k == 1) }
 	p.wait("the first box", at+` === "`+want(1)+`"`, 5*time.Second)
 	for k := 2; k <= 4; k++ {
@@ -354,6 +354,37 @@ func TestHomeShelf(t *testing.T) {
 	p.do("a laptop's width", chromedp.EmulateViewport(1280, 900))
 	p.wait("every box in sight", `!document.querySelector(".turn").checkVisibility() && [...document.querySelectorAll(".store .slot")].every((b) => { const r = b.querySelector(".box").getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })`, 5*time.Second)
 	p.finish(s)
+}
+
+// TestHomeShowsTheFilm: First Light stands second on the shelf of the landing page, with a box of another maker on it
+// and without one. A laptop shows it in the first row with its cover, and a phone one step along the shelf.
+func TestHomeShowsTheFilm(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startShelves(t)
+	s.gw.ShowcaseEntries = true // so the empty box is there
+	const film = `document.querySelectorAll(".store .slot")[1]`
+	for makers := range 2 {
+		if makers == 1 {
+			putOnShelf(t, s, oddMakers(t)[:1])
+		}
+		for _, vp := range []viewport{{name: "film-1440", width: 1440, height: 900, scale: 1}, {name: "film-390", width: 390, height: 844, scale: 2, mobile: true}} {
+			vp.name = fmt.Sprintf("%s-makers-%d", vp.name, makers)
+			p := newTab(t, vp)
+			openShowcase(p, s.origin+"/")
+			if got := eval[int](p, "boxes of makers", `document.querySelectorAll(".store .slot.guest").length`); got != makers {
+				t.Errorf("%s: %d boxes of other makers, want %d", vp.name, got, makers)
+			}
+			if vp.mobile {
+				p.click(`[data-slide="1"]`)
+			} else {
+				eval[bool](p, "to the shelf", `(`+film+`.scrollIntoView({ block: "center" }), true)`)
+			}
+			p.wait("the film in sight", `(() => { const s = `+film+`, r = s.querySelector(".box").getBoundingClientRect(), i = s.querySelector(".cover img");
+				return s.dataset.entry === "first-light" && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.top < innerHeight && i.complete && i.naturalWidth > 0; })()`, 5*time.Second)
+			p.snap("shelf", "")
+			p.finish(s)
+		}
+	}
 }
 
 // TestHomeDoors: the two forms stand behind doors, of which one at most is open. A door opens by its button,
@@ -551,7 +582,7 @@ func TestHomeWithoutScript(t *testing.T) {
 			hrefs := eval[[]string](p, "the links on show", `[...document.querySelectorAll("a[href]")].filter((a) => a.checkVisibility()).flatMap((a) => [a.getAttribute("href"), a.getAttribute("href").replace(/^\/#/, "#")])`)
 			want := []string{"/messenger", "/dashboard", "#share-your-computer", "#get-an-api-key", "#join-the-community", "/dashboard#activity-window", "/dashboard#usage-ledger", "/showcase", "/showcase#add", "/leaderboard",
 				"/security", "/faq", "/browser-node", "https://github.com/economyofwisdom/communitytokens.org", "https://economyofwisdom.org/compute-community-centre/", "https://bc-ai.ca/", "/hero", "/badges", "#how-it-works"}
-			for _, e := range web.Entries() {
+			for _, e := range web.Entries()[:7] { // the last of ours makes room for the empty box
 				want = append(want, "/showcase/"+e.Name, e.Address)
 			}
 			for _, href := range want {
