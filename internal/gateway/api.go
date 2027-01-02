@@ -48,9 +48,10 @@ const (
 	maxEventLimit      = 200
 	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
 	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
-	ledgerTTL          = 2 * time.Second // the whole ledger is added up at most once in this time
+	ledgerTTL          = 2 * time.Second // the ledger's totals are read at most once in this time
 
 	settingKeysPaused     = "keys_paused"           // "1" while admin pause-keys is on
+	settingRequireVouch   = "require_vouch"         // "1" while admin require-vouch is on (Proxy.vouchRequired)
 	settingToolsPaused    = "tools_paused"          // "1" while admin pause-tools is on
 	settingKeyRate        = "key_rate"              // keys per address per hour, set by admin key-rate
 	settingMaxTokens      = "max_tokens"            // the answer cap, set by admin max-tokens (Proxy.maxTokens)
@@ -65,6 +66,8 @@ const (
 	settingServedName     = "served_gateway_name"   // serve's --gateway-name, "" when it has none, recorded beside the site's URL (Gateway.RecordSite)
 	settingAnalyticsID    = "analytics_id"          // the Google Analytics Measurement ID, set by admin analytics-id (Gateway.analyticsIDNow)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
+	settingPageRoom       = "showcase_page_mib"     // the MiB that one publisher's showcase pages may hold, set by admin showcase-page-room (showcaseRoom)
+	settingPageRoomAll    = "showcase_pages_mib"    // and those of the whole gateway
 )
 
 // Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
@@ -155,11 +158,13 @@ type Gateway struct {
 	held              heldBytes          // the bytes of bodies and showcase pages in memory (hardening.go)
 	pages             sharedPages        // the showcase pages that somebody reads (shared_pages.go)
 	pieceWait         time.Duration      // how long a caller may take for a piece of a file or a page; tests shorten it
-	wholeLedger       ledgerSums         // sums over the whole ledger, for whoever asks without a key
+	packedAnswers     packedShelf        // the answers that went out under gzip last (packed_answers.go)
+	wholeLedger       ledgerSums         // the ledger's totals, for whoever asks without a key
 	bodyGrace         time.Duration      // how long a body may take before its size counts; tests shorten it
 	ipRateMu          sync.Mutex         // held while the ip-rate setting is read
 	ipRateAt          time.Time          // when it was last read
 	ipRateSet         atomic.Int64       // the calls a minute that an address has
+	disk              diskWatch          // the space left on the database's volume (disk_reserve.go)
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -192,6 +197,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		held:              heldBytes{most: heldMost},
 		bodyGrace:         bodyGrace,
 		pieceWait:         pieceWait,
+		disk:              diskWatch{read: h.st.Disk},
 	}
 	g.ipRateSet.Store(DefaultIPRatePerMinute)
 	h.checkBadges = g.checkBadges
@@ -206,8 +212,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/enroll/token", g.enrollToken)
 	m.HandleFunc("POST "+inviteRequestsPath, g.requestInvite)
 	m.HandleFunc("POST /api/keys", g.issueKey)
-	m.HandleFunc("GET /api/boxes", g.listCards)
-	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
+	m.HandleFunc("GET /api/boxes", g.packs(g.listCards))
+	m.HandleFunc("GET /api/boxes/{name}", g.packs(g.getCard))
 	m.HandleFunc("GET /api/boxes/{name}/recommendations", g.boxRecommendations)
 	m.HandleFunc("GET /api/boxes/{name}/performance", g.boxPerformance)
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
@@ -220,15 +226,15 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("PUT /api/presence", g.renewPresence)
 	m.HandleFunc("DELETE /api/presence", g.stopPresence)
 	m.HandleFunc("GET /api/pool/order", g.poolOrder)
-	m.HandleFunc("GET /api/ledger", g.ledger)
-	m.HandleFunc("GET /api/stats", g.serveStats)
+	m.HandleFunc("GET /api/ledger", g.packs(g.ledger))
+	m.HandleFunc("GET /api/stats", g.packs(g.serveStats))
 	m.HandleFunc("GET /api/banter", g.getBanter)
 	m.HandleFunc("POST /api/banter", g.postBanter)
-	m.HandleFunc("GET /api/showcase", g.listShowcase)
+	m.HandleFunc("GET /api/showcase", g.packs(g.listShowcase))
 	m.HandleFunc("POST /api/showcase", g.postShowcase)
 	m.HandleFunc("GET /api/showcase/{id}/preview", g.previewShowcase)
 	m.HandleFunc("GET /api/showcase/{id}/download", g.downloadShowcase)
-	m.HandleFunc("GET /api/showcase/entries", g.listEntries)
+	m.HandleFunc("GET /api/showcase/entries", g.packs(g.listEntries))
 	m.HandleFunc("POST /api/showcase/entries", g.sendEntry)
 	m.HandleFunc("PUT /api/showcase/entries/{name}", g.sendEntry)
 	m.HandleFunc("DELETE /api/showcase/entries/{name}", g.removeEntry)
@@ -243,17 +249,17 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/browser-nodes/{id}/v1/models", g.listBrowserNodeModels)
 	m.HandleFunc("POST /api/browser-nodes/{id}/v1/chat/completions", g.proxyBrowserNodeChat)
 	m.Handle("/mcp", g.newMCPHandler())
-	m.HandleFunc("GET /api/activity", g.activity)
-	m.HandleFunc("GET /api/badges", g.badgeLibrary)
+	m.HandleFunc("GET /api/activity", g.packs(g.activity))
+	m.HandleFunc("GET /api/badges", g.packs(g.badgeLibrary))
 	m.HandleFunc("GET /api/stickers", g.stickerLibrary)
-	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
-	m.HandleFunc("GET /api/heroes", g.serveHeroes)
+	m.HandleFunc("GET /api/leaderboard", g.packs(g.serveLeaderboard))
+	m.HandleFunc("GET /api/heroes", g.packs(g.serveHeroes))
 	m.HandleFunc("GET /api/vouches", g.getVouches)
 	m.HandleFunc("GET /api/vouches/mine", g.myVouches)
 	m.HandleFunc("POST /api/vouches", g.addVouch)
 	m.HandleFunc("POST /api/vouches/revoke", g.revokeVouch)
 	m.HandleFunc("GET /api/site", g.siteInfo)
-	m.HandleFunc("GET /api/constellation", g.listConstellation)
+	m.HandleFunc("GET /api/constellation", g.packs(g.listConstellation))
 	m.HandleFunc("POST /api/constellation/enroll", g.enrollConstellation)
 	m.HandleFunc("POST /api/constellation/heartbeat", g.heartbeatConstellation)
 	m.HandleFunc("POST /api/constellation/leave", g.leaveConstellation)
@@ -1302,7 +1308,7 @@ type ledgerRowView struct {
 	EquivalentTokens *int      `json:"equivalent_tokens,omitempty"`
 }
 
-// ledgerSums holds what adding up the whole ledger gave, for the answers that need no key: each sum is read at most
+// ledgerSums holds the ledger's totals, for the answers that need no key: each is read at most
 // once in ledgerTTL, however many ask. Whoever comes during a read waits for it.
 type ledgerSums struct {
 	totals, withTest, day lately[[]store.Totals]

@@ -86,6 +86,7 @@ type Entry struct {
 	CastTitle, CastLine string
 	Cast                []Group
 	Steps               []string // the way of the words, for an app without a cast
+	StepsTitle          string   // the heading over Steps, where "One question, one answer" is untrue
 	StepsLine           string
 	Floor               string // the scenery behind the figures
 	Back                string // the heading on the back of the box

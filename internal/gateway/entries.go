@@ -216,7 +216,7 @@ func (g *Gateway) sendEntry(w http.ResponseWriter, r *http.Request) {
 	}
 	sctx := context.WithoutCancel(r.Context())
 	k, ok := g.authEntryKey(sctx, w, r) // before the body is read
-	if !ok {
+	if !ok || !g.diskHasRoom(w, "no new entry") {
 		return
 	}
 	// The deadline is on the connection, so it is wall-clock time, never g.now. It stays until the
@@ -463,6 +463,16 @@ func logEntry(revision, state string) { log.Printf("showcase entry %s: %s", revi
 // ago, now and once a day until the hub closes. It runs without ShowcaseEntries too, for a gateway
 // that took entries once.
 func (g *Gateway) StartEntryPrune(ctx context.Context) {
+	g.startRepeating(ctx, entryPruneEvery, func(ctx context.Context) {
+		if err := g.st.PruneShowcaseEntries(ctx, g.now().Add(-entryTextKept)); err != nil {
+			g.hub.logf("showcase entries: %v; the old text stays until tomorrow", err)
+		}
+	})
+}
+
+// startRepeating calls do now and once each every, in the background, until the hub closes. ctx gives its
+// values and none of its cancellation.
+func (g *Gateway) startRepeating(ctx context.Context, every time.Duration, do func(context.Context)) {
 	if !g.hub.conns.enter() {
 		return
 	}
@@ -470,13 +480,11 @@ func (g *Gateway) StartEntryPrune(ctx context.Context) {
 	go func() {
 		defer g.hub.conns.wg.Done()
 		for {
-			if err := g.st.PruneShowcaseEntries(ctx, g.now().Add(-entryTextKept)); err != nil {
-				g.hub.logf("showcase entries: %v; the old text stays until tomorrow", err)
-			}
+			do(ctx)
 			select {
 			case <-g.hub.quit:
 				return
-			case <-g.hub.After(entryPruneEvery):
+			case <-g.hub.After(every):
 			}
 		}
 	}()

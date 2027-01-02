@@ -8,6 +8,9 @@ import "errors"
 // and Windows.
 func lockRun(string, string, string) (func(), lockHeld, error) { return func() {}, lockHeld{}, nil }
 
+// lockUpdate takes no lock where neither flock nor LockFileEx is used.
+func lockUpdate(string) (func(), error) { return func() {}, nil }
+
 func lockHolder(string) (lockHeld, bool, error) {
 	return lockHeld{}, false, errors.New("lock inspection is unsupported on this operating system")
 }

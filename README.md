@@ -24,7 +24,7 @@
 
 ## Running on community computers
 
-AI models on computers that people share think for all seven. Press a picture to play or watch.
+AI models on computers that people share think for the games and for Wisdom Orb, and one of them wrote a line of the film First Light. Press a picture to play or watch.
 
 <p align="center">
   <a href="https://vancouver-pixels.app.communitytokens.org/"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/vancouver-pixels.webp"><img src="docs/img/vancouver-pixels-film.webp" width="824" alt="Vancouver Pixels: follow AI characters through a living city. Short scenes from the running game at sunset: a bunny paints a rainbow in the street beside a dragon, a slime and a robot dance, a door sings, and a knight stops at a crossing while cars and people go by."></picture></a>
@@ -37,9 +37,10 @@ AI models on computers that people share think for all seven. Press a picture to
   <a href="https://adventure.app.communitytokens.org/"><img src="docs/img/bear-bunny-lizard.webp" width="410" alt="Bear, Bunny &amp; Lizard: watch a story that does not end. The three friends meet a robot before a castle at sunset, and the bear wants to trick its hiccups away with a squeaky kazoo."></a>
   <a href="https://dronecommander.app.communitytokens.org/"><img src="docs/img/project-picket.webp" width="410" alt="Project Picket: you command, and AI flies the drones. Four blue drones fly over a dark field towards a red tank and soldiers, beside a bright blast."></a>
   <a href="https://wisdomorb.app.communitytokens.org/"><img src="docs/img/wisdom-orb.webp" width="410" alt="Wisdom Orb: talk, and it listens. A blue glass orb floats among stars."></a>
+  <a href="https://first-light.app.communitytokens.org/"><img src="docs/img/first-light.webp" width="410" alt="First Light: watch a sunrise, drawn live. A space station made of small cubes floats over the Earth, with the sun as a bright star behind it and city lights below."></a>
 </p>
 
-<p align="center"><sub>Pictures from the running games, 29 December 2026. The two cities are drawn from open data: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, <a href="https://opendata.vancouver.ca/pages/licence/">Open Government Licence – Vancouver</a>, <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a>. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</sub></p>
+<p align="center"><sub>Pictures from the running games, 29 December 2026, and from First Light, 1 January 2027. The two cities are drawn from open data: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, <a href="https://opendata.vancouver.ca/pages/licence/">Open Government Licence – Vancouver</a>, <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a>. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</sub></p>
 
 Books and pictures stand on the shelves too. **[See the whole Showcase](https://communitytokens.org/showcase)**, or [put your own work there](https://communitytokens.org/showcase#add).
 

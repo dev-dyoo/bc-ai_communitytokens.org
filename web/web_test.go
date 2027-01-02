@@ -122,6 +122,7 @@ var links = map[string]bool{
 	"https://solnechnogorsk-pixels.app.communitytokens.org/":                         true,
 	"https://dronecommander.app.communitytokens.org/":                                true,
 	"https://wisdomorb.app.communitytokens.org/":                                     true,
+	"https://first-light.app.communitytokens.org/":                                   true,
 	"https://www.openstreetmap.org/copyright":                                        true, // the credits for the open data that the two cities are drawn from
 	"https://opendata.vancouver.ca/pages/licence/":                                   true,
 	"https://registry.opendata.aws/terrain-tiles/":                                   true,

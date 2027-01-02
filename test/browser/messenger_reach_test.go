@@ -23,6 +23,7 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 	"github.com/past5/communitytokens.org/internal/agent"
+	"github.com/past5/communitytokens.org/internal/gateway"
 )
 
 // runOneBox enrolls one computer on s and runs it until the test ends.
@@ -264,6 +265,7 @@ func retold(from, to string) func(http.Handler) http.Handler {
 				h.ServeHTTP(w, r)
 				return
 			}
+			r.Header.Del("Accept-Encoding") // a packed answer does not hold the words that this looks for
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, r)
 			for k, v := range rec.Header() {
@@ -448,5 +450,22 @@ func TestMessengerReachAdvanced(t *testing.T) {
 	p.wait("the advanced buttons", "!document.querySelector('#compose-advanced').hidden", 5*time.Second)
 	p.snap("advanced", "")
 	p.reach("with the advanced buttons", "#image-pick", "#mode-image", "#send", "#advanced-toggle", "#message", ".task .start")
+	p.finish()
+}
+
+// TestMessengerReachRequireVouch (#241): while admin require-vouch is on, a visitor with the start's key reads in the chat
+// that the gateway takes vouched keys for now, and how to get a vouch.
+func TestMessengerReachRequireVouch(t *testing.T) {
+	skipWithoutBrowser(t)
+	s, p := startAnsweringSite(t, chatViewport{name: "reach-require-vouch", width: 360, height: 640, scale: 2, mobile: true})
+	if err := gateway.Admin(t.Context(), s.st, []string{"require-vouch", "on"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	pause(t.Context(), 2*time.Second) // the gateway reads the switch again
+	p.startKeyed(s)
+	p.expect("/v1/chat/completions", http.StatusForbidden)
+	p.send("Hello there", false)
+	p.wait("the refusal", `/: This gateway takes vouched keys and box owners only for now\. Share your key's label, [a-z2-7]{6}, with someone who runs a box and ask them to vouch for it\./.test(document.body.innerText)`, 15*time.Second)
+	p.snap("refused", "")
 	p.finish()
 }

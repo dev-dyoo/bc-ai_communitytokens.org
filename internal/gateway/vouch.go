@@ -330,8 +330,72 @@ func (g *Gateway) getVouches(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// keyTrust is how far a key is trusted by the vouch gates: the vouched-only proxy, the unified
-// route, browser nodes, the showcase and the tool permission chain.
+// callerAccess decides which shared computers one caller may use, for one request. Every route that
+// sends a call to a box or a browser tab, or tells a key which ones it can call, asks mayCall, so
+// admin require-vouch holds on all of them. It reads the switch and the key's trust at most once.
+type callerAccess struct {
+	p     *Proxy
+	key   store.Key
+	asked bool // everyone is read
+	// everyone says that admin require-vouch is on, so that every computer takes vouched keys and
+	// box owners only.
+	everyone bool
+	checked  bool // trust is read
+	trust    keyTrust
+}
+
+func (p *Proxy) accessOf(key store.Key) *callerAccess { return &callerAccess{p: p, key: key} }
+
+// mayCall reports whether the caller may call box, whose producer declared vouchedOnly; box is ""
+// for a browser tab. A computer that takes vouched keys only is open to its own owner and to any key
+// that keyTrustOf trusts. An error leaves the question open, and the caller refuses the call.
+func (ca *callerAccess) mayCall(ctx context.Context, box string, vouchedOnly bool) (bool, error) {
+	if !ca.asked {
+		on, err := ca.p.vouchRequired(ctx)
+		if err != nil {
+			return false, err
+		}
+		ca.everyone, ca.asked = on, true
+	}
+	if !vouchedOnly && !ca.everyone || box != "" && ca.key.OwnerBox == box {
+		return true, nil
+	}
+	if !ca.checked {
+		trust, err := keyTrustOf(ctx, ca.p.st, ca.key)
+		if err != nil {
+			return false, err
+		}
+		ca.trust, ca.checked = trust, true
+	}
+	return ca.trust != trustNone, nil
+}
+
+// refusal is the 403 for a caller that mayCall turned away. While admin require-vouch is on it
+// speaks of the gateway, since another box would refuse the key too.
+func (ca *callerAccess) refusal() string {
+	if ca.everyone {
+		return "This gateway takes vouched keys and box owners only for now. " + askForVouch(ca.key.Label)
+	}
+	return notVouched(ca.key.Label)
+}
+
+// notVouched is the 403 a vouched-only box gives a caller without a vouch.
+func notVouched(label string) string {
+	return "This box takes vouched keys and box owners only. " + askForVouch(label)
+}
+
+// askForVouch says how to get vouched. It names the caller's key label, which the ledger shows
+// anyway; the key never comes back.
+func askForVouch(label string) string {
+	share := "Share your key's label"
+	if label != "" {
+		share += ", " + label + ","
+	}
+	return share + " with someone who runs a box and ask them to vouch for it."
+}
+
+// keyTrust is how far a key is trusted by the vouch gates: the boxes and browser tabs that take
+// vouched keys only (callerAccess), sharing a tab, the showcase and the tool permission chain.
 type keyTrust int
 
 const (

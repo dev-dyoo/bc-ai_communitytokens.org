@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed
+Proposed. Amended 2026-12-31 on Sev's word: the nightly's soak runs in five
+parts, its budget is 600 seconds, and the settings check moved from the
+nightly to an owner's laptop (#308).
 
 ## Context
 
@@ -32,7 +34,9 @@ holds the rulings made while building them.
   stages by name. With no argument it installs the pinned tools one at a time,
   then runs the default stages in parallel: fmt, hygiene, lint, types, test,
   secrets and vulns. The `budget` stage times a warm run and fails above 60
-  seconds, and the nightly workflow's `budget` job runs it every night. The
+  seconds, and the nightly workflow's `budget` job runs it every night with
+  600 seconds on GitHub's slower runner. That figure was 120 until the
+  gateway's tests grew from 280 on 18 December 2026 to 818 on the 31st. The
   stage stays out of `ci-status`: a timing on a shared runner, slower than
   the laptop the budget is set for, would refuse a commit for good.
 - Every tool is pinned by version and SHA-256 in `scripts/tools.lock`
@@ -66,7 +70,10 @@ holds the rulings made while building them.
   skipped `selftest` as success only when no gate file changed. A pull
   request shows the checks of its head commit. The nightly workflow runs
   soak, fuzz, vulns-binary, secrets-history, selftest, budget and a read-only
-  smoke of the live site, and opens or updates an issue when smoke fails.
+  smoke of the live site, and opens or updates an issue when smoke fails. The
+  soak's 20 rounds run in five parallel jobs of 4. An owner compares the
+  repository's settings on a laptop each week, since a workflow's token can
+  read none of them (`docs/repo-settings.md`).
 - Reviewer rules stay off: the repo has no required reviewers, CODEOWNERS or
   approval rules.
 - While the organization is on the Free plan, the release is the gate:

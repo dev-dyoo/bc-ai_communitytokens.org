@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed
+Proposed. Amended 2026-12-31 by ADR 0111: reads of a video job, its status and
+its file, spend none of a key's calls and have an allowance of their own.
 
 ## Context
 

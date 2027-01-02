@@ -85,18 +85,15 @@ type Proxy struct {
 	rateMin int        // cached per-minute override (0 means fall back to PerMinute)
 	rateDay int        // cached per-day override (0 means fall back to PerDay)
 	// rateKeys are the keys' own limits in force at rateAt (admin rate-limit --key), by key id.
-	rateKeys map[string]store.KeyRateLimit
+	rateKeys  map[string]store.KeyRateLimit
+	needVouch bool // admin require-vouch as read at rateAt (vouchRequired)
 
-	rr          atomic.Int64
-	videoJobsMu sync.Mutex
-	videoJobs   map[string]videoJobRoute
-}
+	rr atomic.Int64
 
-type videoJobRoute struct {
-	box       string
-	model     string
-	keyID     string
-	createdAt time.Time
+	// The reads of video jobs (video_reads.go): each key's status reads in the last minute, its
+	// downloads in the last 24 hours, the log lines about its limits, and the reads open now.
+	videoStatus, videoFiles, videoLimitLog *rateWindow
+	videoReads                             openReads
 }
 
 // maxTokens is the answer cap: admin max-tokens' setting, or DefaultMaxTokens while it is unset or
@@ -140,32 +137,12 @@ func maxTokensOf(v string) int {
 }
 
 // rateLimits returns the active per-minute and per-day limits per key: admin rate-limit overrides
-// when set in SQLite (cached for capTTL), otherwise p.PerMinute and p.PerDay. The same read
-// caches the keys' own limits for keyRateLimits.
+// when set in SQLite (cached for capTTL), otherwise p.PerMinute and p.PerDay.
 func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
 	p.rateMu.Lock()
 	defer p.rateMu.Unlock()
-	now := p.now()
-	if age := now.Sub(p.rateAt); p.rateAt.IsZero() || age < 0 || age >= capTTL {
-		vm, err := p.st.Setting(ctx, settingPerMinute)
-		if err != nil {
-			return 0, 0, err
-		}
-		vd, err := p.st.Setting(ctx, settingPerDay)
-		if err != nil {
-			return 0, 0, err
-		}
-		ls, err := p.st.KeyRateLimits(ctx, now)
-		if err != nil {
-			return 0, 0, err
-		}
-		p.rateKeys = make(map[string]store.KeyRateLimit, len(ls))
-		for _, l := range ls {
-			p.rateKeys[l.KeyID] = l
-		}
-		p.rateMin = boundedSetting(vm, 1, perMinuteCeiling)
-		p.rateDay = boundedSetting(vd, 1, perDayCeiling)
-		p.rateAt = now
+	if err := p.readCallSettings(ctx); err != nil {
+		return 0, 0, err
 	}
 	perMin, perDay := p.PerMinute, p.PerDay
 	if p.rateMin > 0 {
@@ -175,6 +152,52 @@ func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
 		perDay = p.rateDay
 	}
 	return perMin, perDay, nil
+}
+
+// readCallSettings reads what the operator set for calls, at most once in capTTL: the limits for
+// every key, the keys' own limits (keyRateLimits) and admin require-vouch (vouchRequired). The
+// caller holds rateMu. After a failed read the next call tries again.
+func (p *Proxy) readCallSettings(ctx context.Context) error {
+	now := p.now()
+	if age := now.Sub(p.rateAt); !p.rateAt.IsZero() && age >= 0 && age < capTTL {
+		return nil
+	}
+	vm, err := p.st.Setting(ctx, settingPerMinute)
+	if err != nil {
+		return err
+	}
+	vd, err := p.st.Setting(ctx, settingPerDay)
+	if err != nil {
+		return err
+	}
+	vouch, err := p.st.Setting(ctx, settingRequireVouch)
+	if err != nil {
+		return err
+	}
+	ls, err := p.st.KeyRateLimits(ctx, now)
+	if err != nil {
+		return err
+	}
+	p.rateKeys = make(map[string]store.KeyRateLimit, len(ls))
+	for _, l := range ls {
+		p.rateKeys[l.KeyID] = l
+	}
+	p.rateMin = boundedSetting(vm, 1, perMinuteCeiling)
+	p.rateDay = boundedSetting(vd, 1, perDayCeiling)
+	p.needVouch = vouch == "1"
+	p.rateAt = now
+	return nil
+}
+
+// vouchRequired reports whether admin require-vouch is on. A change applies within capTTL. An error
+// means that nobody knows, and the caller refuses the call (ADR 0108).
+func (p *Proxy) vouchRequired(ctx context.Context) (bool, error) {
+	p.rateMu.Lock()
+	defer p.rateMu.Unlock()
+	if err := p.readCallSettings(ctx); err != nil {
+		return false, err
+	}
+	return p.needVouch, nil
 }
 
 // keyRateLimits returns the per-minute and per-day limits for key id at now: the key's own limit
@@ -206,6 +229,7 @@ func boundedSetting(v string, lo, hi int) int {
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
 		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour),
+		videoStatus: newRateWindow(time.Minute), videoFiles: newRateWindow(24 * time.Hour), videoLimitLog: newRateWindow(time.Minute),
 		speed: func(string, string) float64 { return 0 }}
 }
 
@@ -281,6 +305,16 @@ func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, erro
 	return p.window.allow(id, now, perMin, perDay), nil
 }
 
+// preflightMaxAge is for how many seconds a browser may keep the answer to its question before a call (ADR 0109). A
+// chat then asks once in ten minutes, and a change to who may call reaches every open page within as long.
+const preflightMaxAge = "600"
+
+// answerPreflight ends a browser's question before a call, whose CORS headers are set.
+func answerPreflight(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Max-Age", preflightMaxAge)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // cors lets the site's own pages call a box from its host.
 func (p *Proxy) cors(hd http.Header) {
 	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
@@ -296,7 +330,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.cors(hd)
 	hd.Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
+		answerPreflight(w)
 		return
 	}
 	box := p.boxName(r)
@@ -304,10 +338,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
 	}
-	_, videoContent, videoJob := proto.ValidVideoJobPath(r.URL.Path)
+	jobID, videoContent, videoJob := proto.ValidVideoJobPath(r.URL.Path)
 	isVideoGet := r.Method == http.MethodGet && videoJob
-	relayed := (r.Method == http.MethodPost && isRelayedPath(r.URL.Path)) || isVideoGet
-	if !relayed && (r.Method != http.MethodGet || r.URL.Path != pathModels) {
+	relayed := r.Method == http.MethodPost && isRelayedPath(r.URL.Path)
+	if !relayed && !isVideoGet && (r.Method != http.MethodGet || r.URL.Path != pathModels) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -323,8 +357,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid key")
 		return
 	}
-	// Model lists and async video status/download follow-ups do not burn generation quotas.
-	if relayed && !isVideoGet {
+	if isVideoGet {
+		p.serveVideoRead(w, r, key, box, jobID, videoContent, start)
+		return
+	}
+	if relayed { // a model list is free
 		ok, err := p.allow(sctx, key.ID, start)
 		if err != nil {
 			log.Printf("rate limit: %v", err)
@@ -350,27 +387,25 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "box offline")
 		return
 	}
-	if relayed && p.hub.vouchedOnly(box) {
-		ok, verr := p.callerVouched(sctx, box, key)
+	if relayed {
+		ca := p.accessOf(key)
+		ok, verr := ca.mayCall(sctx, box, p.hub.vouchedOnly(box))
 		if verr != nil {
 			log.Printf("vouch check %s: %v", box, verr) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
 		if !ok {
-			writeError(w, http.StatusForbidden, notVouched(key.Label))
+			writeError(w, http.StatusForbidden, ca.refusal())
 			return
 		}
 	}
 
-	// Record a ledger row for relayed calls, skipping intermediate async video status polls
-	// (GET /v1/videos/{id}) while recording both creation (POST /v1/videos) and delivery (/content).
-	recordLedger := relayed && (!isVideoGet || videoContent)
 	// Before shaping: an offline box's models may be unknown. A box switched off is offline here
 	// from box-off on, before the heartbeat drops its agent.
 	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
-		if recordLedger {
+		if relayed {
 			p.ledger(sctx, box, key.ID, "", r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone, "")
 		}
 		return
@@ -379,17 +414,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeModels(w, box)
 		return
 	}
-	var body []byte
-	if r.Method == http.MethodPost {
-		limit := int64(MaxBody)
-		if r.URL.Path == pathAudioTranscriptions {
-			limit = MaxAudioBody
-		}
-		body, err = io.ReadAll(io.LimitReader(r.Body, limit+1))
-		if err != nil {
-			bodyFailed(w, err)
-			return
-		}
+	limit := int64(MaxBody)
+	if r.URL.Path == pathAudioTranscriptions {
+		limit = MaxAudioBody
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		bodyFailed(w, err)
+		return
 	}
 	req, model, stream, rm, err := p.prepareRelay(sctx, r, box, body)
 	if errors.Is(err, ErrTooLarge) {
@@ -406,9 +438,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status, m, abort, why := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
-	if recordLedger {
-		p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why, "")
-	}
+	p.keepVideoJob(sctx, r.URL.Path, status, m, box, model, key.ID)
+	p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why, "")
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
 	}
@@ -427,27 +458,6 @@ func isRelayedPath(path string) bool {
 		return true
 	}
 	return false
-}
-
-// notVouched is the 403 a vouched-only box gives a caller without a vouch. It names the caller's
-// key label, which the ledger shows anyway, and says how to get vouched; the key never comes back.
-func notVouched(label string) string {
-	share := "Share your key's label"
-	if label != "" {
-		share += ", " + label + ","
-	}
-	return "This box takes vouched keys and box owners only. " + share +
-		" with someone who runs a box and ask them to vouch for it."
-}
-
-// callerVouched reports whether key may call a --vouched-only box: always allowed for the box's
-// own owner, and otherwise for any key keyTrustOf trusts.
-func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (bool, error) {
-	if key.OwnerBox == box {
-		return true, nil
-	}
-	trust, err := keyTrustOf(ctx, p.st, key)
-	return trust != trustNone, err
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
@@ -503,9 +513,6 @@ func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, 
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
 			Header: map[string]string{"Content-Type": "application/json"}}, model, false, requestMedia{path: r.URL.Path}, nil
 	default:
-		if _, _, ok := proto.ValidVideoJobPath(r.URL.Path); ok && r.Method == http.MethodGet {
-			return proto.Frame{Method: r.Method, Path: r.URL.Path}, "", false, requestMedia{path: r.URL.Path}, nil
-		}
 		return proto.Frame{}, "", false, requestMedia{}, errors.New("not found")
 	}
 }
@@ -1172,6 +1179,9 @@ func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim Chat
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
 		return nil, "", judged{}, errors.New("model is required")
 	}
+	if err := checkModelName(model); err != nil {
+		return nil, "", judged{}, err
+	}
 	var found *proto.Model
 	for i := range shared {
 		if shared[i].Name == model {
@@ -1255,6 +1265,9 @@ func checkJSONModel(body []byte, shared []proto.Model) (map[string]json.RawMessa
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
 		return nil, "", errors.New("model is required")
 	}
+	if err := checkModelName(model); err != nil {
+		return nil, "", err
+	}
 	for i := range shared {
 		if shared[i].Name == model {
 			return req, model, nil
@@ -1313,6 +1326,9 @@ func CheckTranscriptionRequest(contentType string, body []byte, shared []proto.M
 		return "", ErrTooLarge
 	}
 	model, err := proto.MultipartModel(contentType, body)
+	if err == nil {
+		err = checkModelName(model)
+	}
 	if err != nil {
 		return "", err
 	}

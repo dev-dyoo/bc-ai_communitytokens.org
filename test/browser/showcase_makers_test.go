@@ -369,7 +369,7 @@ func TestMakersFullShelf(t *testing.T) {
 	const shown = `[...document.querySelectorAll("#play .slot")].filter((s) => s.dataset.entry && s.checkVisibility()).length`
 	const state = `[document.querySelector('[data-show="all"] span').textContent, document.querySelector('[data-show="games"] span').textContent, document.querySelector('[data-show="apps"] span').textContent, ...[...document.querySelectorAll(".turn")].map((a) => a.getAttribute("href").replace(location.origin, ""))]`
 	p.wait("the counts", `document.querySelector('[data-show="all"] span').textContent !== ""`, 10*time.Second)
-	if got, want := eval[[]string](p, "the state", state), []string{"110", "96", "11", "/showcase?page=2#collection"}; !slices.Equal(got, want) {
+	if got, want := eval[[]string](p, "the state", state), []string{"111", "96", "11", "/showcase?page=2#collection"}; !slices.Equal(got, want) {
 		t.Errorf("the tabs and links are %q, want %q", got, want)
 	}
 	p.click(`[data-show="apps"]`)

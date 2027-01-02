@@ -57,7 +57,7 @@ func TestOperationsRunbooks(t *testing.T) {
 		},
 		"A key that floods the boxes": {
 			"/api/ledger", "deploy/admin.sh top-keys", "deploy/admin.sh key-info", "deploy/admin.sh disable-key", "deploy/admin.sh enable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
-			"deploy/admin.sh pause-keys off", "--vouched-only",
+			"deploy/admin.sh pause-keys off", "deploy/admin.sh require-vouch on", "deploy/admin.sh require-vouch off", "--vouched-only",
 		},
 		"Reading and enabling keys": {
 			"deploy/admin.sh key-info ID", "deploy/admin.sh top-keys [DAYS]", "deploy/admin.sh disable-key ID", "deploy/admin.sh enable-key ID", "rotate-owner-key",
@@ -75,6 +75,10 @@ func TestOperationsRunbooks(t *testing.T) {
 			"deploy/admin.sh showcase-queue", "deploy/admin.sh showcase-picture REVISION >", "deploy/admin.sh showcase-approve REVISION --pool",
 			"deploy/admin.sh showcase-ask REVISION", "deploy/admin.sh showcase-decline REVISION", "deploy/admin.sh showcase-decline-key LABEL",
 			"deploy/admin.sh showcase-remove NAME", "--showcase-entries", "/api/showcase/entries", "Once a month", "Community Rules",
+		},
+		"Showcase pages and disk space": {
+			"deploy/admin.sh showcase-page-room", "deploy/admin.sh showcase-page-room --clear", "deploy/admin.sh showcase-page-remove PAGE",
+			"deploy/admin.sh disable-key LABEL", "/api/showcase", "no undo", "/var/lib/ct/backups", "ADR 0110",
 		},
 		"The steward's desk": {
 			"steward.communitytokens.org", "deploy/admin.sh desk-code", "deploy/admin.sh desk-passkeys", "deploy/admin.sh desk-passkey-remove", "deploy/admin.sh desk-close",

@@ -293,7 +293,14 @@ func readable(p *tab, path string) {
 		p.wait("the pictures", `[...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.left > innerWidth || !r.width || !i.checkVisibility() || i.complete; })`, 10*time.Second)
 		p.do("what follows the scroll", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise))
 		list := eval[[]words](p, "the words", wordsOnScreen)
-		eval[bool](p, "take the letters away", `(() => { const s = new CSSStyleSheet(); s.replaceSync("* { color: transparent !important; text-shadow: none !important; }"); document.adoptedStyleSheets = [s]; return true; })()`)
+		// A background that is cut to the letters goes with them: it paints the letters, and leaves the ground alone.
+		eval[bool](p, "take the letters away", `(() => {
+			for (const el of document.querySelectorAll("*")) el.toggleAttribute("data-gilt", getComputedStyle(el).backgroundClip === "text");
+			const s = new CSSStyleSheet();
+			s.replaceSync("* { color: transparent !important; text-shadow: none !important; } [data-gilt] { background: none !important; }");
+			document.adoptedStyleSheets = [s];
+			return true;
+		})()`)
 		ground, err := png.Decode(bytes.NewReader(run(p, "the ground", chromedp.CaptureScreenshot())))
 		if err != nil {
 			p.t.Fatal(err)

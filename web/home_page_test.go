@@ -61,7 +61,7 @@ func TestHomePageShelf(t *testing.T) {
 		"takes entries":    {0, Add{Takes: true}, 7, []string{"room"}, []string{"/showcase#add"}},
 		"has one maker":    {1, Add{Takes: true}, 6, []string{"guest-001", "room"}, []string{"/showcase#add"}},
 		"has two makers":   {2, Add{Takes: true}, 5, []string{"guest-001", "guest-002", "room"}, []string{"/showcase#add"}},
-		"has three makers": {3, Add{Takes: true}, 4, []string{"guest-001", "guest-002", "guest-003", "room"}, []string{"/showcase#add"}},
+		"has three makers": {3, Add{Takes: true}, 8, []string{"guest-001", "guest-002", "guest-003", "room"}, []string{"/showcase#add"}},
 		"has many makers":  {60, Add{Takes: true}, 7, []string{"guest-001", "guest-002", "guest-003", "guest-004", "room"}, []string{"/showcase#add"}},
 		"names the hub":    {0, Add{Hub: hubShowcase}, 7, []string{"room"}, []string{hubShowcase + "#add"}},
 		"has no form":      {2, Add{}, 6, []string{"guest-001", "guest-002"}, nil},
@@ -83,11 +83,31 @@ func TestHomePageShelf(t *testing.T) {
 	}
 }
 
+// TestHomePageShowsTheFilm: First Light stands second of our boxes on the landing page, however many boxes of other
+// makers there are, with the form and without it, and with a big box before ours.
+func TestHomePageShowsTheFilm(t *testing.T) {
+	for n := range 7 {
+		for _, add := range []Add{{}, {Takes: true}, {Hub: hubShowcase}} {
+			for _, big := range []bool{false, n > 0} {
+				makers, at := guests(n), 1
+				if big {
+					makers[0].Front, makers[0].Big = true, true
+					at = 2
+				}
+				got := slotsOf(homeShelf(t, string(HomePage(Shelf{Makers: makers, Add: add}))))
+				if len(got) <= at || got[at-1] != "vancouver-pixels" || got[at] != "first-light" {
+					t.Errorf("with %d boxes of makers, the form %+v and a big box %v the shelf holds %q", n, add, big, got)
+				}
+			}
+		}
+	}
+}
+
 // TestHomePageBoxes: a box on the landing page has the cover, the title that leads to its page, the
 // button that opens it in a tab of its own, and its line. Below the shelf stand what the strip means and
 // the way to the showcase.
 func TestHomePageBoxes(t *testing.T) {
-	s := homeShelf(t, string(HomePage(Shelf{Makers: []Entry{guest("moss", true)}})))
+	s := homeShelf(t, string(HomePage(Shelf{Makers: append([]Entry{guest("moss", true)}, guests(2)...), Add: Add{Takes: true}}))) // three full rows
 	boxes := s.find(byClass("slot"))
 	for i, e := range append(Entries(), guest("moss", true)) {
 		b := boxes[i]
@@ -134,14 +154,15 @@ func makersLine(t *testing.T, s Shelf) (long, short string) {
 // title with a comma in it stands last, where it cannot read as two.
 func TestHomeCredits(t *testing.T) {
 	long, short := makersLine(t, Shelf{})
-	if want := "By Sev Geraskin. Vancouver Pixels, Solnechnogorsk Pixels and Bear, Bunny & Lizard with April Ai."; long != want {
+	if want := "By Sev Geraskin. Vancouver Pixels, Solnechnogorsk Pixels and Bear, Bunny & Lizard with April Ai. First Light by the Economy of Wisdom Foundation."; long != want {
 		t.Errorf("the line says %q, want %q", long, want)
 	}
-	if want := "By Sev Geraskin, three of them with April Ai."; short != want {
+	if want := "By Sev Geraskin, three of them with April Ai. More by the Economy of Wisdom Foundation."; short != want {
 		t.Errorf("the short line says %q, want %q", short, want)
 	}
 	maker, with, ok := strings.Cut(strings.TrimPrefix(strings.TrimSuffix(long, "."), "By "), ". ")
 	titles, partner, _ := strings.Cut(with, " with ")
+	partner, others, _ := strings.Cut(partner, ". ")
 	if !ok {
 		t.Fatalf("the line %q has one sentence", long)
 	}
@@ -149,6 +170,9 @@ func TestHomeCredits(t *testing.T) {
 		by := maker
 		if strings.Contains(titles, e.Title) {
 			by += " and " + partner
+		}
+		if title, who, _ := strings.Cut(others, " by "); title == e.Title {
+			by = who
 		}
 		if by != e.By {
 			t.Errorf("the line credits %s to %q, and entries.json to %q", e.Title, by, e.By)
@@ -158,10 +182,10 @@ func TestHomeCredits(t *testing.T) {
 	ada, bo, again, cy := guest("moss", false), guest("fern", false), guest("reed", false), guest("sedge", false)
 	bo.By, cy.By = "Bo", "Cy"
 	long, short = makersLine(t, Shelf{Makers: []Entry{ada, bo, again, cy}, Add: Add{Takes: true}})
-	if want := " with April Ai. The moss by Ada. The fern by Bo. The reed by Ada. The sedge by Cy."; !strings.HasSuffix(long, want) {
+	if want := " with April Ai. First Light by the Economy of Wisdom Foundation. The moss by Ada. The fern by Bo. The reed by Ada. The sedge by Cy."; !strings.HasSuffix(long, want) {
 		t.Errorf("with four boxes of other makers the line says %q, want %q at its end", long, want)
 	}
-	if want := "By Sev Geraskin, three of them with April Ai. Others by Ada, Bo and Cy."; short != want {
+	if want := "By Sev Geraskin, three of them with April Ai. More by the Economy of Wisdom Foundation, Ada, Bo and Cy."; short != want {
 		t.Errorf("with four boxes of other makers the short line says %q, want %q", short, want)
 	}
 }

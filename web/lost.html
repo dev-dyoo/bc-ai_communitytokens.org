@@ -12,7 +12,7 @@
           <div class="window-body out">
             <p class="line">This address leads nowhere. The cat knows the way out.</p>
             {{with .Near}}<div id="near" class="well">
-              <p id="near-ask">{{if eq .Kind "computer"}}Did you look for this computer?{{else if eq .Kind "game"}}Did you look for this game or app?{{else}}Did you look for this page?{{end}}</p>
+              <p id="near-ask">{{if eq .Kind "computer"}}Did you look for this computer?{{else if eq .Kind "game"}}Did you look for this on the Showcase?{{else}}Did you look for this page?{{end}}</p>
               <a class="btn meant" href="{{.Address}}" aria-describedby="near-ask"><img src="{{if eq .Kind "computer"}}/img/showcase/pc.svg{{else if eq .Kind "game"}}/img/showcase/icon-game.svg{{else}}/img/showcase/icon-all.svg{{end}}" width="32" height="32" alt=""><bdi>{{.Name}}</bdi></a>
             </div>
             {{end}}<nav aria-label="Ways out">

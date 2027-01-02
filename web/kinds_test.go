@@ -126,7 +126,7 @@ func TestKindsOnTheShelves(t *testing.T) {
 		n := b.find(byTag("span"))[0]
 		tabs = append(tabs, b.attr["data-show"]+" "+n.textContent()+n.attr["data-makers"])
 	}
-	if want := []string{"all ", "games 7", "apps 2", "books 2", "media 5"}; !slices.Equal(tabs, want) {
+	if want := []string{"all ", "games 7", "apps 2", "books 2", "media 6"}; !slices.Equal(tabs, want) {
 		t.Errorf("the tabs count %q, want %q", tabs, want)
 	}
 }

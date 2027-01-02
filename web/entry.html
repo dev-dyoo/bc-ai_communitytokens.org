@@ -49,7 +49,7 @@
       </article>
       {{end}}
       {{if .Steps}}<div class="win way">
-        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><h3>One question, one answer</h3></div>
+        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><h3>{{or .StepsTitle "One question, one answer"}}</h3></div>
         <div class="in">
           <ol>
             <li><span class="talk" aria-hidden="true"><i></i><i></i><i></i></span><b>{{index .Steps 0}}</b></li>
@@ -84,7 +84,7 @@
           <div class="needs">
             {{if .Guest}}<div><h3>Where it opens</h3><p>It opens at {{template "host" .Host}}.{{if .Paid}} It costs money, on its maker's own site.{{end}}</p></div>
             {{else}}<div><h3>What you need</h3><p>A browser.{{with .Host}} It opens at {{template "host" .}}.{{end}}{{if .Paid}} It costs money, on its maker's own site.{{end}}</p></div>{{end}}
-            {{if .Computers}}<div><h3>Thinks on</h3>{{with .Signs}}<p class="signs" aria-hidden="true">{{range .}}<i class="pc sign-{{.}} lit"></i>{{end}}</p>{{end}}{{with .Think}}<p>{{.}}</p>{{end}}</div>{{end}}
+            {{if .Computers}}<div><h3>{{.Category.Helped}}</h3>{{with .Signs}}<p class="signs" aria-hidden="true">{{range .}}<i class="pc sign-{{.}} lit"></i>{{end}}</p>{{end}}{{with .Think}}<p>{{.}}</p>{{end}}</div>{{end}}
             {{if .Guest}}<div><h3>Whose it is</h3><p>The site, the words and the picture belong to their maker. We looked at the site before this went on the shelf, and it may have changed since.</p></div>{{end}}
           </div>
         </div>

@@ -36,7 +36,7 @@ func TestPreviewsInvite(t *testing.T) {
 	}
 }
 
-// TestEntriesInvite: the lines and the lead of each of our games and apps begin with the visitor's part, and
+// TestEntriesInvite: the lines and the lead of each of our games, apps and films begin with the visitor's part, and
 // the facts on a game's page name it. The verb on the button, the line and the strip agree on whether one plays
 // or watches.
 func TestEntriesInvite(t *testing.T) {
@@ -54,6 +54,8 @@ func TestEntriesInvite(t *testing.T) {
 		switch {
 		case e.Kind == "app":
 			verb, strip = "Talk", "Thinks on community computers"
+		case e.Kind == "film":
+			verb, strip = "Watch", "Made with community computers"
 		case watched[e.Name]:
 			verb, strip = "Watch", "Watch community computers play"
 		}

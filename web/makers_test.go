@@ -179,7 +179,7 @@ func TestShelfPages(t *testing.T) {
 			t.Errorf("page %d has the links %q, want %q", c.page, links, c.links)
 		}
 		// The tabs count what is on the shelves of all pages.
-		for tab, want := range map[string]string{"games": "Games " + strconv.Itoa(ours-1+90), "apps": "Apps 11"} {
+		for tab, want := range map[string]string{"games": "Games " + strconv.Itoa(ours-2+90), "apps": "Apps 11"} {
 			b := parsePage(t, "showcase.html", page).find(func(n *node) bool { return n.attr["data-show"] == tab })
 			if got := strings.TrimSpace(squash(b[0].textContent())); got != want {
 				t.Errorf("page %d: the tab says %q, want %q", c.page, got, want)

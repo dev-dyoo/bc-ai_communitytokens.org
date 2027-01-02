@@ -6,6 +6,8 @@ Accepted
 
 Amended 2026-12-25: a call to a browser tab fails, waits and ends as a call to a box does.
 
+Amended 2026-12-31 by ADR 0111: a table holds the video jobs, for 30 days and through a restart, and the rule of who reads a job covers a box's own address too.
+
 ## Context
 
 Callers on Community Tokens previously addressed one box at a time at `https://<box>.communitytokens.org/v1`. When several volunteer computers share the same model, an OpenAI SDK client had to track individual box hostnames, balance load across them and fail over by hand when a box disconnected.

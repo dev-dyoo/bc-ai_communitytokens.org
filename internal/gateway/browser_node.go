@@ -772,6 +772,20 @@ func (g *Gateway) recheckBrowserNode(ctx context.Context, node *browserNode) (vo
 	return vouchers, status
 }
 
+// mayCallTab reports whether the caller may call a browser tab, and answers the call when not. A
+// tab takes any key until admin require-vouch is on, when it takes the keys a box does.
+func (g *Gateway) mayCallTab(ctx context.Context, w http.ResponseWriter, ca *callerAccess) bool {
+	ok, err := ca.mayCall(ctx, "", false)
+	if err != nil {
+		internalError(w, "browser node caller vouch", err)
+		return false
+	}
+	if !ok {
+		writeError(w, http.StatusForbidden, ca.refusal())
+	}
+	return ok
+}
+
 // proxyBrowserNodeChat relays an explicit opt-in OpenAI-compatible chat completion to one live
 // vouched browser node. It never intercepts default box routing and enforces slots=1 + live vouch
 // revocation checks before forwarding.
@@ -814,6 +828,9 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "browser node is not online")
 		return
 	}
+	if !g.mayCallTab(sctx, w, g.proxy.accessOf(callerKey)) {
+		return
+	}
 
 	// Re-check that the browser worker's key and vouch(es) are still active before forwarding.
 	vouchers, vStatus := g.recheckBrowserNode(sctx, node)
@@ -852,6 +869,8 @@ func (g *Gateway) listOnlineBrowserNodes() []*browserNode {
 	return out
 }
 
+// serveBrowserNodeChat relays body to node and answers its caller. A tab has one model and answers with it
+// whatever model the call names, so the answer, its header and the ledger name the tab's own.
 func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, node *browserNode, callerKey store.Key, vouchers []string, body []byte) {
 	sctx := context.WithoutCancel(r.Context())
 	if len(body) > browserMaxChatBody {
@@ -877,10 +896,11 @@ func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, n
 		req.MaxTokens = 256
 	}
 	req.MaxTokens = min(req.MaxTokens, browserMaxTokensCap)
-	model := strings.TrimSpace(req.Model)
-	if model == "" {
-		model = node.model
+	if err := checkModelName(req.Model); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
+	model := node.model
 
 	reqID := "breq_" + randomHex(8)
 	call, acquired := node.tryAcquire(reqID)

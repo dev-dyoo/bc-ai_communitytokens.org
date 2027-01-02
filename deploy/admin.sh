@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
-# against the live database. Changes apply at once, the token limits, the per-key rate limit, the donate link and the
+# against the live database. Changes apply at once, the token limits, the per-key rate limit, require-vouch, the donate link and the
 # gateway name within 2 seconds, health-order, box-health-reset and pool-trial stop within 15; the gateway needs no restart. An invite prints here once, with the gateway it works on: only its hash is stored.
 #
 # Usage: deploy/admin.sh [--target NAME] COMMAND [ARG...]     (with no COMMAND it lists the commands)
@@ -20,6 +20,7 @@
 #   deploy/admin.sh rate-limit --key ID 600 10000 --for 7d   (one key's own limits until the end time; --for 1m to 30d)
 #   deploy/admin.sh rate-limit --key ID --clear              (that key gets the gateway-wide limits again)
 #   deploy/admin.sh rate-limit --show                        (the stored and in-force limits, and each key's own with its end time)
+#   deploy/admin.sh require-vouch on|off   (for an incident: while on, every box and browser tab takes vouched keys and box owners only; off until set)
 #   deploy/admin.sh disable-key ID         (by id or ledger label: box calls and /mcp answer 401 to the key)
 #   deploy/admin.sh enable-key ID          (by id or ledger label; a box's retired owner key stays disabled)
 #   deploy/admin.sh key-info ID            (one key's record, vouches and ledger rows by box and status; no hash, address or secret)
@@ -58,6 +59,9 @@
 #   deploy/admin.sh showcase-ask REVISION "REASON" | showcase-decline REVISION "REASON"   (the maker reads the reason)
 #   deploy/admin.sh showcase-decline-key LABEL "REASON"     (declines every version of one key that waits or was sent back; live ones stay)
 #   deploy/admin.sh showcase-remove NAME          (takes an entry off the showcase from the next request on)
+#   deploy/admin.sh showcase-page-remove PAGE     (takes a page published through the API down for good, by its id or the address of its preview; docs/operations.md, "Showcase pages and disk space")
+#   deploy/admin.sh showcase-page-room [PUBLISHER_MIB TOTAL_MIB]   (what the pages of one publisher and all pages may hold, 200 and 500 MiB until set, up to 10240; alone it shows the totals and what is used)
+#   deploy/admin.sh showcase-page-room --clear    (back to 200 and 500)
 #   deploy/admin.sh showcase-dress REVISION|NAME [--letters NAME] [--place top|foot] [--side 1-48] [--closer 100-160] [--at X,Y]   (how a maker's box looks; without values it prints that)
 #   deploy/admin.sh showcase-box REVISION > box.png         (the dressed front of a version's box; refused when it would go to the terminal)
 #   deploy/admin.sh showcase-feature NAME [--days N | --until-stopped] [--big] [--no-premiere] | showcase-unfeature NAME   (first of the makers' boxes, for 14 days unless you say; opens it with a premiere unless you say)

@@ -38,8 +38,9 @@ lets it show pictures embedded in the page. Video and sound fell under
 - The showcase gallery and the home page load previews by themselves, and the
   answers carry `Cache-Control: no-store`. A visitor fetches a large page
   again on each visit.
-- The nightly backup grows with the pages. Forty pages at the limit are
-  1000 MiB of the server's disk before its local copies.
+- The nightly backup grows with the pages. All of them together hold at most
+  500 MiB, twenty pages at the limit, and those of one publisher 200 MiB, until
+  the steward sets other totals (ADR 0110).
 - The browser's video and sound decoders now read data that a publisher made.
   Publishing takes a box owner key or a vouched key, which limits who can.
 - Media waits for the visitor: a sandbox without `allow-scripts` blocks autoplay,

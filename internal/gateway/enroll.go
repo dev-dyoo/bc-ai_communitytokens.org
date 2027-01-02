@@ -60,6 +60,23 @@ const (
 	enrollUninvitedIPPerMinute = 20 // failed uninvited enrollment starts per client address per minute
 )
 
+// What an enrollment said of a computer is forgotten once it ended enrollmentKept ago (ADR 0110). Its page
+// and its agent ask for minutes, and a day leaves the steward time to look into one that failed.
+const (
+	enrollmentKept       = 24 * time.Hour
+	enrollmentPruneEvery = 24 * time.Hour
+)
+
+// StartEnrollmentPrune forgets what old enrollments said of their computers (PruneEnrollments), now and
+// once a day until the hub closes.
+func (g *Gateway) StartEnrollmentPrune(ctx context.Context) {
+	g.startRepeating(ctx, enrollmentPruneEvery, func(ctx context.Context) {
+		if err := g.st.PruneEnrollments(ctx, g.now().Add(-enrollmentKept)); err != nil {
+			g.hub.logf("old enrollments: %v; they stay until tomorrow", err)
+		}
+	})
+}
+
 // newConfirmCode is what the ct-agent prints for its owner to type.
 func newConfirmCode() string { return newCode(confirmLen) }
 
@@ -275,7 +292,10 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			internalError(w, "enroll start", err)
 			return
 		}
-		if inviter != "" && tooMany(w, g.inviteRate.wait("start "+inviteCode, g.now(), inviteStartsMinute, inviteStartsPerDay), errMsgInviteStarts) {
+		if !g.diskHasRoom(w, "no enrollment") { // before the start counts
+			return
+		}
+		if tooMany(w, g.inviteRate.wait("start "+inviteCode, g.now(), inviteStartsMinute, inviteStartsPerDay), errMsgInviteStarts) {
 			return
 		}
 		if rule := boxNameRule(box); rule != "" {
@@ -384,7 +404,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "box is disabled")
 			return
 		}
-		if !g.reenrollRoom(w, b) {
+		if !g.diskHasRoom(w, "no enrollment") || !g.reenrollRoom(w, b) { // the disk first, before the start counts
 			return
 		}
 		proof = b.OwnerKeyID
@@ -496,8 +516,12 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, takenMessage(e.Box))
 		return
 	}
-	req.Card.Schedule = nil // the hours come over the agent's connection (scheduleOf)
-	card, err := json.Marshal(req.Card)
+	if !g.diskHasRoom(w, "no enrollment") { // the code still waits, so the same command works once there is room
+		return
+	}
+	req.Card.Schedule = nil // the hours come over the agent's connection (scheduleOf), so these take no room on the card
+	held, cut := boundCard(*req.Card)
+	card, err := json.Marshal(held)
 	if err != nil {
 		internalError(w, "enroll redeem", err)
 		return
@@ -511,6 +535,9 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		internalError(w, "enroll redeem", err)
 		return
+	}
+	if cut != "" {
+		g.hub.logf("box %s: the card of its enrollment is past the gateway's bounds: %s", e.Box, cut)
 	}
 	// The confirmation code goes only to the agent, which prints it; never logged, stored as a hash.
 	writeJSON(w, http.StatusOK, map[string]string{"redeem_secret": redeem, "box": e.Box, "confirm_code": confirm})

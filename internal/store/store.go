@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 type Store struct {
 	db   *sql.DB
+	dir  string    // the folder the database is in
 	live liveShelf // the live showcase entries, as last read (entries.go)
 }
 
@@ -260,7 +262,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dir: filepath.Dir(path)}, nil
 }
 
 // migrate makes the schema, adds the columns older databases lack and runs each migration, in
@@ -271,7 +273,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, schema+deskSchema+premiereSchema); err != nil {
+	if _, err := tx.ExecContext(ctx, schema+deskSchema+premiereSchema+videoJobSchema); err != nil {
 		return err
 	}
 	for _, c := range addedColumns {
@@ -279,7 +281,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces, migrateTotals, clearVideoJobs} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -339,6 +341,10 @@ func addColumn(ctx context.Context, tx *sql.Tx, table, column, def string) error
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// Disk is the space left on the database's volume and the volume's size, in bytes. It fails where the
+// system gives neither.
+func (s *Store) Disk() (free, size int64, err error) { return diskOf(s.dir) }
 
 // Box is one enrolled computer. Location is the place its producer declared at enrollment, "" when none.
 // ReferredBy is the box whose owner's invite or link brought this box at its first enrollment, "" when none.
@@ -640,7 +646,8 @@ func (s *Store) KeyByHash(ctx context.Context, hash string) (Key, error) {
 }
 
 // InsertUsage writes one ledger row, and the journal records the call at the time it finished
-// (its start, TS, plus DurationMS).
+// (its start, TS, plus DurationMS). It is the one place a row is written, and the row keeps at most
+// MaxModelName characters of the model's name.
 func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -650,7 +657,7 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 	h := u.Hops
 	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens,
 queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms,box_fault,abandoned,work,arm,answer_begun)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, FirstRunes(u.Model, MaxModelName), nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test,
 		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens),
 		nullInt(h.QueueMS), nullInt(h.SentMS), nullInt(h.FirstByteMS), nullInt(h.FirstReasoningMS), nullInt(h.FirstContentMS),
@@ -874,6 +881,27 @@ func (s *Store) ExpireEnrollment(ctx context.Context, code string, now time.Time
 	_, err := s.db.ExecContext(ctx, `UPDATE enrollments SET state='expired' WHERE code=? AND state IN ('waiting','redeemed')
 AND expires_at<=?`, code, now.Unix())
 	return err
+}
+
+// PruneEnrollments forgets what enrollments that ended by before said of a computer. One that brought
+// no box goes whole. A confirmed one keeps its row, on which the box may stand, and of the card its
+// hardware, from which the badges read the day it joined; the box holds a card of its own.
+func (s *Store) PruneEnrollments(ctx context.Context, before time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM enrollments WHERE expires_at<=? AND state<>'confirmed'`, before.Unix()); err != nil {
+		return err
+	}
+	// CASE reads json_type after json_valid said yes, where AND promises no order.
+	if _, err := tx.ExecContext(ctx, `UPDATE enrollments SET machine_json=json_object('Hardware', json_extract(machine_json,'$.Hardware'))
+WHERE expires_at<=? AND state='confirmed' AND CASE WHEN json_valid(machine_json) THEN json_type(machine_json,'$.Hostname') IS NOT NULL ELSE 0 END`,
+		before.Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Confirm is what ConfirmEnrollment writes.
@@ -1202,7 +1230,7 @@ func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, err
 		}
 		out[box] = t
 		return nil
-	}, `SELECT e.box, COUNT(*), CAST(TOTAL(u.prompt_tokens)+TOTAL(u.completion_tokens) AS INTEGER) `+sqlCountedEveryBox+` GROUP BY e.box`)
+	}, sqlCountedTotals)
 	return out, err
 }
 
@@ -1330,6 +1358,9 @@ owner_id=COALESCE((SELECT ? || owner_key_id FROM boxes WHERE name=? AND owner_ke
 	if _, err := tx.ExecContext(ctx, `DELETE FROM hero_days WHERE box=?`, name); err != nil { // the name's next holder has had no turn
 		return err
 	}
+	if err := forgetVideoJobs(ctx, tx, name); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE box=? AND kind IN (?,?,?)`, name, EventBoxOnline, EventBoxOffline,
 		EventBadgeAwarded); err != nil {
 		return err
@@ -1347,10 +1378,33 @@ OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
 	return err
 }
 
+const sqlSetSetting = `INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`
+
 func (s *Store) SetSetting(ctx context.Context, name, value string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`,
-		name, value)
+	_, err := s.db.ExecContext(ctx, sqlSetSetting, name, value)
 	return err
+}
+
+// SetSettings sets all the settings in values, or none of them when one cannot be written.
+func (s *Store) SetSettings(ctx context.Context, values map[string]string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for name, value := range values {
+		if _, err := tx.ExecContext(ctx, sqlSetSetting, name, value); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SettingPair returns two settings as they stood at one moment, "" for one that was never set.
+func (s *Store) SettingPair(ctx context.Context, one, two string) (v1, v2 string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM settings WHERE name=?),''), COALESCE((SELECT value FROM settings WHERE name=?),'')`,
+		one, two).Scan(&v1, &v2)
+	return v1, v2, err
 }
 
 // SwapSetting sets a setting to value when it still holds was, "" for one that was never set. done is
@@ -1411,8 +1465,7 @@ type Totals struct {
 // BoxTotals returns each box's totals since the box was created, so a released name's history
 // does not show on the card of the box that takes the name next.
 func (s *Store) BoxTotals(ctx context.Context) (map[string]Totals, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT u.box, COUNT(*), `+usageSums+`
-FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at GROUP BY u.box`)
+	rows, err := s.db.QueryContext(ctx, sqlBoxTotals)
 	if err != nil {
 		return nil, err
 	}
@@ -1456,16 +1509,11 @@ const usageSums = `CAST(TOTAL(u.prompt_tokens) AS INTEGER), CAST(TOTAL(u.complet
 // box row, and its rows stay.
 const shownBox = `LEFT JOIN boxes b ON b.name=u.box WHERE COALESCE(b.disabled,0)=0`
 
-const (
-	sqlTotals = `SELECT u.box, COUNT(*), ` + usageSums + `
-FROM usage u ` + shownBox + ` AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?) GROUP BY u.box
-ORDER BY COUNT(*) DESC, u.box`
-	// INDEXED BY: left to itself the planner reads every row through usage_box_ts, which saves the
-	// GROUP BY a sort, rather than searching usage_ts for today's rows.
-	sqlTotalsSince = `SELECT u.box, COUNT(*), ` + usageSums + `
+// INDEXED BY: left to itself the planner reads every row through usage_box_ts, which saves the
+// GROUP BY a sort, rather than searching usage_ts for today's rows.
+const sqlTotalsSince = `SELECT u.box, COUNT(*), ` + usageSums + `
 FROM usage u INDEXED BY usage_ts ` + shownBox + ` AND u.ts>=? AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?)
 GROUP BY u.box ORDER BY COUNT(*) DESC, u.box`
-)
 
 func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -1510,10 +1558,13 @@ func (s *Store) LedgerRows(ctx context.Context, limit int, includeTest bool) ([]
 	return out, rows.Err()
 }
 
-// BoxTotal is BoxTotals for one box: its served rows since it was created, found by usage_box_ts.
+// BoxTotal is BoxTotals for one box, all zero when it has served no call.
 func (s *Store) BoxTotal(ctx context.Context, name string) (Totals, error) {
 	t := Totals{Box: name}
 	err := s.db.QueryRowContext(ctx, sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.Videos, &t.AudioSeconds, &t.TranscribedSeconds, &t.SpeechCharacters, &t.EquivalentTokens)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
 	return t, err
 }
 
@@ -1533,8 +1584,6 @@ func (s *Store) BoxConnStats(ctx context.Context, name string, now time.Time) (C
 }
 
 const (
-	sqlBoxTotal = `SELECT COUNT(*), ` + usageSums + `
-FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at`
 	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?1) - connected_at),0),
  NULLIF(MAX(COALESCE(MAX(disconnected_at),0), COALESCE((SELECT last_disconnect FROM boxes WHERE name=?2),0)),0)
 FROM connections WHERE box=?2`
@@ -2030,9 +2079,6 @@ const (
 	sqlCountedRow = `u.status BETWEEN 200 AND 299 AND u.test=0
 AND ` + sqlOthersKey + `
 AND u.ts>=b.created_at`
-	// sqlCountedEveryBox is every box's counted calls.
-	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
-WHERE e.kind='call' AND ` + sqlCountedRow
 	// sqlCountedPage and sqlPageEnd walk one box's calls in the order they finished. INDEXED BY holds
 	// the walk to the box's own index, where the planner can choose every box's calls by time.
 	sqlCountedPage = `SELECT e.id, e.ts, u.media_kind FROM events e INDEXED BY events_box_kind_ts CROSS JOIN usage u ON u.id=e.ref CROSS JOIN boxes b ON b.name=e.box

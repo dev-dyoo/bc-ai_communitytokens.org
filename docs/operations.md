@@ -2,8 +2,9 @@
 
 How merges, gate changes, flaky tests, the change freeze, CI outages, a way
 back to SSH, switching a box off, a key that floods the boxes, DDoS protection
-and AWS WAF, the showcase queue, counting visits, the nightly backups, adding a
-region, moving a gateway, the receipt key and the catalog refresh work.
+and AWS WAF, the showcase queue, showcase pages and disk space, counting visits,
+the nightly backups, adding a region, moving a gateway, the receipt key and the
+catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -407,7 +408,7 @@ A line can hold the title of a showcase page, in the words of whoever published 
 When a title does not belong on the front page, disable the publisher's key
 (`disable-key ID`) or take back its vouch (`revoke-vouch key ID`). Its titles leave
 the lines within a minute, and the boxes they named stay. The page itself stays on
-the showcase. `enable-key ID` or a new vouch lets the titles show again.
+the showcase until `showcase-page-remove PAGE`. `enable-key ID` or a new vouch lets the titles show again.
 
 To see what the front page is told, read `https://communitytokens.org/api/heroes`:
 the day, its hero, and each computer's kind and line. The hero changes at
@@ -437,8 +438,11 @@ leaves.
 Each consumer key gets 120 calls in any minute and 2,000 in any 24 hours by
 default. Calls to boxes count (chat, images, speech, transcriptions and videos), and
 so do a browser tab's chat calls and plugin tool calls. A key past either
-figure gets 429 "rate limit". The steward sets other figures, from a computer
-with SSH to the host:
+figure gets 429 "rate limit". Reads of a video job have an allowance of their
+own, 600 status reads and 60 downloads in any minute and 1,000 downloads in any
+24 hours, which no command changes (ADR 0111). A key that meets it has one line
+in the gateway's log in any minute, `key LABEL met the limit on its video reads`.
+The steward sets other figures for calls, from a computer with SSH to the host:
 
 ```
 deploy/admin.sh rate-limit PER_MIN PER_DAY
@@ -557,6 +561,37 @@ still enroll. To undo it:
 deploy/admin.sh pause-keys off
 ```
 
+**Serve vouched keys alone**, when the calls come from many keys and the steps
+above are too slow (ADR 0108):
+
+```
+deploy/admin.sh require-vouch on
+```
+
+- Within 2 seconds every box and shared browser tab refuses a key without a
+  vouch with 403, at its own address and through the pool. The message says that
+  the gateway takes vouched keys and box owners only for now, and how to get a
+  vouch.
+- Vouched keys and the owner keys of enabled boxes keep working. Calls already
+  running or waiting in a box's queue finish.
+- Everybody else is shut out: visitors who chat with the messenger's 24-hour
+  keys, and apps whose key has no vouch. `deploy/admin.sh vouch key LABEL` lets
+  one key in.
+- A key without a vouch cannot fetch a video that it asked for before. After
+  `off` it can again, for up to 2 hours from when it asked.
+- A box's card still shows what its producer chose, and the pages still offer
+  the free chat, which then shows the message.
+- It works on one gateway. Run it with `--target frankfurt` and
+  `--target singapore` too when the calls go there.
+
+It stays on until you turn it off, over a restart too:
+
+```
+deploy/admin.sh require-vouch off
+```
+
+Each box then takes the keys its producer chose, within 2 seconds.
+
 **What a producer can do.** With `--vouched-only`, a box refuses consumer keys
 without a vouch with 403, and the pool sends it none of their calls. Vouched
 keys and the owner keys of enabled boxes still pass. Stop the open run first,
@@ -579,7 +614,7 @@ asks, and Enter saves the first model alone.
 same way.
 
 **Afterwards**, count the ledger again. When the flood is over, undo
-`pause-keys` and `rate-limit`.
+`require-vouch`, `pause-keys` and `rate-limit`.
 
 ## The showcase queue
 
@@ -713,6 +748,54 @@ Open each in a private window. Take down one that is gone, that became another
 site or that breaks the Community Rules. The strip has no command of its own to
 take it off: when a game stopped calling community computers, take the entry down
 and ask its maker to send it again.
+
+## Showcase pages and disk space
+
+A page published with `POST /api/showcase` goes on the showcase at once, without a
+decision by the steward. Two totals hold how much such pages take: 200 MiB for one
+publisher and 500 MiB for the gateway (ADR 0110). A publisher past one of them gets
+507, with the total in the answer.
+
+**See what is used, and set the totals:**
+
+```
+deploy/admin.sh showcase-page-room
+deploy/admin.sh showcase-page-room 300 600
+deploy/admin.sh showcase-page-room --clear
+```
+
+- The first figure is for one publisher and the second for all pages, in MiB, and
+  they hold from the next page on. Pages that are published stay.
+- Each deploy leaves a copy of the database beside it, and 20 of them stay. Before
+  you raise the second figure, multiply it by 21 and compare that with the volume.
+
+**Take a page down.** The id is in the list, and the address of the preview works too:
+
+```
+curl -fsS https://communitytokens.org/api/showcase | jq -r '.[] | [.id, .publisher, .updated_at, .title] | @tsv'
+deploy/admin.sh showcase-page-remove PAGE
+```
+
+- The page and its download answer 404 from the next request on. There is no undo.
+- Its publisher can publish it again. `deploy/admin.sh disable-key LABEL` stops an
+  ordinary key, whose label is the page's publisher. For a page of a box, the
+  publisher is the box's name.
+- The database fills the room of the page again. The file stays as large as it was.
+- `showcase-remove NAME`, above, is for an entry that a maker sent.
+
+**When the disk is short.** With less than a tenth of the volume free, or 2 GiB on a
+volume over 20 GB, the gateway answers 507 to new pages, entries and enrollments.
+Calls, keys, the ledger and the admin commands go on. The journal has one line that
+says "the database's volume is short of space". On the server:
+
+```
+df -h /var/lib/ct
+sudo du -sh /var/lib/ct /var/lib/ct/backups /opt/ct /var/log
+```
+
+The copies in `/var/lib/ct/backups` are the first to go, the oldest ones before the
+others: the nightly copy in S3 is the one to restore from ("Nightly backups"). The
+gateway looks again within 5 seconds and needs no restart.
 
 ## The steward's desk
 

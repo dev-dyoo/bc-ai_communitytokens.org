@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 0108: for an incident, the operator can have every box and browser tab take vouched keys and box owners only.
 
 ## Context
 

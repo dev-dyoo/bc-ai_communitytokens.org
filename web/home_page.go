@@ -25,7 +25,7 @@ func homePage(s Shelf) []byte { return homeFrame.written(homeBody(s)) }
 // homeBody is what the landing page has in the frame.
 func homeBody(s Shelf) []byte {
 	makers := frontFirst(slices.Clone(s.Makers))
-	d := homeShelves{Entries: Entries(), Makers: makers[:min(homeMakers, len(makers))], Add: s.Add, Joining: s.Joining, Requests: s.Requests}
+	d := homeShelves{Entries: Entries(), Makers: makers[:min(homeMakers, len(makers))], Add: s.Add, Joining: s.Joining, Requests: s.Requests, NewYear: s.NewYear}
 	d.More = len(d.Entries) + len(makers)
 	if i := slices.IndexFunc(d.Makers, func(e Entry) bool { return e.Big }); i >= 0 {
 		d.First = []Entry{d.Makers[i]}
@@ -79,6 +79,7 @@ type homeShelves struct {
 	Credits         credits
 	Joining         *Joining // as Shelf has it
 	Requests        bool     // as Shelf has it
+	NewYear         int      // as Shelf has it
 }
 
 // Place is where the box number i of our own stands on the shelf, counted from 0.

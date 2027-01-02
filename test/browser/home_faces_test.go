@@ -107,6 +107,48 @@ func TestHomeFacesOfTheMoment(t *testing.T) {
 	p.finish(&site{port: f.port})
 }
 
+// TestHomeFacesReplacedMap: a map draws no more once another map has taken its drawing over. A name and a
+// box that reach it later leave the drawing as it was, and every attribute written holds a number.
+func TestHomeFacesReplacedMap(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startHomeAPI(t)
+	p := newTab(t, viewport{name: "faces-replaced", width: 1440, height: 900, scale: 1})
+	openHome(p, f)
+	got := eval[struct {
+		Bad  []string // attributes written with NaN or the like
+		Same bool
+		Key  bool // the key for offline boxes shows; the second map has none
+	}](p, "two maps over one drawing", `(() => {
+		const svg = document.querySelector("#net-svg"), set = Element.prototype.setAttribute, bad = [];
+		const first = createNetworkMap({ alone: true });
+		first.setBoxes([{ name: "one", status: "online" }]);
+		const second = createNetworkMap({ alone: true });
+		second.setBoxes([{ name: "two", status: "online" }]);
+		const before = svg.outerHTML;
+		Element.prototype.setAttribute = function (name, value) {
+			if (/NaN|Infinity|undefined/.test(value)) bad.push(this.tagName + " " + name + "=" + value);
+			set.call(this, name, value);
+		};
+		try {
+			first.setName("A Name That Came Late");
+			first.setBoxes([{ name: "one", status: "online" }, { name: "three", status: "offline" }]);
+		} finally {
+			Element.prototype.setAttribute = set;
+		}
+		return { Bad: bad, Same: svg.outerHTML === before, Key: !document.querySelector("#net-key").hidden };
+	})()`)
+	if len(got.Bad) > 0 {
+		t.Errorf("the first map writes %q, want numbers alone", got.Bad)
+	}
+	if !got.Same {
+		t.Error("the first map changes the drawing of the second")
+	}
+	if got.Key {
+		t.Error("the first map shows the key for its offline box under the drawing of the second")
+	}
+	p.finish(&site{port: f.port})
+}
+
 // TestHomeFacesBlink: a computer that smiles blinks now and then, each at a time of its own. None
 // blinks for someone who asked for less motion, while the page is paused, or with the map out of sight.
 func TestHomeFacesBlink(t *testing.T) {
