@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,11 +45,13 @@ func (h *hoursRun) wantByProducer(what string, a *proto.Avail, spec string) {
 	}
 }
 
+// wantPausedAnswer checks a refusal during a pause by hand. Its Retry-After keeps the gateway from counting
+// the refusal as a failure of the box.
 func (h *hoursRun) wantPausedAnswer(what string, a answer) {
 	h.t.Helper()
-	wait, has := a.head.Header["Retry-After"]
-	if a.head.Status != http.StatusServiceUnavailable || !strings.Contains(a.body(), "the producer paused this box") || has || a.last.T != "end" {
-		h.t.Errorf("%s: %+v %s (Retry-After %q), want 503 for a pause with no time", what, a.head, a.body(), wait)
+	if a.head.Status != http.StatusServiceUnavailable || !strings.Contains(a.body(), "the producer paused this box") ||
+		a.head.Header["Retry-After"] != "30" || a.last.T != "end" {
+		h.t.Errorf("%s: %+v %s, want 503 for a pause with Retry-After 30", what, a.head, a.body())
 	}
 }
 
@@ -223,6 +226,53 @@ func TestPauseCommands(t *testing.T) {
 		if err := do(fresh); !errors.Is(err, ErrNotEnrolled) || event.Code(err) != event.CodeNotEnrolled {
 			t.Errorf("%s with no configuration: %v", name, err)
 		}
+	}
+}
+
+// TestPauseWaitsForUpdate (#552): pause and resume save under the lock that the other commands take, so a
+// change saved while they wait for it stays, and so does theirs.
+func TestPauseWaitsForUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		do     func(Env) error
+		paused bool // after the command
+	}{{"pause", Pause, true}, {"resume", Resume, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, _ := newTestEnv(t, "")
+			saveTestConfig(t, env, "https://communitytokens.org", deadEngine, big)
+			before := loadTestConfig(t, env)
+			before.Paused = !tc.paused
+			if err := SaveConfig(env.ConfigPath, before); err != nil {
+				t.Fatal(err)
+			}
+			release, err := lockUpdate(env.ConfigPath + ".update.lock")
+			if err != nil {
+				t.Fatal(err)
+			}
+			free := sync.OnceFunc(release)
+			defer free()
+			done := make(chan error, 1)
+			go func() { done <- tc.do(env) }()
+			select {
+			case err := <-done:
+				t.Fatalf("%s ended while another command held the lock: %v", tc.name, err)
+			case <-time.After(100 * time.Millisecond): // time for a command that takes no lock to end
+			}
+			other := before
+			other.Online, other.VouchedOnly = nights, true
+			if err := SaveConfig(env.ConfigPath, other); err != nil {
+				t.Fatal(err)
+			}
+			free()
+			if err := wait(t, done); err != nil {
+				t.Fatal(err)
+			}
+			want := other
+			want.Paused = tc.paused
+			if got := loadTestConfig(t, env); !reflect.DeepEqual(got, want) {
+				t.Errorf("saved %+v\nwant %+v", got, want)
+			}
+		})
 	}
 }
 

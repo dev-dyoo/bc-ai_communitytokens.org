@@ -20,9 +20,10 @@ import (
 // before the first refusal, and they are taken again before a resume is.
 
 const (
-	// drainRetryAfter is the Retry-After on a call refused during a drain. A drain has no known end;
-	// most are a restart for an update, which has the box back within it.
-	drainRetryAfter = 30 * time.Second
+	// openRetryAfter is the Retry-After on a call refused with no known end: during a drain, where most are a
+	// restart for an update that has the box back within it, and during the producer's own pause. Without one
+	// the gateway counts the refusal as a failure of the box.
+	openRetryAfter = 30 * time.Second
 	// hoursEvery is how often run reads its sharing hours, the producer's pause and the computer's time
 	// zone again: a read of one small file. A producer who pauses wants the computer back now, and one
 	// that slept through a change applies it within this of waking.
@@ -50,18 +51,12 @@ type refusal struct {
 
 // answer refuses request id at now.
 func (no *refusal) answer(send func(proto.Frame) error, id uint64, now time.Time) {
-	var wait time.Duration
-	switch {
-	case no.drained:
-		wait = drainRetryAfter
-	case !no.until.IsZero():
+	wait := openRetryAfter
+	if !no.until.IsZero() {
 		wait = max(no.until.Sub(now), time.Second)
 	}
-	var header map[string]string
-	if wait > 0 {
-		header = map[string]string{"Retry-After": strconv.Itoa(int((wait + time.Second - 1) / time.Second))}
-	}
-	replyWith(send, id, http.StatusServiceUnavailable, no.msg, header)
+	replyWith(send, id, http.StatusServiceUnavailable, no.msg,
+		map[string]string{"Retry-After": strconv.Itoa(int((wait + time.Second - 1) / time.Second))})
 }
 
 // hoursRefusal is the refusal of a call while h has the box paused.

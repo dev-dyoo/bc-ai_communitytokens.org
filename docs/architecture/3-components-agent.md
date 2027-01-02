@@ -286,12 +286,12 @@ While connected, one goroutine (`follow`, `internal/agent/avail.go`) looks at th
 
 - **The hours end.** The agent sends `avail` with `paused`, then answers new calls with 503 `box is outside its sharing hours` and `Retry-After`. Reads of a video job the box took still pass. Calls in flight get 2 minutes (`PauseGrace`); then the agent ends them with an `error` frame whose reason is `schedule`. Once the last has ended, it asks Ollama to unload each model it sent a keep-alive for in the last keep-alive and a half, and leaves any other. While paused it refreshes and preloads none.
 - **The hours begin.** The agent takes calls, sends `avail` with `serving`, and preloads again when Ollama has no model loaded.
-- **The producer pauses by hand** (`ct-agent pause`, ADR 0107). The same look finds `paused` in `config.json`. The agent sends `avail` with `paused`, the reason `producer` and no time, then answers new calls with 503 `the producer paused this box` and no `Retry-After`. Calls in flight have no limit, unless the hours end too; the models are unloaded as at the end of the hours. The agent sends at most 8 changes a minute (`tellPerMinute`), under the gateway's limit of 10, and then the latest state. The pause outranks the hours and outlasts a restart, until `ct-agent resume` hands the box back to them.
+- **The producer pauses by hand** (`ct-agent pause`, ADR 0107). The same look finds `paused` in `config.json`. The agent sends `avail` with `paused`, the reason `producer` and no time, then answers new calls with 503 `the producer paused this box` and `Retry-After: 30`. Calls in flight have no limit, unless the hours end too; the models are unloaded as at the end of the hours. The agent sends at most 8 changes a minute (`tellPerMinute`), under the gateway's limit of 10, and then the latest state. The pause outranks the hours and outlasts a restart, until `ct-agent resume` hands the box back to them.
 - **A drain** wins: the state is the drain's from then on, and it unloads none.
 
 The websocket stays open throughout. The public card keeps the hours while the box is offline.
 
-A `ct-agent configure` from before 0.1.39 drops `online` when it saves, so going back a version opens the box all day. One from before 0.1.40 drops `paused` the same way. On Windows, and where `/etc/localtime` is a copied file, the agent sees a new time zone only after a restart.
+A `ct-agent configure` from before 0.1.39 drops `online` when it saves, so going back a version opens the box all day. One from before 0.1.41 drops `paused` the same way. On Windows, and where `/etc/localtime` is a copied file, the agent sees a new time zone only after a restart.
 
 ### Reporting the loaded models
 

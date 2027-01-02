@@ -51,29 +51,17 @@ func setPaused(env Env, paused bool) (_ Env, cfg Config, changed bool, err error
 	if env, err = env.withDefaults(); err != nil {
 		return env, cfg, false, err
 	}
-	if cfg, err = LoadConfig(env.ConfigPath); err != nil {
-		return env, cfg, false, err
-	}
-	if cfg.Box == "" {
-		return env, cfg, false, event.WithCode(event.CodeConfigInvalid,
-			fmt.Errorf("%s lacks a box: enroll again from %s", env.ConfigPath, enrollPage(cfg.Server)))
-	}
-	if cfg.Paused == paused {
-		return env, cfg, false, nil
-	}
-	cfg.Paused = paused
-	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
-		return env, cfg, false, fmt.Errorf("saving %s: %w", env.ConfigPath, err)
-	}
-	return env, cfg, true, nil
-}
-
-// keepSwitches takes the hours and the pause that the file holds now into c, which enroll or configure is
-// about to save. Both can wait minutes for a person, who may pause the box or change its hours meanwhile.
-func (e Env) keepSwitches(c *Config) {
-	if saved, err := LoadConfig(e.ConfigPath); err == nil {
-		c.Online, c.Paused = saved.Online, saved.Paused
-	}
+	err = updateConfig(env.ConfigPath, false, func(latest *Config) error {
+		if latest.Box == "" {
+			return event.WithCode(event.CodeConfigInvalid,
+				fmt.Errorf("%s lacks a box: enroll again from %s", env.ConfigPath, enrollPage(latest.Server)))
+		}
+		changed = latest.Paused != paused
+		latest.Paused = paused
+		cfg = *latest
+		return nil
+	})
+	return env, cfg, changed, err
 }
 
 // printTakesUp says when the change counts: running for an agent that runs, stopped for none.
@@ -85,9 +73,9 @@ func (e Env) printTakesUp(running, stopped string) error {
 	case !open:
 		e.printf("ct-agent is not running. %s\n", stopped)
 	case held.pid > 0:
-		e.printf("ct-agent is running (process %d). %s Restart one that started before version 0.1.40.\n", held.pid, running)
+		e.printf("ct-agent is running (process %d). %s Restart one that started before version 0.1.41.\n", held.pid, running)
 	default:
-		e.printf("ct-agent is running. %s Restart one that started before version 0.1.40.\n", running)
+		e.printf("ct-agent is running. %s Restart one that started before version 0.1.41.\n", running)
 	}
 	return nil
 }

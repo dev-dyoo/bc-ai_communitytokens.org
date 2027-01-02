@@ -22,7 +22,8 @@ agent, which listens on no port (ADR 0002).
 ## Decision
 
 - `ct-agent pause` sets `paused` in `config.json`, and `ct-agent resume`
-  clears it. Each changes that field alone. A running agent reads the file
+  clears it. Each changes that field alone, under the lock that every command
+  takes to save (`updateConfig`). A running agent reads the file
   again every 2 seconds, so both count within 2 seconds. The hours and the
   computer's time zone are read at the same look.
 - The pause holds until `resume`. A restart, an update, a reboot and a new
@@ -30,8 +31,10 @@ agent, which listens on no port (ADR 0002).
   and in its start lines.
 - A pause by hand outranks the hours. Hours that begin leave the box paused.
   After `resume` the hours decide again, and `resume` prints what they say.
-- The reason on `avail` is `producer`, with no time of return, so a refusal
-  carries no `Retry-After`. The hours stay on the card.
+- The reason on `avail` is `producer`, with no time of return. The hours stay
+  on the card. A call that the agent still refuses carries `Retry-After: 30`,
+  as in a drain. Without it, the gateway counts the refusal as a failure of
+  the box. `resume` ends the box's rest in the pool at once.
 - Calls in flight have no limit of their own: the gateway's call limits end
   one that runs long (ADR 0038). When the hours end during the pause, their 2
   minutes apply. Once the last call has ended, Ollama unloads what the agent
@@ -45,13 +48,13 @@ agent, which listens on no port (ADR 0002).
   terminal, under a service or under a supervisor.
 - The gateway needs no change. One from before this record pauses the box, as
   it does for any reason it does not know.
-- An agent from before 0.1.40 that is still running ignores the pause.
+- An agent from before 0.1.41 that is still running ignores the pause.
   `pause` says to restart one.
-- A `ct-agent configure` from before 0.1.40 drops `paused` when it saves, so
+- A `ct-agent configure` from before 0.1.41 drops `paused` when it saves, so
   going back a version can end a pause.
 - `ct-agent enroll` and `ct-agent configure` can wait minutes for a person.
-  Each reads the pause and the hours again right before it saves, so a change
-  made meanwhile holds.
+  Each reads the file again under the lock and saves its own fields alone, so
+  a pause made meanwhile holds.
 - The gateway ends a connection that sends more than 10 `avail` frames in a
   minute. The agent sends 8 changes a minute at most. One over that waits up
   to a minute, and then the latest state goes out.

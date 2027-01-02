@@ -47,7 +47,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.40"
+	Version  = "0.1.41"
 	Revision = "dev"
 )
 
@@ -1357,7 +1357,6 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if env.VouchedOnlySet || env.VouchedOnly {
 		cfg.VouchedOnly = env.VouchedOnly
 	}
-	env.keepSwitches(&cfg)
 	env.setOnline(&cfg)
 	setModels := len(models) > 0 || model != ""
 	if err := updateConfig(env.ConfigPath, false, func(latest *Config) error {
